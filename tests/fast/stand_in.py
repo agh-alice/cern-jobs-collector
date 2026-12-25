@@ -15,7 +15,7 @@ class StandIn:
         """`answers`: a pattern of the shell for the arguments, and the commands that answer it."""
         directory.mkdir(parents=True, exist_ok=True)
         self.log = directory / f"{name}.log"
-        self.log.touch()
+        self.log.write_text("")
         cases = "".join(f"  {pattern}) {answer} ;;\n" for pattern, answer in (answers or {}).items())
         program = directory / name
         program.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{self.log}"\ncase "$*" in\n{cases}esac\n')

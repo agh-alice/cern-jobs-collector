@@ -162,6 +162,10 @@ release: $(TOOLS)/helm ## Build and push image and chart as VERSION, and tag the
 image-public: ## Can anybody fetch REPOSITORY:VERSION without a login? A new package is private
 	scripts/image-public.sh "$(REPOSITORY):$(VERSION)"
 
+.PHONY: chart-public
+chart-public: $(TOOLS)/helm ## Can anybody fetch the chart, VERSION=, without a login?
+	scripts/chart-public.sh "$(CHART_REPOSITORY)/cern-jobs-collector" "$(VERSION)"
+
 ##@ Operation, only looking: NAMESPACE=, and KUBECONFIG= or CONTEXT=
 
 .PHONY: status

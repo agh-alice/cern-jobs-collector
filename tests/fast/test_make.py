@@ -61,15 +61,18 @@ def commit(repository) -> str:
     return git(repository, "rev-parse", "HEAD")
 
 
-def docker(tmp_path, revision) -> StandIn:
+def docker(tmp_path, revision, there="", registry="") -> StandIn:
+    """`there`: the commit that the image in the registry is made of, if there is one; `registry`: its answer if it has none."""
     return StandIn(tmp_path / "bin", "docker", {
+        "'manifest inspect '*": "echo {}" if there else f"echo '{registry or 'manifest unknown'}' >&2; exit 1",
+        "'image inspect --format {{index '*registry.example*": f"echo '{there}'",
         "'image inspect --format {{index '*": f"echo '{revision}'",
         "'image inspect --format {{range '*": "for name in other.example/x registry.example/{collector,we/cern-jobs-collector}; do echo $name@sha256:2; done",
     })  # fmt: skip
 
 
 def changes(calls: list[str]) -> list[str]:
-    return [c for c in calls if not c.startswith("image inspect")]
+    return [c for c in calls if not c.startswith(("image inspect", "manifest inspect", "pull "))]
 
 
 PUSH = ("push", "IMAGE=mine:1", "REPOSITORY=registry.example/collector", "VERSION=1.2.3")
@@ -102,6 +105,23 @@ def test_push_refuses_what_is_in_no_commit_on_github(copy, tmp_path):
         assert changes(fake.calls) == []
 
 
+def test_push_never_gives_a_tag_twice(copy, tmp_path):
+    ours = commit(copy)
+    fake = docker(tmp_path, ours, there="f" * 40)
+    result = make(copy, tmp_path / "bin", *PUSH, "CONFIRM=yes")
+    assert result.returncode == 2 and "take another version" in result.stderr and changes(fake.calls) == []
+    fake = docker(tmp_path, ours, there=ours)
+    result = make(copy, tmp_path / "bin", *PUSH)
+    assert result.returncode == 0 and "nothing to do" in result.stdout and changes(fake.calls) == []
+    assert result.stdout.splitlines()[-1] == "registry.example/collector@sha256:2"
+
+
+def test_push_does_not_take_a_registry_that_is_away_for_an_empty_one(copy, tmp_path):
+    fake = docker(tmp_path, commit(copy), registry="dial tcp: i/o timeout")
+    result = make(copy, tmp_path / "bin", *PUSH, "CONFIRM=yes")
+    assert result.returncode == 2 and "i/o timeout" in result.stderr and changes(fake.calls) == []
+
+
 def test_push_needs_a_tag(copy, tmp_path):
     fake = docker(tmp_path, commit(copy))
     for version in ("", "1.2 3", "../x"):
@@ -129,6 +149,14 @@ def test_no_target_hides_a_failure(copy, tmp_path):
 RELEASE = ("release", "IMAGE=mine:1", "REGISTRY=registry.example/we")
 
 
+def registry(copy, pull="echo 'not found' >&2; exit 1", push="") -> StandIn:
+    """helm where the Makefile puts its own: it really packs, and pulls and pushes nothing."""
+    return StandIn(copy / "build/bin", "helm", {"'package '*": f'"{REPO}/build/bin/helm" "$@"', "'pull '*": pull, "'push '*": push or "true"})
+
+
+PULL = "pull oci://registry.example/we/charts/cern-jobs-collector --version 1.2.3 --destination "
+
+
 @pytest.fixture
 def ready(copy, tmp_path):
     """Version 1.2.3 on main, with stand-ins for docker and helm: helm where the Makefile puts its own."""
@@ -136,7 +164,7 @@ def ready(copy, tmp_path):
     chart.write_text(re.sub(r'(?m)^(version: |appVersion: ")[^"\n]+', r"\g<1>1.2.3", chart.read_text()))
     committed(copy)
     git(copy, "push", "--quiet", "origin", "main")
-    return copy, docker(tmp_path, commit(copy)), StandIn(copy / "build/bin", "helm")
+    return copy, docker(tmp_path, commit(copy)), registry(copy)
 
 
 def tags(tmp_path) -> str:
@@ -152,27 +180,42 @@ def test_release_says_what_it_would_do_and_does_nothing(ready, tmp_path):
     assert (fake.calls, helm.calls, tags(tmp_path)) == ([], [], "")
 
 
+def as_the_workflow() -> dict[str, str]:
+    """Who makes the tag there."""
+    (step,) = [s for s in yaml.safe_load((REPO / ".github/workflows/release.yaml").read_text())["jobs"]["release"]["steps"] if "run" in s]
+    return {name: value for name, value in step["env"].items() if name.startswith("GIT_")}
+
+
 def test_release_pushes_image_and_chart_and_then_the_tag(ready, tmp_path):
     copy, fake, helm = ready
-    package = copy / "build/cern-jobs-collector-1.2.3.tgz"
-    helm = StandIn(copy / "build/bin", "helm", {"'package '*": f"touch {package}"})
-    user = {f"GIT_{who}_{what}": "test@example.org" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-    result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **user)
+    result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **as_the_workflow())
     assert result.returncode == 0, result.stderr
     assert [c.split()[0] for c in changes(fake.calls)] == ["build", "tag", "push"]
     assert changes(fake.calls)[-1] == "push registry.example/we/cern-jobs-collector:1.2.3"
+    packs, asks, pushes = helm.calls
+    assert packs == "package charts/cern-jobs-collector --destination build" and asks.startswith(PULL)
     # the image has the name that Helm would give the chart
-    assert helm.calls == ["package charts/cern-jobs-collector --destination build", "push build/cern-jobs-collector-1.2.3.tgz oci://registry.example/we/charts"]
+    assert pushes == "push build/cern-jobs-collector-1.2.3.tgz oci://registry.example/we/charts"
     assert tags(tmp_path) == "v1.2.3" and git(tmp_path / "github", "rev-parse", "v1.2.3^{commit}") == commit(copy)
-    again = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **user)
+    again = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes")
     assert again.returncode == 2 and "released already" in again.stderr
 
 
-def test_a_release_that_fails_on_the_way_has_no_tag(ready, tmp_path):
-    copy, fake, _ = ready
-    StandIn(copy / "build/bin", "helm", {"'package '*": "exit 1"})
-    assert make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes").returncode == 2
+def test_a_release_that_fails_on_the_way_has_no_tag_and_can_be_repeated(ready, tmp_path):
+    copy, _, _ = ready
+    registry(copy, push="exit 1")
+    assert make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **as_the_workflow()).returncode == 2
     assert tags(tmp_path) == ""
+    # now both are there, from the first try, and nobody could push the tag
+    package = copy / "build/cern-jobs-collector-1.2.3.tgz"
+    package.rename(tmp_path / "pushed.tgz")
+    git(copy, "-c", "user.name=somebody", "tag", "--annotate", "--message", "x", "v1.2.3")
+    fake = docker(tmp_path, commit(copy), there=commit(copy))
+    helm = registry(copy, pull=f'cp {tmp_path}/pushed.tgz "${{@: -1}}/{package.name}"', push="exit 1")
+    result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **as_the_workflow())
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("nothing to do") == 2 and [c.split()[0] for c in changes(fake.calls)] == ["build"]
+    assert not [c for c in helm.calls if c.startswith("push")] and tags(tmp_path) == "v1.2.3"
 
 
 def test_release_refuses(ready, tmp_path):
@@ -194,15 +237,56 @@ def test_release_refuses(ready, tmp_path):
     assert (fake.calls, helm.calls) == ([], [])
 
 
+CHART_PUSH = ("chart-push", "REGISTRY=registry.example/we")
+
+
 def test_chart_push_wants_a_package_of_what_is_committed(ready, tmp_path):
     copy, _, helm = ready
-    assert "make chart-package" in make(copy, tmp_path / "bin", "chart-push", "CONFIRM=yes").stderr
-    (copy / "build/cern-jobs-collector-1.2.3.tgz").touch()
-    result = make(copy, tmp_path / "bin", "chart-push")
-    assert result.returncode == 2 and "oci://ghcr.io/agh-alice/charts" in result.stdout
+    assert "make chart-package" in make(copy, tmp_path / "bin", *CHART_PUSH, "CONFIRM=yes").stderr
+    make(copy, tmp_path / "bin", "chart-package")
+    result = make(copy, tmp_path / "bin", *CHART_PUSH)
+    assert result.returncode == 2 and "oci://registry.example/we/charts" in result.stdout and "CONFIRM=yes" in result.stderr
     (copy / "charts/cern-jobs-collector/values.yaml").write_text("changed: true")
-    assert "in no commit" in make(copy, tmp_path / "bin", "chart-push", "CONFIRM=yes").stderr
-    assert helm.calls == []
+    assert "in no commit" in make(copy, tmp_path / "bin", *CHART_PUSH, "CONFIRM=yes").stderr
+    assert not [c for c in helm.calls if c.startswith("push")]
+
+
+def test_chart_push_never_overwrites_a_version(ready, tmp_path):
+    """Whoever depends on it has its number in a Chart.lock, and that does not hold the content."""
+    copy, _, _ = ready
+    make(copy, tmp_path / "bin", "chart-package")
+    package = copy / "build/cern-jobs-collector-1.2.3.tgz"
+    shutil.copy(package, tmp_path / "pushed.tgz")
+    helm = registry(copy, pull=f'cp {tmp_path}/pushed.tgz "${{@: -1}}/{package.name}"')
+    result = make(copy, tmp_path / "bin", *CHART_PUSH, "CONFIRM=yes")
+    assert result.returncode == 0 and "nothing to do" in result.stdout, result.stderr
+    with (copy / "charts/cern-jobs-collector/values.yaml").open("a") as values:
+        values.write("# one word more\n")
+    committed(copy)
+    make(copy, tmp_path / "bin", "chart-package")
+    result = make(copy, tmp_path / "bin", *CHART_PUSH, "CONFIRM=yes")
+    assert result.returncode == 2 and "one word more" in result.stdout and "take another version" in result.stderr
+    assert not [c for c in helm.calls if c.startswith("push")]
+
+
+def test_chart_push_does_not_take_a_registry_that_is_away_for_an_empty_one(ready, tmp_path):
+    copy, _, _ = ready
+    helm = registry(copy, pull="echo 'Bad Gateway' >&2; exit 1")
+    make(copy, tmp_path / "bin", "chart-package")
+    result = make(copy, tmp_path / "bin", *CHART_PUSH, "CONFIRM=yes")
+    assert result.returncode == 2 and "Bad Gateway" in result.stderr
+    assert not [c for c in helm.calls if c.startswith("push")]
+
+
+def test_chart_public_asks_without_a_login(ready, tmp_path):
+    copy, _, _ = ready
+    where = 'echo "$HELM_REGISTRY_CONFIG $DOCKER_CONFIG"'
+    helm = StandIn(copy / "build/bin", "helm", {"*' --version 1.2.3'": where, "*": "exit 1"})
+    login = {"DOCKER_CONFIG": "/with/a/login", "HELM_REGISTRY_CONFIG": "/with/a/login"}
+    result = make(copy, tmp_path / "bin", "chart-public", "REGISTRY=registry.example/we", "VERSION=1.2.3", **login)
+    assert result.returncode == 0 and "/with/a/login" not in result.stdout, result.stderr
+    assert helm.calls == ["show chart oci://registry.example/we/charts/cern-jobs-collector --version 1.2.3"]
+    assert make(copy, tmp_path / "bin", "chart-public", "VERSION=9").returncode == 2
 
 
 def test_secrets_finds_a_token_wherever_it_is_in_the_history(copy, tmp_path):
