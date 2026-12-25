@@ -24,8 +24,8 @@ import java.util.regex.Pattern;
 
 /**
  * The table job_status_changes, over one connection, used by one thread and opened again whenever it breaks; what else
- * that thread writes goes over it, too. A row is added and never changed. There is one partition for each day (UTC), so that an old day is dropped whole, not deleted
- * row by row: https://www.postgresql.org/docs/current/ddl-partitioning.html
+ * that thread writes goes over it, too. A row is added and never changed. There is one partition for each day (UTC), so that
+ * an old day is dropped whole, not deleted row by row: https://www.postgresql.org/docs/current/ddl-partitioning.html
  */
 final class JobStatusTable implements Closeable {
     private static final String TABLE = "job_status_changes";

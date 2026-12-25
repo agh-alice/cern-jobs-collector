@@ -17,8 +17,8 @@ import java.util.logging.Logger;
  * are switched off. It may be killed at any moment, run twice at the same time, and lose its database for hours:
  * docs/architecture.md.
  *
- * The threads: the source's own (which call StatusStream), one that writes (JobsWriter), and this one, which watches that
- * something arrives.
+ * The threads: the source's own (which call StatusStream and JobCounts), one that writes (JobsWriter), and this one, which
+ * watches that changes arrive.
  */
 final class JobsCollector {
     /** So long after the start without anything, it counts as silent. */
