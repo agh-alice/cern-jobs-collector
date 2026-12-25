@@ -12,7 +12,7 @@ import world
 FASTER = 60  # 5 minutes of silence are 5 s here; the look for those that have reported again comes every 10 s
 FAST = 300  # that is every 2 s, the look for rows from before every 6 s, and five tries, 72 minutes, take 15 s
 
-JOB = world.FIRST_ID
+JOB = world.FIRST_ID + 1_000_000  # none of world.make's
 OUT_OF_DATE = (rig.REPO / "scripts/sql/traces-out-of-date.sql").read_text()
 
 
