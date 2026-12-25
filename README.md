@@ -20,13 +20,15 @@ flowchart LR
 
 ## Status
 
-Released, see the [tags](https://github.com/agh-alice/cern-jobs-collector/tags). It has come out of [datalake-v2](https://github.com/agh-alice/datalake-v2), which runs it.
+Released, see the [tags](https://github.com/agh-alice/cern-jobs-collector/tags), and in operation in [datalake-v2](https://github.com/agh-alice/datalake-v2), from which it came. That runs it from this chart since 2026-12-25.
 
 | | |
 |---|---|
 | job details fetcher | in operation since 2026-12-23 |
 | MLClient, the inherited collector | in operation; its source is not here, only its image |
-| `jobs-collector`, the new one | on trial beside it since 2026-12-25. It takes its place once it has shown that it misses nothing that matters ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)) |
+| `jobs-collector`, the new one | on trial beside it since 2026-12-25, from the released chart and its own small image. It takes MLClient's place once it has shown that it misses nothing that matters ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)) |
+
+MLClient and the fetcher still run there from an image that was built in datalake-v2 before the move. The one of this repository takes over in a change of its own, because it restarts both.
 
 ## What you need
 

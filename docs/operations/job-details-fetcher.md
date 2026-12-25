@@ -195,12 +195,13 @@ registry are private.
 
 ## 9. In datalake-v2
 
-Our installation. Until it runs from this chart, its values are in [datalake-v2](https://github.com/agh-alice/datalake-v2),
-`envs/prod/orchestration/values.yaml`, `fetcher` and `mlclient.detailLoops`. `fetcher.enabled` has a twin in `envs/prod/storage/values.yaml`,
-which lets the pod into the database: switch both in the same change. Argo CD puts back what is changed by hand. `make` needs the names:
+Our installation. It runs from this chart; its settings are in [datalake-v2](https://github.com/agh-alice/datalake-v2),
+`envs/prod/orchestration/values.yaml`, `cern-jobs-collector.fetcher` and `cern-jobs-collector.mlclient.detailLoops`. The switch has a
+twin in `envs/prod/storage/values.yaml`, `fetcher.enabled`, which lets the pod into the database: switch both in the same change.
+Argo CD puts back what is changed by hand.
 
 ```bash
-make verify NAMESPACE=datalake-orchestration MLCLIENT=mlclient FETCHER=job-details-fetcher CONTEXT=...
+make verify NAMESPACE=datalake-orchestration CONTEXT=...
 ```
 
 ### The stages of 23 December 2026
