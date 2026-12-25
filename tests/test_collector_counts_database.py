@@ -29,6 +29,23 @@ from counts_rig import (
 )
 
 
+def test_collector_counts_are_written_after_the_changes_that_wait(image, server, empty, tmp_path):
+    collector = start(image, empty, tmp_path)
+    server.stop()
+    sets = [s for i in range(3) for s in (Count(then(i)), all_jobs(then(i)))]
+    collector.send(s.line() for s in sets)
+    changes = collector_rig.lives(3000)  # 21,000 changes: more than four batches
+    collector.tell(changes)
+    rig.wait_for(lambda: collector.metrics()["changes_waiting"] == len(changes), 20)
+    time.sleep(6)  # the sets are judged meanwhile, the first of each place after 4 s
+    server._serve()
+    empty.close()
+    wait_counts(empty, sets, 30)
+    rig.wait_for(lambda: collector.metrics()["changes_waiting"] == 0, 30)
+    assert empty.rows("SELECT (SELECT min(written_at) FROM job_counts) > (SELECT max(written_at) FROM job_status_changes)") == [(True,)]
+    collector.kill()
+
+
 def test_collector_counts_wait_while_the_database_is_away(image, server, empty, tmp_path):
     collector = start(image, empty, tmp_path)
     server.stop()
@@ -151,7 +168,10 @@ def test_collector_counts_views_by_the_hour_and_the_day_show_a_gap_as_a_gap(imag
     row(noon + 12 * 60 * minute + minute, 2, 2, 2, 2, 2)  # 00:01 of the next day
     row(noon, 1000, 100, 50, 500, 50, "Other")
     empty.execute("SET timezone = 'Asia/Kathmandu'")  # 5 h 45 min ahead: the views go by UTC
-    select = "SELECT at, running_jobs_min, running_jobs_mean, running_jobs_max, waiting_jobs_mean, started_jobs_mean, entered_done, entered_killed, sets, sets_expected FROM {} WHERE site = 'Made_Up' ORDER BY at"
+    select = (
+        "SELECT at, running_jobs_min, running_jobs_mean, running_jobs_max, waiting_jobs_mean, started_jobs_mean, entered_done, entered_done_max, entered_killed, sets, sets_expected "
+        "FROM {} WHERE site = 'Made_Up' ORDER BY at"
+    )
 
     def of(view):
         found = empty.rows(select.format(view))
@@ -160,13 +180,16 @@ def test_collector_counts_views_by_the_hour_and_the_day_show_a_gap_as_a_gap(imag
     assert of("job_counts_hourly") == (
         [0, 180, 660, 720],
         [
-            (10, 30.3, 61, 1.5, 6, 21, None, 3, 30),  # what never came stays unknown: never 0
-            (40, 40, 40, 4, 1, 1, 0, 1, 30),
-            (1, 1, 1, 1, 1, 1, 1, 1, 30),
-            (2, 2, 2, 2, 2, 2, 2, 1, 30),
+            (10, 30.3, 61, 1.5, 6, 21, 9, None, 3, 30),  # what never came stays unknown: never 0
+            (40, 40, 40, 4, 1, 1, 1, 0, 1, 30),
+            (1, 1, 1, 1, 1, 1, 1, 1, 1, 30),
+            (2, 2, 2, 2, 2, 2, 2, 2, 1, 30),
         ],
     )
-    assert of("job_counts_daily") == ([-720, 720], [(1, 26.4, 61, 2, 4, 23, 1, 5, 720), (2, 2, 2, 2, 2, 2, 2, 1, 720)])
+    assert of("job_counts_daily") == ([-720, 720], [(1, 26.4, 61, 2, 4, 23, 9, 1, 5, 720), (2, 2, 2, 2, 2, 2, 2, 2, 1, 720)])
+    for view in ("job_counts_hourly", "job_counts_daily"):
+        peaks = empty.rows(f"SELECT entered_started_max, entered_done_max, entered_any_error_max FROM {view} WHERE site = 'Other'")
+        assert peaks == [(None, 500, None)], view
     assert empty.rows("SELECT site, entered_done FROM job_counts_daily WHERE site = 'Other'") == [("Other", 500)]
 
 
@@ -238,7 +261,15 @@ def test_collector_counts_make_counts_gives_them_as_csv(image, empty, tmp_path):
 
     hourly = table(make("SINCE=2026-12-01", "UNTIL=2026-12-03", "RESOLUTION=1h", "SITE=Made_Up"))
     assert hourly[0][:5] == ["at", "site", "running_jobs_min", "running_jobs_mean", "running_jobs_max"] and hourly[0][-2:] == ["sets", "sets_expected"]
-    wanted = {"at": "2026-12-01 12:00:00+00", "site": "Made_Up", "running_jobs_min": "10", "running_jobs_mean": "15.0", "running_jobs_max": "20", "entered_done": "3"}
+    wanted = {
+        "at": "2026-12-01 12:00:00+00",
+        "site": "Made_Up",
+        "running_jobs_min": "10",
+        "running_jobs_mean": "15.0",
+        "running_jobs_max": "20",
+        "entered_done": "3",
+        "entered_done_max": "3",
+    }
     assert [said(line, hourly[0]) for line in hourly[1:]] == [wanted | {"sets": "2", "sets_expected": "30"}]
     daily = table(make("SINCE=2026-12-01", "RESOLUTION=1d", "SITE=Made_Up"))
     assert [said(line, daily[0]) for line in daily[1:]] == [wanted | {"at": "2026-12-01 00:00:00+00", "sets": "2", "sets_expected": "720"}]

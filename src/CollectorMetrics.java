@@ -47,7 +47,7 @@ final class CollectorMetrics {
     private long countsWritten;
     private long countsRepeated;
     private long countsWritesFailed;
-    private long countsLast; // CERN's time of the newest set that is in the table, milliseconds
+    private final long[] countsLast = new long[2]; // CERN's time of the newest set in the table, of the sites and of all jobs, ms
     private final Map<String, Long> heard = new LinkedHashMap<>(); // by status
     private final Map<String, Long> refused = new LinkedHashMap<>(); // by reason
     private final Histogram write = new Histogram(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20);
@@ -77,11 +77,15 @@ final class CollectorMetrics {
         countsRefused.merge(reason, n, Long::sum);
     }
 
-    /** @param newest CERN's time of the newest of these rows, which are in the table now, new or there already */
-    synchronized void countsWrote(int added, int there, long newest) {
+    synchronized void countsWrote(int added, int there) {
         countsWritten += added;
         countsRepeated += there;
-        countsLast = Math.max(countsLast, newest);
+    }
+
+    /** @param time CERN's, of a row of counts that is in the table now, new or there already */
+    synchronized void countsInTable(boolean ofAllJobs, long time) {
+        int of = ofAllJobs ? 1 : 0;
+        countsLast[of] = Math.max(countsLast[of], time);
     }
 
     synchronized void countsWriteFailed() {
@@ -184,7 +188,9 @@ final class CollectorMetrics {
         one(s, "counts_writes_failed_total", "counter", "Tries to write counts that failed", countsWritesFailed);
         family(s, "counts_refused_total", "counter", "Values, or sets of a place, of CERN's counts that are not written, by why");
         countsRefused.forEach((reason, n) -> sample(s, "counts_refused_total", "{reason=\"" + reason + "\"}", n));
-        one(s, "counts_last_timestamp_seconds", "gauge", "CERN's time of the newest counts that are in the table", countsLast / 1000.0);
+        family(s, "counts_last_timestamp_seconds", "gauge", "CERN's time of the newest counts that are in the table, of the sites and of all jobs");
+        sample(s, "counts_last_timestamp_seconds", "{of=\"sites\"}", countsLast[0] / 1000.0);
+        sample(s, "counts_last_timestamp_seconds", "{of=\"all_jobs\"}", countsLast[1] / 1000.0);
         for (int i = 0; i < GAUGES.length; i++) {
             if (System.currentTimeMillis() - allJobsAt[i] >= STALE) continue;
             String state = GAUGES[i].substring(GAUGES[i].lastIndexOf('_') + 1);

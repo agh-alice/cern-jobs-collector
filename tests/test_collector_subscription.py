@@ -43,6 +43,13 @@ def test_collector_subscription_asks_for_the_counts_of_the_sites_in_parts_and_of
     assert [s[:4] for s in sites] == [[SITES, "*", "-3600000", "-1"]] * len(PREDICATES)
     assert [s[4].split(",") for s in sites] == [[NAMES[c] for c in columns] for columns in PREDICATES]
     assert all(len(columns) <= 6 for columns in PREDICATES) and sorted(c for columns in PREDICATES for c in columns) == sorted(NAMES)
+    # at most five names besides these: ERROR_I, M and W, which CERN does not send for sites, and LOST, which it does, so that
+    # one predicate has six that come and limits the reach of the sites to some 49 minutes. In each is a state that every
+    # site has, so that no site lacks a whole predicate for want of rare errors
+    seldom = {"entered_error_i", "entered_error_m", "entered_error_w", "entered_lost"}
+    assert all(len(set(columns) - seldom) <= 5 for columns in PREDICATES)
+    of_every_site = ("running_jobs", "assigned_jobs", "started_jobs", "saving_jobs", "entered_done")
+    assert all(state in columns for state, columns in zip(of_every_site, PREDICATES, strict=True))
 
 
 def test_collector_subscription_without_counts_asks_for_the_changes_alone(image, tmp_path):

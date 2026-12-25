@@ -21,6 +21,7 @@ from counts_rig import (
     Count,
     all_jobs,
     change_within,
+    counts,
     cover,
     has_counts,
     heard,
@@ -104,6 +105,32 @@ def test_collector_counts_the_pasts_of_the_predicates_may_come_one_after_the_oth
         collector.send(s.of_predicate(which) for s in sets)
         time.sleep(1.5)  # longer than the quiet that ends a set
     wait_counts(empty, sets, 30)
+    collector.kill()
+
+
+def test_collector_counts_a_set_that_waits_is_no_measure_for_the_next(image, empty, tmp_path):
+    collector = start(image, empty, tmp_path, faster=10)  # quiet after 1 s, given up after 12
+    first = Count(then(0))
+    collector.send([first.line()])
+    wait_counts(empty, [first], 30)
+    two = [Count(then(1)), Count(then(2))]
+    collector.send(s._replace(jobs=without(s.jobs, "entered_zombie")).line() for s in two)  # both half there
+    time.sleep(3)  # longer than the quiet that ends a set
+    collector.send(s._replace(jobs=only(s.jobs, "entered_zombie")).line() for s in two)
+    wait_counts(empty, [first, *two], 30)
+    collector.kill()
+
+
+def test_collector_counts_the_first_set_of_a_place_is_waited_for_longer(image, empty, tmp_path):
+    # there is nothing to compare it with: all that shows that it is but a part is that more of it may still come
+    collector = start(image, empty, tmp_path, faster=10)  # quiet after 1 s, given up after 12
+    one = all_jobs(then())
+    lines = one.lines()
+    collector.send(lines[:10])
+    time.sleep(3)  # longer than the quiet that ends a set
+    assert counts(empty) == set()
+    collector.send(lines[10:])
+    wait_counts(empty, [one], 30)
     collector.kill()
 
 
@@ -204,7 +231,8 @@ def test_collector_counts_refuses_a_users_node_and_never_names_it(image, empty, 
 def test_collector_counts_metrics_and_the_gauges_of_all_jobs(image, empty, tmp_path):
     collector = start(image, empty, tmp_path, covered=False)
     before = collector.metrics()
-    assert before["counts_last_timestamp_seconds"] == 0 and "alice_jobs_running" not in before and "alice_jobs_waiting" not in before
+    of_sites, of_all = 'counts_last_timestamp_seconds{of="sites"}', 'counts_last_timestamp_seconds{of="all_jobs"}'
+    assert before[of_sites] == 0 == before[of_all] and "alice_jobs_running" not in before and "alice_jobs_waiting" not in before
     at = collector_rig.now_ms() - 600_000 + 4000  # in four seconds ten minutes old
     sets = [all_jobs(at - 240_000), all_jobs(at), all_jobs(at - 120_000, OTHER), Count(at, jobs=OTHER)]
     collector.send(s.line() for s in sets)  # an older one after the newest, as a past may come again
@@ -212,7 +240,8 @@ def test_collector_counts_metrics_and_the_gauges_of_all_jobs(image, empty, tmp_p
     assert collector.metrics()["alice_jobs_waiting"] == ALL[1]
     check_metrics(collector.page("metrics"))
     wait_counts(empty, sets[1:3])
-    rig.wait_for(lambda: collector.metrics()["counts_last_timestamp_seconds"] == at / 1000, 10)
+    rig.wait_for(lambda: collector.metrics()[of_all] == at / 1000, 10)
+    assert collector.metrics()[of_sites] == 0, "the one of the sites is at the old end of their past: it is not in the table"
     rig.wait_for(lambda: "alice_jobs_running" not in collector.metrics(), 10)
     assert "alice_jobs_waiting" not in collector.metrics()
     collector.kill()

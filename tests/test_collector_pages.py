@@ -58,7 +58,8 @@ def test_collector_metrics_are_all_there_from_the_start_and_prometheus_takes_the
     assert {name for name in metrics if name.startswith("counts_refused_total")} == {
         f'counts_refused_total{{reason="{r}"}}' for r in ("malformed", "not_whole", "incomplete", "user", "full", "by_database")
     }
-    assert metrics["counts_last_timestamp_seconds"] == 0 and "alice_jobs_running" not in metrics
+    assert metrics['counts_last_timestamp_seconds{of="sites"}'] == 0 == metrics['counts_last_timestamp_seconds{of="all_jobs"}']
+    assert "alice_jobs_running" not in metrics
     collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
     rig.wait_for(lambda: collector.metrics()["rows_written_total"] == 1, 10)
     after = collector.page("metrics")

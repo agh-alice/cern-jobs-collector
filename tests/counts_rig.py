@@ -23,11 +23,11 @@ COLUMNS = tuple(NAMES)
 ROWS = f"SELECT (extract(epoch FROM at) * 1000)::bigint, site, {', '.join(COLUMNS)} FROM job_counts"
 # the columns of each predicate of the sites; test_collector_subscription.py finds the same in the library's settings
 PREDICATES = (
-    ("running_jobs", "waiting_jobs", "assigned_jobs", "started_jobs", "saving_jobs", "entered_started"),
-    ("entered_done", "entered_done_warn", "entered_killed", "entered_failed", "entered_error_a", "entered_error_i"),
-    ("entered_expired", "entered_zombie", "entered_any_error", "entered_error_v", "entered_error_m", "entered_error_w"),
-    ("entered_error_e", "entered_error_ib", "entered_error_vn", "entered_error_vt", "entered_error_ew", "entered_error_splt"),
-    ("entered_error_r", "entered_error_re", "entered_error_s", "entered_error_sv", "entered_lost"),
+    ("running_jobs", "waiting_jobs", "entered_done_warn", "entered_error_v", "entered_error_a", "entered_error_i"),
+    ("assigned_jobs", "entered_started", "entered_error_e", "entered_error_ew", "entered_error_ib", "entered_error_m"),
+    ("started_jobs", "entered_killed", "entered_failed", "entered_error_splt", "entered_expired", "entered_error_w"),
+    ("saving_jobs", "entered_zombie", "entered_any_error", "entered_error_r", "entered_error_re", "entered_lost"),
+    ("entered_done", "entered_error_vn", "entered_error_vt", "entered_error_s", "entered_error_sv"),
 )
 # the sites of the cover sets, which are older than every past here reaches whole: never written
 COVER = 2

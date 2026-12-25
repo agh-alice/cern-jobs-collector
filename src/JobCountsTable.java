@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -20,8 +22,10 @@ final class JobCountsTable {
     private static final String TABLE = "job_counts";
     /** Any number; it only has to be the same in every collector. */
     private static final long CREATING = 7_216_035_147L;
-    /** A batch of so many of which none goes in is the table's fault, not the rows'. */
-    private static final int ALL_OF_THEM = 10;
+    /** So many refused rows of one batch are the table's fault, not theirs. */
+    private static final int MOST_REFUSED = 10;
+    /** What the views also give the greatest number in one set of: a sum over an hour hides a peak of some minutes. */
+    private static final Set<String> PEAKS = Set.of("entered_started", "entered_done", "entered_any_error");
     private static final List<String> COLUMNS = JobCounts.NAMES.stream().map(JobCounts::column).collect(Collectors.toUnmodifiableList());
 
     private static final String INSERT = "INSERT INTO " + TABLE + " (at, site, " + list(c -> c) + ") "
@@ -31,12 +35,6 @@ final class JobCountsTable {
 
     private static final String SITE = "Site as MonALISA spells it in these summaries: the spelling of job_info.site, not of trace.site. '" + JobCounts.ALL_JOBS
             + "' is CERN's total of all jobs, also of those without a site: not a site, and not the sum of the rows";
-
-    /** What the halving of one batch has found. */
-    private static final class Search {
-        final List<String> refused = new ArrayList<>();
-        boolean accepted; // something of it has gone in
-    }
 
     private Connection there; // over which the table was last seen
 
@@ -71,36 +69,31 @@ final class JobCountsTable {
 
     /**
      * Adds those of the rows that the table does not have. A row that the database refuses for what is in it is found by
-     * halving, and reported into `refused`; if it refuses every one, nothing is given up.
+     * halving, and reported into `refused` with why; with so many of them nothing is given up, for the table is at fault.
+     * Each part goes over the connection by itself: the watch on a call that hangs is not to count them as one.
      *
      * @return how many rows are new
      */
-    int write(Connection db, List<JobCounts.Row> rows, List<String> refused) throws SQLException {
+    int write(JobStatusTable over, List<JobCounts.Row> rows, Map<JobCounts.Row, String> refused) throws SQLException {
         // In the order of the key, so that two writers cannot lock each other out.
         List<JobCounts.Row> sorted = new ArrayList<>(rows);
         sorted.sort(Comparator.<JobCounts.Row>comparingLong(r -> r.time).thenComparing(r -> r.place));
-        Search search = new Search();
-        int added = write(db, sorted, search);
-        refused.addAll(search.refused);
-        return added;
+        return writePart(over, sorted, refused);
     }
 
-    private int write(Connection db, List<JobCounts.Row> rows, Search search) throws SQLException {
+    private int writePart(JobStatusTable over, List<JobCounts.Row> rows, Map<JobCounts.Row, String> refused) throws SQLException {
         Pulse.beat();
         try {
-            int added = insert(db, rows);
-            search.accepted = true;
-            return added;
+            return over.use(db -> insert(db, rows));
         } catch (SQLException e) {
             if (!JobsWriter.refusesTheRow(e)) throw e;
             if (rows.size() > 1) {
                 int half = rows.size() / 2;
-                return write(db, rows.subList(0, half), search) + write(db, rows.subList(half, rows.size()), search);
+                return writePart(over, rows.subList(0, half), refused) + writePart(over, rows.subList(half, rows.size()), refused);
             }
-            search.refused.add(rows.get(0).place + " at " + Instant.ofEpochMilli(rows.get(0).time) + ": " + e.getMessage());
-            if (!search.accepted && search.refused.size() == ALL_OF_THEM) {
-                throw new SQLException("every row tried is refused, so the table is at fault: " + e.getMessage(), "XX000");
-            }
+            JobCounts.Row row = rows.get(0);
+            refused.put(row, row.place + " at " + Instant.ofEpochMilli(row.time) + ": " + e.getMessage());
+            if (refused.size() == MOST_REFUSED) throw new SQLException(MOST_REFUSED + " rows are refused, so the table is at fault: " + e.getMessage(), "XX000");
             return 0;
         }
     }
@@ -174,7 +167,7 @@ final class JobCountsTable {
                 : "Jobs that entered state " + state + " since CERN's set before";
         String more = state.equals("ERROR_EW") ? ". Incomplete in CERN's counting"
                 : state.matches("ERROR_[IMW]") ? ". CERN sends it for all jobs only: NULL for sites"
-                : state.equals("LOST") ? ". CERN sends it only while it has lost jobs: NULL otherwise" : "";
+                : state.equals("LOST") ? ". CERN sends it for every site in every set, for all jobs only at times: NULL otherwise" : "";
         return entered + " (number of jobs: CERN's rate times 120, which it divides by however long that was). Leaves out jobs that end before CERN's service "
                 + "first looks at them; too small in the first set after that service has started" + more;
     }
@@ -189,6 +182,10 @@ final class JobCountsTable {
             String column = JobCounts.column(n);
             if (n.endsWith("_R")) {
                 columns.add(new String[] {column, "sum(" + column + ")", "Sum over the " + period + "'s sets that are there. " + meaning(n)});
+                if (PEAKS.contains(column)) {
+                    String greatest = "Greatest number in one set of the " + period + ", a set being two minutes. " + meaning(n);
+                    columns.add(new String[] {column + "_max", "max(" + column + ")", greatest});
+                }
                 continue;
             }
             String mean = "round(avg(" + column + "), 1)";

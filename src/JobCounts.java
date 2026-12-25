@@ -31,10 +31,12 @@ import java.util.TreeMap;
  * <li>the past of every predicate reaches further back than the set: CERN cuts a past at 10,000 values, inside a set, and
  * the more values a predicate names the sooner;</li>
  * <li>it has a value from every predicate;</li>
- * <li>it has all that the set before it had, but for what CERN sends only at times.</li>
+ * <li>it has all that the set before it had, but for LOST, which CERN sends for all jobs only at times. The first set of a place has nothing
+ * before it: it is waited for as long as a part is, in case more of it comes.</li>
  * </ul>
  * What did not come is NULL, never 0. What is only a part is waited for a while, then left out and counted: the other
- * program has it, or a later past.
+ * program has it, or a later past. A set is compared only with one that has been taken, or given up: one that still waits
+ * is no measure, and one that was given up lets a lasting change of what CERN sends cost that one set only.
  */
 final class JobCounts {
     static final String SITES = "ALICE_Sites_Jobs_Summary";
@@ -50,20 +52,22 @@ final class JobCounts {
     /** CERN's names of the table's columns, in their order. One that ends in _R is a rate: jobs a second. */
     static final List<String> NAMES = names();
     /**
-     * The predicates of the sites, at most six names in each: then each reaches back some 50 minutes. Each has names that
-     * CERN sends for every site in every set. ERROR_I, ERROR_M and ERROR_W it sends for all jobs only, so far.
+     * The predicates of the sites, at most six names in each. CERN sends ERROR_I, ERROR_M and ERROR_W for all jobs only,
+     * so far, so three of them bring five names for a site; the one with LOST brings six, for that comes for every site in
+     * every set, and so the sites reach back some 49 minutes. In each is a state that CERN sends for every site in every
+     * set, so that no site lacks a whole predicate for want of rare errors.
      */
     static final List<List<String>> OF_SITES = List.of(
-            List.of("RUNNING_jobs", "WAITING_jobs", "ASSIGNED_jobs", "STARTED_jobs", "SAVING_jobs", "STARTED_jobs_R"),
-            List.of("DONE_jobs_R", "DONE_WARNING_jobs_R", "KILLED_jobs_R", "FAILED_jobs_R", "ERROR_A_jobs_R", "ERROR_I_jobs_R"),
-            List.of("EXPIRED_jobs_R", "ZOMBIE_jobs_R", "ERR_jobs_R", "ERROR_V_jobs_R", "ERROR_M_jobs_R", "ERROR_W_jobs_R"),
-            List.of("ERROR_E_jobs_R", "ERROR_IB_jobs_R", "ERROR_VN_jobs_R", "ERROR_VT_jobs_R", "ERROR_EW_jobs_R", "ERROR_SPLT_jobs_R"),
-            List.of("ERROR_R_jobs_R", "ERROR_RE_jobs_R", "ERROR_S_jobs_R", "ERROR_SV_jobs_R", "LOST_jobs_R"));
+            List.of("RUNNING_jobs", "WAITING_jobs", "DONE_WARNING_jobs_R", "ERROR_V_jobs_R", "ERROR_A_jobs_R", "ERROR_I_jobs_R"),
+            List.of("ASSIGNED_jobs", "STARTED_jobs_R", "ERROR_E_jobs_R", "ERROR_EW_jobs_R", "ERROR_IB_jobs_R", "ERROR_M_jobs_R"),
+            List.of("STARTED_jobs", "KILLED_jobs_R", "FAILED_jobs_R", "ERROR_SPLT_jobs_R", "EXPIRED_jobs_R", "ERROR_W_jobs_R"),
+            List.of("SAVING_jobs", "ZOMBIE_jobs_R", "ERR_jobs_R", "ERROR_R_jobs_R", "ERROR_RE_jobs_R", "LOST_jobs_R"),
+            List.of("DONE_jobs_R", "ERROR_VN_jobs_R", "ERROR_VT_jobs_R", "ERROR_S_jobs_R", "ERROR_SV_jobs_R"));
     /** For all jobs there is one predicate, after those of the sites in `reached`. */
     private static final int OF_ALL_JOBS = OF_SITES.size();
     /** The columns of each predicate of the sites, a bit for each. */
     private static final int[] PARTS = OF_SITES.stream().mapToInt(names -> names.stream().mapToInt(name -> 1 << NAMES.indexOf(name)).sum()).toArray();
-    /** What CERN sends only while there is something to say: its absence says nothing about a set. */
+    /** LOST: for all jobs CERN sends it only at times (for a site in every set), so its absence says nothing about a set. */
     private static final int AT_TIMES = 1 << NAMES.indexOf("LOST_jobs_R");
     private static final Map<String, Integer> COLUMN = columns();
 
@@ -78,6 +82,8 @@ final class JobCounts {
     /** MonALISA keeps some 10 hours: whatever says it is older is not to be believed. */
     private static final long OLDEST = 2 * 86_400_000;
     private static final int REMEMBERED = 64; // sets of a place: two hours
+    /** So often at most is it said that parts are left out. */
+    private static final double TELL = 60;
     private static final int MOST_NAMES = 200;
 
     /** One time and place: a row of job_counts. */
@@ -108,6 +114,10 @@ final class JobCounts {
     private long lastValue = System.nanoTime();
     private int told; // of wrong values, in the log
     private boolean toldOfUser;
+    private int leftUntold; // sets left out that the log does not have yet
+    private Row latestLeft;
+    private long toldLeftAt = System.nanoTime() - Time.nanos(TELL);
+    private String wrong = ""; // with the judging, said once
 
     JobCounts(CollectorMetrics metrics, int most) {
         this.metrics = metrics;
@@ -265,8 +275,20 @@ final class JobCounts {
         if (told++ < 10) Log.line("counts refused, %s: %s", reason, what);
     }
 
-    /** What has been quiet long enough is judged: whole, it is to be written; a part is waited for a while. */
-    synchronized void settle() {
+    /**
+     * Judges what has been quiet long enough: whole, it is to be written; a part is waited for a while. To be called often,
+     * also while the database is away, by the thread that watches the program: so it never throws.
+     */
+    void settle() {
+        try {
+            judge();
+        } catch (RuntimeException e) {
+            if (!e.toString().equals(wrong)) Log.line("the counts cannot be judged: %s", e);
+            wrong = e.toString();
+        }
+    }
+
+    private synchronized void judge() {
         if (!newOthers.isEmpty()) {
             Log.line("the summaries have values without a column, each named here once: %s", String.join(", ", newOthers));
             newOthers.clear();
@@ -276,38 +298,48 @@ final class JobCounts {
         List<Row> open = new ArrayList<>(joining.values());
         open.sort(Comparator.comparingLong(row -> row.time)); // each is compared with the one before it
         int left = 0;
-        Row latest = null;
         for (Row row : open) {
             boolean waitedFor = now - row.first >= Time.nanos(HOLD);
             if (!waitedFor && !(quiet && now - row.last >= Time.nanos(QUIET))) continue;
-            if (whole(row)) {
-                ready.add(row);
-            } else if (waitedFor) {
-                left++;
-                latest = row;
-            } else {
+            boolean whole = false;
+            if (fromEveryPredicate(row)) {
+                TreeMap<Long, Integer> place = sets.computeIfAbsent(row.place, name -> new TreeMap<>());
+                Map.Entry<Long, Integer> before = place.lowerEntry(row.time);
+                // Without one before it, only what may still come can show that it is a part.
+                whole = before == null ? waitedFor : (before.getValue() & ~AT_TIMES & ~row.has) == 0;
+                if (!whole && !waitedFor) continue;
+                // taken, or given up: from now on the measure of the next one
+                place.put(row.time, row.has);
+                if (place.size() > REMEMBERED) place.pollFirstEntry();
+            } else if (!waitedFor) {
                 continue;
+            }
+            if (whole) {
+                ready.add(row);
+            } else {
+                left++;
+                latestLeft = row;
             }
             joining.remove(Arrays.<Object>asList(row.time, row.place));
         }
-        if (latest == null) return;
-        metrics.countsRefused("incomplete", left);
-        Log.line("%d sets of which only a part has come are left out, the latest of %s at %s (after a start: those where the past ends)", left, latest.place,
-                Instant.ofEpochMilli(latest.time));
+        if (left > 0) metrics.countsRefused("incomplete", left);
+        leftUntold += left;
+        if (leftUntold == 0 || now - toldLeftAt < Time.nanos(TELL)) return;
+        Log.line("%d sets of which only a part has come are left out, the latest of %s at %s (after a start: those where the past ends)", leftUntold, latestLeft.place,
+                Instant.ofEpochMilli(latestLeft.time));
+        leftUntold = 0;
+        toldLeftAt = now;
     }
 
-    private boolean whole(Row row) {
+    /** Whether the past of every predicate of its cluster reaches back beyond it, and it has something of each. */
+    private boolean fromEveryPredicate(Row row) {
         int from = row.ofAllJobs ? OF_ALL_JOBS : 0;
         int to = row.ofAllJobs ? OF_ALL_JOBS + 1 : OF_ALL_JOBS;
         for (int i = from; i < to; i++) {
             if (reached[i] == Long.MAX_VALUE || row.time - reached[i] < EDGE) return false;
             if (!row.ofAllJobs && (row.has & PARTS[i]) == 0) return false;
         }
-        TreeMap<Long, Integer> place = sets.computeIfAbsent(row.place, name -> new TreeMap<>());
-        Map.Entry<Long, Integer> before = place.lowerEntry(row.time);
-        place.put(row.time, row.has);
-        if (place.size() > REMEMBERED) place.pollFirstEntry();
-        return before == null || (before.getValue() & ~AT_TIMES & ~row.has) == 0;
+        return true;
     }
 
     /** The oldest of the rows to be written, at most `n` of them. They stay until done. */

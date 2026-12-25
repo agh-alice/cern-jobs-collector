@@ -2,7 +2,9 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Writes the changes into the table, in a thread of its own, oldest first. Whatever the database does, it tries again, for
@@ -11,8 +13,8 @@ import java.util.List;
  * A change leaves the queue when it is committed. What was committed in the last five minutes is written once more after
  * the connection has broken: an asynchronous replica that takes over may not have had it yet. A repeat changes nothing.
  *
- * CERN's counts of jobs are written in between, once a minute, over the same connection: whatever becomes of that, the
- * changes go on.
+ * CERN's counts of jobs are written over the same connection, once a minute and only when no full batch of changes waits:
+ * whatever becomes of that, the changes go on.
  */
 final class JobsWriter {
     private static final int BATCH = 5000;
@@ -113,7 +115,8 @@ final class JobsWriter {
                 if (!said.isEmpty()) Log.line("the database takes rows again");
                 said = "";
                 wait = 1;
-                writeCounts();
+                // The changes first, always: not while a full batch of them waits, nor on the way to the end.
+                if (batch.size() < BATCH && !finishing) writeCounts();
                 // A full batch means there is more: at once.
                 if (batch.size() < BATCH) changes.await(BATCH, Time.nanos(EVERY));
             } catch (SQLException e) {
@@ -132,23 +135,21 @@ final class JobsWriter {
     }
 
     /**
-     * Once a minute, after the changes. What fails here is the counts' alone: it is counted and said, and what is not
-     * written stays for the next time. A connection that has broken is left broken, for the changes to see.
+     * At most one batch of counts, once a minute, or a second later if there are more. What fails here is the counts'
+     * alone: it is counted and said, and what is not written stays for the next time. A connection that has broken is left
+     * broken, for the changes to see.
      */
     private void writeCounts() {
         if (counts == null || System.nanoTime() - countsAt < 0) return;
         countsAt = System.nanoTime() + Time.nanos(COUNTS_EVERY);
         Pulse.beat();
         try {
-            counts.settle();
             table.use(countsTable::create); // also with nothing to write yet: whoever reads finds it
-            for (List<JobCounts.Row> rows; !(rows = counts.head(BATCH)).isEmpty(); counts.done(rows.size())) {
-                List<JobCounts.Row> batch = rows;
-                List<String> refused = new ArrayList<>();
-                int added = table.use(db -> countsTable.write(db, batch, refused));
-                for (String row : refused) Log.line("the database refuses the counts of %s", row);
-                metrics.countsRefused("by_database", refused.size());
-                metrics.countsWrote(added, batch.size() - added - refused.size(), batch.stream().mapToLong(r -> r.time).max().getAsLong());
+            List<JobCounts.Row> batch = counts.head(BATCH);
+            if (!batch.isEmpty()) {
+                writeCounts(batch);
+                counts.done(batch.size());
+                if (!counts.head(1).isEmpty()) countsAt = System.nanoTime() + Time.nanos(EVERY);
             }
             if (!countsSaid.isEmpty()) Log.line("the database takes counts again");
             countsSaid = "";
@@ -159,6 +160,15 @@ final class JobsWriter {
             if (!why.equals(countsSaid)) Log.line("the database takes no counts, trying again in a minute: %s", why);
             countsSaid = why;
         }
+    }
+
+    private void writeCounts(List<JobCounts.Row> batch) throws SQLException {
+        Map<JobCounts.Row, String> refused = new LinkedHashMap<>();
+        int added = countsTable.write(table, batch, refused);
+        for (String row : refused.values()) Log.line("the database refuses the counts of %s", row);
+        metrics.countsRefused("by_database", refused.size());
+        metrics.countsWrote(added, batch.size() - added - refused.size());
+        for (JobCounts.Row row : batch) if (!refused.containsKey(row)) metrics.countsInTable(row.ofAllJobs, row.time);
     }
 
     /** The end wakes it: it does not sit out its wait then. */

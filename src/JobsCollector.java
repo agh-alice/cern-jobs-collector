@@ -92,6 +92,7 @@ final class JobsCollector {
     private final CollectorMetrics metrics;
     private final StatusStream stream;
     private final DataReceiver receiver; // of everything that MonALISA sends
+    private final JobCounts counts; // null: switched off
     private final JobsWriter writer;
     private final Set<Thread> ours = ConcurrentHashMap.newKeySet(); // a death among these ends the program
     /** Two that run side by side are not to act in the same second. `-Dcollector.seed` fixes it for a test. */
@@ -104,7 +105,7 @@ final class JobsCollector {
         this.source = source;
         changes = new Changes(settings.mostChanges);
         metrics = new CollectorMetrics(changes, settings.counts);
-        JobCounts counts = settings.counts ? new JobCounts(metrics, MOST_COUNTS) : null;
+        counts = settings.counts ? new JobCounts(metrics, MOST_COUNTS) : null;
         writer = new JobsWriter(changes, new JobStatusTable(settings.url, settings.user, settings.secret), metrics, settings.keepDays, counts);
         stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable, writer::lookFor);
         receiver = counts == null ? stream : counts.before(stream);
@@ -205,6 +206,7 @@ final class JobsCollector {
         for (;; Pulse.sleep(Time.nanos(0.5))) {
             stream.settle(false);
             stream.checkGap();
+            if (counts != null) counts.settle(); // here: also while the database is away
             writer.breakOffIfStuck();
             long now = System.nanoTime();
             long heardNow = stream.heard();
