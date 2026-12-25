@@ -45,6 +45,8 @@ flowchart LR
 
 **What it takes.** Measured live on 2026-12-25: 40 to 60 changes a second in that night, so 4 to 5 million rows a day, at 170 bytes a row with both indexes; 130 to 220 MB of Java heap. Measured without a network, with a heap of 70% of 1 GiB: 2,000,000 changes that wait for the database take about 200 MiB of it and the whole process at most 605 MiB, or 661 MiB while it writes them, which took 107 s. So `MAX_CHANGES_IN_MEMORY` of 2,000,000 fits; the chart gives the pod 1.5 GiB, for the library's buffers, which that measurement did not have.
 
+**CERN's counts.** Besides the changes it keeps the numbers that MonALISA publishes every two minutes, in `job_counts`, with views by the hour, the day and the set ([decision 7](decisions/0007-cerns-counts-of-jobs.md)). `JobCounts` takes their results before `StatusStream` sees them, joins the values of a site and time, and hands over only sets that nothing shows to be a part; `JobsWriter` writes them with `JobCountsTable` once a minute, after the changes. Whatever fails with them, the changes go on. `COUNTS=off` turns them off.
+
 **In the program.** `JobsCollector` puts the parts together and watches for silence. `StatusStream` takes the library's results, `Changes` is what waits, `JobsWriter` writes it with `JobStatusTable`, `CollectorMetrics` reports. Only `MonalisaSource` touches the library's client, and no test starts it: the tests give results through the same interface, `Source`.
 
 ## Rules both keep to
@@ -66,8 +68,11 @@ flowchart LR
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
 | `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
+| `job_counts` | CERN's counts of jobs at one time and site, or of all jobs: `at`, `site`, running, waiting, ..., and how many entered each state. Never deleted. Its columns are documented in the database | new collector |
 
 The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of each job, for some hours).
+
+`job_counts` has views `job_counts_hourly` and `job_counts_daily` (UTC; their `sets` and `sets_expected` show missing time) and `job_counts_by_set`, which gives the sites of one set, up to a millisecond apart, one `set_at`.
 
 ## Known limits
 

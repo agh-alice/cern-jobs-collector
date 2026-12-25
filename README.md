@@ -5,7 +5,7 @@ Collects data about the jobs of the ALICE experiment at CERN, as they run on the
 | Program | Listens to or asks | Writes |
 |---|---|---|
 | **MLClient**, the inherited collector | MonALISA, ALICE's monitoring system: reports of the running jobs of all sites | one row per job: `job_info` |
-| **jobs-collector**, the new one | MonALISA: every change of status of every job | one row per change: `job_status_changes` |
+| **jobs-collector**, the new one | MonALISA: every change of status of every job, and CERN's counts of jobs by site, every two minutes | one row per change: `job_status_changes`; the counts: `job_counts` |
 | **job details fetcher** | JAliEn, ALICE's Grid middleware: description (JDL), status and trace of each job | `mon_jdls`, `trace`, and the status in `job_info` |
 
 ```mermaid
