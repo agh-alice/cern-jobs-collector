@@ -11,12 +11,17 @@ import pytest
 from stand_in import REPO, StandIn, make
 
 HERE = ("NAMESPACE=jobs", "CONTEXT=ours")
+# tests/test_questions.py runs `status` against what the fetcher really says
 PAGE = """job_details_limit_requests_per_second 120
 job_details_allowed_requests_per_second {allowed}
 job_details_jobs_waiting{{kind="jdl",backlog="false"}} 3
 job_details_jobs_waiting{{kind="jdl",backlog="true"}} 0
-job_details_oldest_unasked_seconds{{kind="jdl",backlog="false"}} 6
+job_details_jobs_waiting{{kind="status",backlog="false"}} 40
+job_details_jobs_waiting{{kind="status",backlog="true"}} 0
 job_details_jobs_waiting{{kind="trace",backlog="false"}} 12
+job_details_jobs_waiting{{kind="trace",backlog="true"}} 0
+job_details_oldest_unasked_seconds{{kind="jdl",backlog="false"}} 6
+job_details_oldest_unasked_seconds{{kind="status",backlog="false"}} 330
 job_details_oldest_unasked_seconds{{kind="trace",backlog="false"}} {trace}
 """
 
@@ -143,6 +148,15 @@ def test_status_of_a_good_day(tmp_path):
 def test_status_fails_when_something_is_not_well(tmp_path, trouble, says):
     result = Cluster(tmp_path, **trouble).make("status", *HERE)
     assert result.returncode == 2 and "NOT WELL" in result.stdout and says in result.stdout, result.stdout + result.stderr
+
+
+def test_status_does_not_take_a_missing_number_for_a_good_one(tmp_path):
+    lines = PAGE.format(allowed=120, trace=300).splitlines()
+    for missing in lines:
+        cluster = Cluster(tmp_path)
+        (tmp_path / "page").write_text("\n".join(line for line in lines if line != missing))
+        result = cluster.make("status", *HERE)
+        assert result.returncode == 2 and f"has no metric {missing.split()[0]}" in result.stderr, missing
 
 
 def test_status_without_mlclient(tmp_path):

@@ -1,6 +1,6 @@
 # Runbook: MLClient, the inherited collector
 
-A Java program that listens to MonALISA for every ALICE site and writes one row for each job into `job_info`. It makes its tables itself (`mon_jdls`, `job_info`, `trace`). It could also fetch the details of the jobs, one at a time over one connection; the [job details fetcher](job-details-fetcher.md) does that now, and MLClient's own three loops are off (`mlclient.detailLoops`).
+A Java program that listens to MonALISA for every ALICE site and writes one row for each job into `job_info`. It makes its tables itself when it first reaches the database (`mon_jdls`, `job_info`, `trace`; not `mon_jobs_data_v3`, which older versions had). It could also fetch the details of the jobs, one at a time over one connection; the [job details fetcher](job-details-fetcher.md) does that now, and MLClient's own three loops are off (`mlclient.detailLoops`).
 
 **Judge it by the rows, not by its own word.** A dead one has reported "queue 0, 0 ms".
 
@@ -31,7 +31,7 @@ What the image expects:
 
 ## 3. The two Secrets
 
-The chart makes none. Never put a secret on a command line or into Git.
+The chart makes none. Never put a secret on a command line or into Git. If you need files for them, keep them in a directory only you can read, and delete them afterwards.
 
 **The Grid certificate** (`certificate.existingSecret`), three keys: the PEM certificate, the PEM private key (not the `.p12`), and a file with the passphrase and nothing else, no newline at its end (`printf '%s' ... > pem-passphrase`):
 
@@ -135,6 +135,8 @@ make status NAMESPACE=datalake-orchestration MLCLIENT=mlclient FETCHER=job-detai
 
 `LandingWritesStalled` and `LandingFetchesStalled`, alerts of the storage chart, watch from the database whether reports and details arrive. Trino's catalog `landing` and the nightly ingest read the same tables. Where alerts go depends on the platform's Alertmanager.
 
+When the database gets a new major version, `psql.image` in the values follows it: `watch`, `make status` and `make verify` ask with that `psql`.
+
 ### Beside the first generation (V1)
 
 The first generation of the datalake runs the same program on its own cluster, with its own database, and is production. Ours was put beside it on 2026-12-22, "as it is" (the owner), so that both fill from the same sources.
@@ -154,7 +156,7 @@ make certificate-renew NAMESPACE=eso-secret-source-datalake SECRET=mlclient-grid
   CERTIFICATE=usercert.pem KEY=userkey.pem PASSPHRASE_FILE=pem-passphrase CONFIRM=yes
 ```
 
-They are copied within an hour, or at once with `kubectl -n datalake-orchestration annotate externalsecret mlclient-grid force-sync=$(date +%s) --overwrite`. Then restart both programs.
+They are copied within an hour (`landing-mon-user` into two namespaces: wait for both), or at once with `kubectl -n datalake-orchestration annotate externalsecret mlclient-grid force-sync=$(date +%s) --overwrite`. Then restart both programs.
 
 The certificate was taken from V1's cluster: the Secrets `cern-certificate` (`usercert.pem`, `userkey.pem`) and `pem-passphrase` in its namespace `monalisa-client`. `landing-mon-user` has `username=mon_user` and a password of `openssl rand -hex 32`.
 
@@ -179,15 +181,15 @@ make status NAMESPACE=datalake-orchestration MLCLIENT=mlclient FETCHER=job-detai
 
 **`mon_user` is the owner that CloudNativePG creates at the start**, with a random password in the Secret `landing-app`. Switching MLClient on puts it under `spec.managed.roles`, with the password from `landing-mon-user`. Read in the documentation and source of CloudNativePG 1.30:
 
-- The role is accepted: refused are only `postgres`, `streaming_replica`, `cnpg_*` and `pg_*`. CloudNativePG's own example manages `app`.
+- The role is accepted: refused are only `postgres`, `streaming_replica`, `cnpg_*` and `pg_*`. CloudNativePG's own example manages `app`. Before that, the live status listed `mon_user` as `not-managed`.
 - It compares the role's attributes with what is declared, and takes the default of `CREATE ROLE` for whatever is missing. So `login: true` has to be there, or the owner could not log in any more. `inherit: true` and `connectionLimit: -1` are the defaults, written out so that the object does not differ from the live one.
 - The ownership does not move: it only does `ALTER ROLE` and `COMMENT ON ROLE`.
 
-**Two things in CloudNativePG write that password.** The second is the instance manager: after each of its starts and each failover it sets the password from the application Secret, `landing-app` unless told otherwise. With the managed role alone every restart would bring the old password back, until the role is reconciled again; nobody knows how long that takes. So the cluster also has `bootstrap.initdb.secret: landing-mon-user`, and both write the same. This is from the source; it had not been tried on a live cluster when it was written. If it misbehaves, removing the `secret:` lines in `templates/landing-db.yaml` leaves the managed role, with that window.
+**Two things in CloudNativePG write that password.** The second is the instance manager: after each of its starts and each failover it sets the password from the application Secret, `landing-app` unless told otherwise. With the managed role alone every restart would bring the old password back, until the role is reconciled again; nobody knows how long that takes. So the cluster also has `bootstrap.initdb.secret: landing-mon-user`, and both write the same. That setting still counts after the start: `GetApplicationSecretName()` reads it at any time, and neither the webhook nor the CRD forbids changing `bootstrap`. This is from the source; it had not been tried on a live cluster when it was written. If it misbehaves, removing the `secret:` lines in `templates/landing-db.yaml` leaves the managed role, with that window.
 
 What follows from it:
 
-- **`landing-app` is stale for `mon_user`.** Whatever builds a connection from it has to use `landing-mon-user`. The Secret `ingest-env` has the password inside `PG_URL`: change both together, or the nightly cannot log in.
+- **`landing-app` is stale for `mon_user`.** CloudNativePG makes it no more, and the one that exists keeps the old password. Whatever builds a connection from it (the recipes for `PG_URL` in datalake-v2's `ingestion-pipeline.md` and `bootstrap-cyfronet.md`) has to use `landing-mon-user`. The Secret `ingest-env` has the password inside `PG_URL`: change both together, or the nightly cannot log in.
 - A manual `ALTER ROLE mon_user NOLOGIN` is undone.
 - Whoever uses the old password can no longer log in from the moment it changes.
 

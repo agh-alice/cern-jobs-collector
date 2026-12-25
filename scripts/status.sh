@@ -38,15 +38,19 @@ fi
 if [ -n "${deployments[fetcher]-}" ]; then
   echo
   page=$(metrics fetcher "${deployments[fetcher]}")
-  value() { awk -v name="job_details_$1" '$1 == name {print $2}' <<<"$page"; }
-  limit=$(value limit_requests_per_second) allowed=$(value allowed_requests_per_second)
-  [ -n "$limit" ] && [ -n "$allowed" ] || die "${deployments[fetcher]} does not say how fast it may ask"
+  # A number that is not there is no good news: then this script and the program do not know the same names any more.
+  value() {
+    awk -v name="job_details_$1" '$1 == name {print $2; found = 1} END {exit !found}' <<<"$page" || die "${deployments[fetcher]} has no metric job_details_$1"
+  }
+  limit=$(value limit_requests_per_second)
+  allowed=$(value allowed_requests_per_second)
   echo "${deployments[fetcher]}: may ask $allowed times a second of at most $limit"
   for kind in jdl status trace; do
-    waiting=$(value "jobs_waiting{kind=\"$kind\",backlog=\"false\"}") backlog=$(value "jobs_waiting{kind=\"$kind\",backlog=\"true\"}")
+    waiting=$(value "jobs_waiting{kind=\"$kind\",backlog=\"false\"}")
+    backlog=$(value "jobs_waiting{kind=\"$kind\",backlog=\"true\"}")
     oldest=$(value "oldest_unasked_seconds{kind=\"$kind\",backlog=\"false\"}")
-    echo "  $kind: ${waiting:-?} wait, ${backlog:-?} more from before; the longest for ${oldest:-?} s"
-    if above "${oldest:-0}" 1200; then problem "jobs wait for more than 20 minutes for the first question about their $kind"; fi
+    echo "  $kind: $waiting wait, $backlog more from before; the longest for $oldest s"
+    if above "$oldest" 1200; then problem "jobs wait for more than 20 minutes for the first question about their $kind"; fi
   done
   # shellcheck disable=SC2016 # expanded in the pod
   brake=$(kube exec "deployment/${deployments[fetcher]}" --container=fetcher -- sh -c 'if [ -e "$STATE_DIR/stop" ]; then echo stopped; else echo free; fi')
