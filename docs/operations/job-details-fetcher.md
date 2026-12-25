@@ -24,7 +24,8 @@ connections and writes the same rows into the same tables. Source: `collector/`.
   loses nothing. A row and its flag are written together or not at all.
 - No connection to CERN waits for the database: one thread writes whatever has arrived, in one statement.
   With writes of 50 ms, one connection still made 21 requests a second, and eight kept to a limit of 120
-  (`collector/tests/test_rate.py`). It uses three database connections in all.
+  (`collector/tests/test_rate.py`). It keeps three database connections, and opens a fourth for as long as it
+  measures how complete its work is (section 5).
 - Only jobs with a report in the last 24 hours, and `last_update` is never written: the nightly ingest
   relies on both after a failover (`ingest/src/alice_ingest/pipeline.py`).
 - A question without a useful answer is repeated after 10 seconds, 80 seconds, 11 minutes and an hour,
@@ -185,6 +186,10 @@ kubectl -n datalake-orchestration port-forward svc/job-details-fetcher 9404 & cu
 | `answers_unwritten` | at 500 the database is too slow or away, and the questions wait for it |
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
+| `recent_jobs` | the jobs whose last report is 7 to 60 minutes old |
+| `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended, their trace (`trace_of_ended`): the first query above. As there, `submitted` leaves out the jobs for which no submit time was ever written, so it is about those that have a status. NaN when there is no such job |
+| `recent_timestamp_seconds` | when the two above were last measured; 0: not yet, and they are NaN. The fetcher that holds the lease measures every 10 minutes. It reads the whole table, for 30 s at most. A measurement that fails counts in `looks_failed_total` and leaves the old values; no alert watches their age |
+| `heap_used_bytes`, `heap_max_bytes`, `gc_seconds_total`, `start_timestamp_seconds` | the Java machine |
 
 | Alert | Means |
 |---|---|

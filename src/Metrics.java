@@ -13,6 +13,8 @@ import java.util.Map;
 final class Metrics {
     private static final double[] BUCKETS = {0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 10, 60};
     private static final Kind[] QUESTIONS = {Kind.STATUS, Kind.TRACE, Kind.JDL};
+    /** What Fetcher.RECENT has after the number of jobs, in its order. */
+    private static final String[] SHARES = {"jdl", "status", "submitted", "trace_of_ended"};
 
     private static final class Times {
         final long[] upTo = new long[BUCKETS.length];
@@ -29,6 +31,8 @@ final class Metrics {
     private long looksFailed;
     private long lastLook;
     private int unwritten;
+    private double[] recent = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}; // not measured yet
+    private long lastMeasured;
 
     Metrics(Brake brake) {
         this.brake = brake;
@@ -70,6 +74,12 @@ final class Metrics {
         lastLook = System.currentTimeMillis() / 1000;
     }
 
+    /** The row of Fetcher.RECENT. */
+    synchronized void measured(double[] row) {
+        recent = row;
+        lastMeasured = System.currentTimeMillis() / 1000;
+    }
+
     /** One family after the other, each with its type first, and the buckets in order: Prometheus insists. */
     synchronized String text() {
         StringBuilder s = new StringBuilder();
@@ -102,6 +112,11 @@ final class Metrics {
         one(s, "answers_unwritten", "gauge", "Answers waiting for the database", unwritten);
         one(s, "looks_failed_total", "counter", "Looks at the database that failed", looksFailed);
         one(s, "last_look_timestamp_seconds", "gauge", "When the jobs were last lined up", lastLook);
+        one(s, "recent_jobs", "gauge", "Jobs whose last report is 7 to 60 minutes old", recent[0]);
+        family(s, "recent_share", "gauge", "Of these, the share that has a detail");
+        for (int i = 0; i < SHARES.length; i++) sample(s, "recent_share", "{what=\"" + SHARES[i] + "\"}", recent[i + 1]);
+        one(s, "recent_timestamp_seconds", "gauge", "When the recent jobs were last measured", lastMeasured);
+        Jvm.write(s, "job_details_");
         return s.toString();
     }
 
