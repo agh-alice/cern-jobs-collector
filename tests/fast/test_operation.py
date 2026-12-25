@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shlex
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -26,17 +27,37 @@ job_details_oldest_unasked_seconds{{kind="trace",backlog="false"}} {trace}
 """
 
 
+COLLECTOR_PAGE = """jobs_collector_last_change_timestamp_seconds {heard}
+jobs_collector_start_timestamp_seconds {started}
+jobs_collector_changes_waiting {waiting}
+jobs_collector_oldest_waiting_seconds {oldest}
+jobs_collector_changes_dropped_total 0
+jobs_collector_reconnects_total 1
+"""
+
+
+def collector_page(heard=2.0, started=5000.0, waiting=7, oldest=0.4) -> str:
+    """`heard` and `started`: so many seconds ago; None is never."""
+    now = time.time()
+    return COLLECTOR_PAGE.format(heard=0 if heard is None else f"{now - heard:.3f}", started=f"{now - started:.3f}", waiting=waiting, oldest=oldest)
+
+
 class Cluster:
     """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
 
     def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
-                 wrong="0", allowed=120.0, trace=300, stopped=False):  # fmt: skip
+                 wrong="0", allowed=120.0, trace=300, stopped=False, pods=None):  # fmt: skip
         self.bin, self.state = tmp_path / "bin", tmp_path / "state"
         self.state.mkdir(exist_ok=True)
         if stopped:
             (self.state / "stop").touch()
         (tmp_path / "page").write_text(PAGE.format(allowed=allowed, trace=trace))
         installed = {"mlclient": mlclient, "collector": collector, "fetcher": "job-details-fetcher"}
+        # of the new collector: what collector_page is told for each, now and not when the tests were read; None: does not answer
+        pods = {pod: None if page is None else collector_page(**page) for pod, page in (pods or {"one": {}, "two": {}}).items()}
+        for pod, page in pods.items():
+            if page is not None:
+                (tmp_path / f"page-{pod}").write_text(page)
         answers = {"'config current-context'": "echo somebody-elses", "'config view '*": "echo https://cluster.example:6443"}
         for part, name in installed.items():
             answers[f"*'get deployment --output=name '*component={part}*"] = f"echo {'deployment.apps/' + name if labels and name else ''}"
@@ -45,8 +66,10 @@ class Cluster:
                 answers[f"*'get deployment {name} '*readyReplicas*"] = f"echo '1|{ready}'"
         answers |= {
             "*'get deployment '*": 'echo "Error from server (NotFound)" >&2; exit 1',
+            "*'get pods '*--output=name": f"printf 'pod/%s\\n' {' '.join(pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
             "*' psql '*": f'sql=$(cat); case "$sql" in *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
+            "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
             "*' curl '*/metrics": f"cat {tmp_path}/page",
             # what the scripts let a pod do, with the directory of the test as its own
             "*' -- sh -c '*": f'while [ "$1" != -- ]; do shift; done; shift; STATE_DIR={self.state} "$@"',
@@ -156,7 +179,36 @@ def test_status_does_not_take_a_missing_number_for_a_good_one(tmp_path):
         cluster = Cluster(tmp_path)
         (tmp_path / "page").write_text("\n".join(line for line in lines if line != missing))
         result = cluster.make("status", *HERE)
-        assert result.returncode == 2 and f"has no metric {missing.split()[0]}" in result.stderr, missing
+        assert result.returncode == 2 and f"there is no metric {missing.split()[0]}" in result.stderr, missing
+
+
+def test_status_shows_each_pod_of_the_new_collector(tmp_path):
+    result = Cluster(tmp_path, collector="jobs-collector").make("status", *HERE)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for pod in ("one", "two"):
+        assert re.search(f"  {pod}: last change heard \\d+ s ago; 7 wait, the oldest for 0 s; 0 dropped and 1 other proxies", result.stdout), result.stdout
+
+
+@pytest.mark.parametrize(
+    "pods, says",
+    [
+        ({"one": {}, "two": {"heard": 500}}, r"two has heard nothing for \d+ s, while another one hears: delete that pod"),
+        ({"one": {"heard": None, "started": 500}, "two": {}}, r"one has heard nothing for \d+ s, while another"),
+        ({"one": {"heard": 500}, "two": {"heard": 500}}, r"one has heard nothing for \d+ s, and no other one hears"),
+        ({"one": {}, "two": {"waiting": 90000, "oldest": 400.5}}, "two cannot write: changes have waited for 400 s"),
+        ({"one": {}, "two": None}, "two does not answer"),
+    ],
+    ids=["one deaf", "one deaf from the start", "both deaf", "one cannot write", "one does not answer"],
+)
+def test_status_judges_each_pod_of_the_new_collector(tmp_path, pods, says):
+    result = Cluster(tmp_path, collector="jobs-collector", pods=pods).make("status", *HERE)
+    assert result.returncode == 2 and re.search(says, result.stdout), result.stdout + result.stderr
+
+
+def test_status_gives_a_pod_that_has_just_started_time_to_hear(tmp_path):
+    pods = {"one": {}, "two": {"heard": None, "started": 20}}
+    result = Cluster(tmp_path, collector="jobs-collector", pods=pods).make("status", *HERE)
+    assert result.returncode == 0 and re.search("two: no change heard since its start \\d+ s ago", result.stdout), result.stdout
 
 
 def test_status_without_mlclient(tmp_path):

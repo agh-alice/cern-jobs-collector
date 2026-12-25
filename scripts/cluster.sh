@@ -54,7 +54,8 @@ container() {
   esac
 }
 
-# metrics PART DEPLOYMENT: the page Prometheus reads
+# metrics PART WHERE: the page Prometheus reads, from deployment/<name> or pod/<name>. Its first line is a comment with the
+# time in the pod: whoever computes how long ago something was must not go by a clock of another machine.
 metrics() {
   local port
   case $1 in
@@ -62,7 +63,8 @@ metrics() {
     collector) port=9405 ;;
     *) die "PART= is fetcher or collector: MLClient has no metrics" ;;
   esac
-  kube exec "deployment/$2" --container="$(container "$1")" -- curl --silent --show-error --fail --max-time 10 "http://127.0.0.1:$port/metrics"
+  # shellcheck disable=SC2016 # expanded in the pod
+  kube exec "$2" --container="$(container "$1")" -- sh -c 'echo "# now $(date +%s)"; exec curl --silent --show-error --fail --max-time 10 "$1"' sh "http://127.0.0.1:$port/metrics"
 }
 
 # ask FILE: what the database answers to the SQL in it, fields separated by |. It is asked in the container `watch` of
@@ -93,6 +95,13 @@ programs() {
     deployments[$part]=$(deployment "$part") || exit 1
   done
   [ ${#deployments[@]} -gt 0 ] || die "none of the programs is here. Is this the right cluster? If they were not installed with the chart: MLCLIENT=, COLLECTOR= and FETCHER= are their names"
+}
+
+# value NAME: that number from the variable `page`. One that is not there is no good news: then this script and the program do
+# not know the same names any more.
+page=
+value() {
+  awk -v name="$1" '$1 == name {print $2; found = 1} END {exit !found}' <<<"$page" || die "there is no metric $1"
 }
 
 # What is not as it should be. Collected, not thrown at once: whoever asks for the status wants to see all of it.
