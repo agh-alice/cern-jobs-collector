@@ -17,3 +17,9 @@ confirmed() {
   echo "Nothing done. To do it, the same command with CONFIRM=yes" >&2
   exit 1
 }
+
+# says_missing ERROR: whether a registry has answered that it has no such thing. "denied" is what GitHub's says about a
+# package that nobody has ever pushed. Everything else, such as no way to the registry, is no answer.
+says_missing() {
+  grep -qiE 'not found|manifest unknown|name unknown|denied' <<<"$1"
+}

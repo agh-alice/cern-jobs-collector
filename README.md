@@ -52,6 +52,12 @@ make build && make test test-acceptance # 25 minutes, Linux and Docker
 
 What changes something outside your directory, such as `make push`, says what it would do and does it only with `CONFIRM=yes`.
 
+**A release** is image, chart and Git tag with one number:
+
+1. Set `version` and `appVersion` in `charts/cern-jobs-collector/Chart.yaml`, and merge that.
+2. Start the workflow [release](.github/workflows/release.yaml) on `main` with that number. It calls `make release`. If it fails on the way, start it again: what is there already is left as it is. A number is never used twice.
+3. `make image-public chart-public VERSION=...`: can anybody fetch both without a login? A new package can be private, and then nobody who depends on the chart can render anything.
+
 ## Running it
 
 [Install the chart](charts/cern-jobs-collector/README.md), then:

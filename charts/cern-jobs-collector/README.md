@@ -41,7 +41,18 @@ certificate:
 helm install jobs oci://ghcr.io/agh-alice/charts/cern-jobs-collector --version <VERSION> --values my-values.yaml
 ```
 
-No version has been released yet. Until then, install from a clone: `helm install jobs charts/cern-jobs-collector`, with an image you have built (`make build`) in `image.repository` and `image.tag`.
+The versions are the [tags](https://github.com/agh-alice/cern-jobs-collector/tags) of the repository; image and chart have the same number.
+
+**As a dependency of a chart of your own:** an exact version, never a range, and the `Chart.lock` in Git ([Helm's documentation](https://helm.sh/docs/topics/registries/)):
+
+```yaml
+dependencies:
+  - name: cern-jobs-collector
+    version: "<VERSION>"
+    repository: oci://ghcr.io/agh-alice/charts
+```
+
+`Chart.lock` holds the number, not the content. So a version here is never overwritten: `make chart-push` refuses it.
 
 Every setting, with its reason: `helm show values oci://ghcr.io/agh-alice/charts/cern-jobs-collector`, or [`values.yaml`](values.yaml). Why the chart is as it is: [`docs/chart.md`](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/chart.md).
 

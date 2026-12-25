@@ -1,0 +1,32 @@
+name: release
+# Started by hand, with the version that Chart.yaml on main already has. It calls `make release` and nothing else: that builds
+# and pushes the image, packs and pushes the chart, and tags the commit last. If it fails on the way, start it again.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, as it stands in charts/cern-jobs-collector/Chart.yaml
+        required: true
+permissions:
+  contents: write  # the tag
+  packages: write  # image and chart
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # whether the commit is on main
+      - uses: docker/login-action@v4  # Helm uses this login, too
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: make release VERSION="$VERSION" CONFIRM=yes
+        env:
+          VERSION: ${{ inputs.version }}  # not written into the command: it is what somebody has typed
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
