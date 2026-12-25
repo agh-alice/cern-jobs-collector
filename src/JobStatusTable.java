@@ -71,7 +71,9 @@ final class JobStatusTable implements Closeable {
     private final String url;
     private final Properties login = new Properties();
     private final Set<LocalDate> days = new HashSet<>(); // whose partitions are known to be there
-    private Connection db;
+    private volatile Connection db;
+    private volatile long busySince; // System.nanoTime, while a call is under way
+    private volatile boolean busy;
 
     JobStatusTable(String url, String user, String password) {
         this.url = url;
@@ -83,8 +85,10 @@ final class JobStatusTable implements Closeable {
         login.setProperty("tcpKeepAlive", "true");
         // after a failover the old primary may still answer, as a replica
         login.setProperty("targetServerType", "primary");
+        // If this program's node vanishes, the server notices within a minute and gives up its locks. That is tcp_user_timeout:
+        // where it is set, as in our database (3 minutes), Linux does not count the keepalives.
         login.setProperty("options", "-c lock_timeout=5s -c statement_timeout=20s -c idle_in_transaction_session_timeout=10s "
-                + "-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3");
+                + "-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3 -c tcp_user_timeout=60000");
     }
 
     private void open() throws SQLException {
@@ -159,10 +163,36 @@ final class JobStatusTable implements Closeable {
      * and no change may be given up for it.
      */
     void prepare(List<Changes.Change> batch) throws SQLException {
-        open();
-        Set<LocalDate> needed = new TreeSet<>();
-        for (Changes.Change c : batch) needed.add(dayOf(c.time));
-        partitions(needed);
+        busy();
+        try {
+            open();
+            Set<LocalDate> needed = new TreeSet<>();
+            for (Changes.Change c : batch) needed.add(dayOf(c.time));
+            partitions(needed);
+        } finally {
+            busy = false;
+        }
+    }
+
+    private void busy() {
+        busySince = System.nanoTime();
+        busy = true;
+    }
+
+    /**
+     * Ends the connection if a call on it has taken longer than this; its thread then gets an error and tries again. For
+     * another thread: a write into a dead connection waits in the kernel, where no timeout of Java's reaches it.
+     */
+    void breakOffAfter(long nanos) {
+        Connection connection = db;
+        if (!busy || connection == null || System.nanoTime() - busySince < nanos) return;
+        busy = false;
+        Log.line("the database has not answered for %.0f s: breaking the connection off", (System.nanoTime() - busySince) / 1e9);
+        try {
+            connection.abort(Runnable::run);
+        } catch (SQLException e) {
+            Log.line("that failed: %s", e.getMessage());
+        }
     }
 
     /**
@@ -174,6 +204,7 @@ final class JobStatusTable implements Closeable {
         // In the order of the key, so that two writers cannot lock each other out.
         Changes.Change[] sorted = batch.toArray(new Changes.Change[0]);
         Arrays.sort(sorted, BY_KEY);
+        busy();
         try {
             return insert(sorted);
         } catch (SQLException e) {
@@ -181,7 +212,10 @@ final class JobStatusTable implements Closeable {
             if (!"23514".equals(e.getSQLState())) throw e;
             days.clear();
             prepare(batch);
+            busy();
             return insert(sorted);
+        } finally {
+            busy = false;
         }
     }
 
@@ -201,12 +235,23 @@ final class JobStatusTable implements Closeable {
         }
     }
 
-    /** Whether the table can be reached; makes it and the partitions of today and tomorrow, if they are missing. */
-    void check() throws SQLException {
-        open();
-        partitions(new TreeSet<>());
-        try (Statement s = db.createStatement()) {
-            yes(s, "SELECT EXISTS (SELECT FROM " + TABLE + " WHERE false)");
+    /**
+     * The newest change in the table, whoever has written it, in milliseconds; 0 if there is none. Makes the table and the
+     * partitions of today and tomorrow, if they are missing. By seq, which has an index: of the last thousand rows.
+     */
+    long newest() throws SQLException {
+        busy();
+        try {
+            open();
+            partitions(new TreeSet<>());
+            try (Statement s = db.createStatement();
+                    ResultSet r = s.executeQuery("SELECT coalesce((extract(epoch FROM max(status_time)) * 1000)::bigint, 0) "
+                            + "FROM (SELECT status_time FROM " + TABLE + " ORDER BY seq DESC LIMIT 1000) newest")) {
+                r.next();
+                return r.getLong(1);
+            }
+        } finally {
+            busy = false;
         }
     }
 

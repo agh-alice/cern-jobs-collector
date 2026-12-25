@@ -25,13 +25,19 @@ flowchart LR
 
 | Rule | Why |
 |---|---|
-| **A repeat changes nothing.** The key is (`job_id`, `status_time`, `status`), and a batch is sorted by it | the history after a start, a second collector and a write whose outcome is unknown are then all harmless. In the same order, two writers cannot lock each other out |
+| **A repeat changes nothing.** The key is (`job_id`, `status_time`, `status_id`: CERN's number of the status), and a batch is sorted by it | the history after a start, a second collector and a write whose outcome is unknown are then all harmless. In the same order, two writers cannot lock each other out |
 | **A change leaves the memory when it is committed** | whatever the database does, it is written again, for ever, after waits of 1 to 10 seconds |
-| **What was committed in the last minute is written again after the connection has broken** | an asynchronous replica that takes over may not have had it yet |
-| **A row the database refuses is found by halving the batch** | it is counted and logged; it does not stop the others |
-| **Nothing is guessed** | the history has job and status in results of their own, tied only by time and node. Where several jobs share these, and their statuses differ, they are counted as ambiguous and left out: a wrong row would stay for ever |
+| **What was committed in the last five minutes is written again after the connection has broken** | an asynchronous replica that takes over may not have had it yet. It says how many rows had been missing |
+| **A row the database refuses is found by halving the batch** | it is counted and logged; it does not stop the others. A batch of which every row is refused is the table's fault: nothing is given up |
+| **Nothing is guessed** | the history has job and status in results of their own, tied only by time, node and farm. They are joined once the whole history is there, and only where one job and one status share the three; its oldest millisecond, where the 5,000 are cut off, is left out. A wrong row would stay for ever |
+| **The library changes nothing and adds nothing** | by default it puts "now" for a time more than a day old or a minute ahead, and subscribes a filter of its own: its settings switch that off. Results of other clusters are left out |
 | **A full memory drops the newest** | the older ones cannot be got again; the other collector may have the newest |
-| **Silence is answered by another proxy of MonALISA, and only then by ending** | a subscription that is lost gives no error. The longest pause measured was 11 s; after 30 s it asks for another proxy, after five tries in vain it writes what waits and ends |
+| **Only a change newer than all before breaks a silence** | the history that comes with a new proxy is no sign that anything is heard |
+| **Silence, while the table gets newer changes, is deafness: another proxy at once** | a subscription that is lost gives no error. The other collector's rows tell. Then every minute |
+| **Silence with nothing newer in the table is waited out for 2 to 4 minutes** | CERN may be silent, or both deaf. By chance, so that the two do not act in the same second |
+| **Only after 15 to 20 minutes of silence does it end** | a new Java machine may help where the library does not. Longer than the 10 minutes after which Kubernetes forgets its back-off |
+| **A gap that cannot be closed is told** | if a history begins after the newest change that was there before it, what lies between is lost: counted (`gap_seconds_total`), logged, alerted |
+| **A call to the database that hangs is broken off after 60 s** | a write into a dead connection waits in the kernel, for up to a quarter of an hour |
 | **The library's settings file is written once, with the subscription in it** | the library watches the file, and when it changes it drops every subscription that is not in it |
 
 **The table.** One partition a day (UTC), made before it is needed and attached, so that nobody who reads or writes is held up; old days are dropped whole ([PostgreSQL on partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html)). `seq` is for whoever loads the rows further: it has gaps, and with two writers a smaller number can become visible after a larger one, so whoever reads by it looks back a minute.
@@ -68,4 +74,4 @@ The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of
 - Its `last_update` is the time of the write, not of the event.
 - A failed job that is started again keeps the trace of its first run.
 - The new collector keeps what waits in memory only: killed, it loses that, and gets back the last 5,000 changes. A break of both collectors, or of the database while they are restarted, that is longer than that loses changes for good.
-- Of a history, the few changes that are ambiguous are left out (18 of 4,975 pairs of time and node in one measured). Unless the other collector heard them live, they are missing.
+- Of a history, the changes that are ambiguous are left out (18 of 4,975 pairs of time and node in one measured, and the oldest millisecond). Unless the other collector heard them live, they are missing.

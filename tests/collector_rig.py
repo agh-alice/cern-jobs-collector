@@ -81,7 +81,18 @@ def wait_rows(db, changes, seconds: float) -> None:
 
 
 class Collector:
-    def __init__(self, image: rig.Image, db, work: Path, name: str = "collector", env: dict | None = None, faster: float = 1, heap: str = "600m", main: str = "CollectorFromLines"):
+    def __init__(
+        self,
+        image: rig.Image,
+        db,
+        work: Path,
+        name: str = "collector",
+        env: dict | None = None,
+        faster: float = 1,
+        heap: str = "600m",
+        main: str = "CollectorFromLines",
+        options=(),
+    ):
         self.state = work / f"{name}-state"
         self.state.mkdir(exist_ok=True)
         self.metrics_port = rig.free_port()
@@ -90,7 +101,7 @@ class Collector:
             "PATH": os.environ["PATH"], "STATE_DIR": str(self.state), "METRICS_PORT": str(self.metrics_port), "POSTGRES_HOST": "127.0.0.1",
             "POSTGRES_PORT": str(db.server.port), "POSTGRES_DB": db.name, "POSTGRES_USER": "mon_user", "POSTGRES_PASSWORD": "unused", **(env or {}),
         }  # fmt: skip
-        options = [f"-Xmx{heap}", f"-Dfetcher.faster={faster}", f"-Djava.io.tmpdir={self.state}"]
+        options = [f"-Xmx{heap}", f"-Dfetcher.faster={faster}", f"-Djava.io.tmpdir={self.state}", *options]
         with self.log.open("a") as log:
             self.process = image.java(main, options=options, env=settings, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
 

@@ -11,15 +11,21 @@ import java.util.List;
 /**
  * The collector with lines on its standard input where MonALISA would be. A line is one result: the time in milliseconds,
  * the node, then name=value, separated by tabs; `cluster=` and `farm=` are not values but where it comes from. The line
- * `null` is no result at all. What MonalisaSource would do about a silence is only said here: the test decides what comes
- * afterwards.
+ * `null` is no result at all, and `die` lets a thread die as one of the library's might. What MonalisaSource would do about
+ * a silence is only said here: the test decides what comes afterwards.
  */
 public final class CollectorFromLines implements Source {
     @Override
     public void start(DataReceiver receiver) {
         Thread lines = new Thread(() -> {
             try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
-                for (String line; (line = in.readLine()) != null;) receiver.addResult(line.equals("null") ? null : result(line));
+                for (String line; (line = in.readLine()) != null;) {
+                    if (line.equals("die")) {
+                        new Thread(() -> {
+                            throw new IllegalStateException("as a thread of the library might");
+                        }, "of-the-library").start();
+                    } else receiver.addResult(line.equals("null") ? null : result(line));
+                }
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             } catch (Exception e) {

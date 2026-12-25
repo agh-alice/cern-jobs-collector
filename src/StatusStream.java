@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * Takes the results of MonALISA and hands on the changes of status in them. The library's threads call it, so it never
@@ -47,9 +48,14 @@ final class StatusStream implements DataReceiver {
     private final Changes changes;
     private final CollectorMetrics metrics;
     private final int keepDays;
+    private final LongSupplier table; // its newest change, milliseconds; -1 before the first answer
     private final Map<List<Object>, Halves> halves = new LinkedHashMap<>(); // by time, node and farm
     private final Map<String, String> hosts = new HashMap<>(); // one object for each name, not one for each change
-    private final AtomicLong results = new AtomicLong(); // usable ones, halves too
+    private final AtomicLong heard = new AtomicLong(); // whole results newer than all before
+    private long newest; // the time of the newest change received, milliseconds
+    private long tableBefore; // the table's newest when a past began to arrive
+    private long receivedBefore; // and ours
+    private long unchecked; // the oldest time of a past whose gap is not yet looked for, or 0
     private int held; // halves
     private long pastBegan; // System.nanoTime of the first half of the past that is arriving
     private long pastLatest; // and of the latest one
@@ -58,17 +64,23 @@ final class StatusStream implements DataReceiver {
     private volatile long heardAt = System.nanoTime();
     private volatile boolean closed;
 
-    StatusStream(Changes changes, CollectorMetrics metrics, int keepDays) {
+    StatusStream(Changes changes, CollectorMetrics metrics, int keepDays, LongSupplier table) {
         this.changes = changes;
         this.metrics = metrics;
         this.keepDays = keepDays;
+        this.table = table;
     }
 
     @Override
     public void addResult(Result r) {
         try {
             take(r);
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
+            // The library's thread would swallow it: what is this bad ends the program.
+            if (e instanceof Error) {
+                e.printStackTrace();
+                Runtime.getRuntime().halt(1);
+            }
             refuse("malformed", "a result that cannot be read: " + e);
         }
     }
@@ -112,10 +124,17 @@ final class StatusStream implements DataReceiver {
             refuse("malformed", "a result with " + wrong);
             return;
         }
-        heardAt = System.nanoTime();
-        results.incrementAndGet();
-        if (job != null && status != null) change(job.longValue(), status.intValue(), r.time, r.NodeName);
-        else half(job, status, r);
+        if (job == null || status == null) {
+            half(job, status, r);
+            return;
+        }
+        // Only a change newer than all before is a sign that we hear: the past that comes with a new proxy is not.
+        if (r.time > newest) {
+            heardAt = System.nanoTime();
+            heard.incrementAndGet();
+            metrics.heardNew();
+        }
+        change(job.longValue(), status.intValue(), r.time, r.NodeName);
     }
 
     private static boolean whole(double value) {
@@ -132,6 +151,8 @@ final class StatusStream implements DataReceiver {
             metrics.refused("too_old", 1); // or it would bring back a day that has been dropped
             return;
         }
+        // A clock far ahead must not make everything after it look old.
+        newest = Math.max(newest, Math.min(time, System.currentTimeMillis()));
         String status = name(statusId);
         changes.add(new Changes.Change(job, statusId, status, time, host(node)));
         metrics.change(status);
@@ -147,6 +168,8 @@ final class StatusStream implements DataReceiver {
         if (halves.isEmpty()) {
             pastBegan = now;
             pastOldest = r.time;
+            tableBefore = table.getAsLong();
+            receivedBefore = newest;
         }
         pastLatest = now;
         pastOldest = Math.min(pastOldest, r.time);
@@ -181,6 +204,25 @@ final class StatusStream implements DataReceiver {
         });
         halves.clear();
         held = 0;
+        unchecked = pastOldest;
+        checkGap();
+    }
+
+    /**
+     * A past that begins after the newest change that was there before it: what happened in between is lost, and nothing
+     * else would tell. To be called often: at the first start the table may not have answered yet.
+     */
+    synchronized void checkGap() {
+        if (unchecked == 0) return;
+        // The writer asks before it writes anything, so the first answer says what was there before this past.
+        long was = tableBefore >= 0 ? tableBefore : table.getAsLong();
+        if (was < 0) return;
+        long before = Math.max(was, receivedBefore);
+        if (before > 0 && unchecked > before) {
+            metrics.gap((unchecked - before) / 1000.0);
+            Log.line("what happened from %s to %s is lost: the past does not reach back over the break", Instant.ofEpochMilli(before), Instant.ofEpochMilli(unchecked));
+        }
+        unchecked = 0;
     }
 
     private void refuse(String reason, String what) {
@@ -190,12 +232,17 @@ final class StatusStream implements DataReceiver {
         }
     }
 
-    /** How many usable results have come, halves too. */
-    long results() {
-        return results.get();
+    /** How many whole results have come that were newer than all before them. */
+    long heard() {
+        return heard.get();
     }
 
-    /** Since the last of them, or since the start. */
+    /** The time of the newest change received, milliseconds; 0 if none. */
+    synchronized long newestHeard() {
+        return newest;
+    }
+
+    /** Since the last of those, or since the start. */
     long silentNanos() {
         return System.nanoTime() - heardAt;
     }

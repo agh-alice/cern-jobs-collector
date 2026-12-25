@@ -3,6 +3,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -15,12 +18,10 @@ import java.util.logging.Logger;
  * something arrives.
  */
 final class JobsCollector {
-    /** So long after the start without anything, another proxy is asked for. */
+    /** So long after the start without anything, it counts as silent. */
     private static final double NOTHING_YET = 60;
-    /** So long after that it is given time. */
-    private static final double PATIENCE = 60;
-    /** So many in a row without a change in between, then a new Java machine may help where the library does not. */
-    private static final int TRIES = 5;
+    /** So often a deaf one, which hears nothing while the other one does, asks for another proxy; times chance. */
+    private static final double DEAF = 60;
     /** So long SIGTERM waits for what is not in the database yet. */
     private static final double LAST_WORDS = 20;
 
@@ -78,15 +79,19 @@ final class JobsCollector {
     private final CollectorMetrics metrics;
     private final StatusStream stream;
     private final JobsWriter writer;
+    private final Set<Thread> ours = ConcurrentHashMap.newKeySet(); // a death among these ends the program
+    /** Two that run side by side are not to act in the same second. `-Dcollector.seed` fixes it for a test. */
+    private final Random chance = Long.getLong("collector.seed") == null ? new Random() : new Random(Long.getLong("collector.seed"));
     private volatile boolean subscribed;
+    private volatile boolean wasReady;
 
     JobsCollector(Settings settings, Source source) {
         this.settings = settings;
         this.source = source;
         changes = new Changes(settings.mostChanges);
         metrics = new CollectorMetrics(changes);
-        stream = new StatusStream(changes, metrics, settings.keepDays);
         writer = new JobsWriter(changes, new JobStatusTable(settings.url, settings.user, settings.secret), metrics, settings.keepDays);
+        stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable);
     }
 
     public static void main(String[] args) throws IOException, InterruptedException {
@@ -111,85 +116,127 @@ final class JobsCollector {
     }
 
     void run() throws IOException, InterruptedException {
-        // A thread that dies unexpectedly would leave a program that looks alive and does nothing.
+        // A thread of ours that dies unexpectedly would leave a program that looks alive and does nothing. One of the
+        // library's may die and the changes still come: it is counted, and silence would end us if they did not.
+        ours.add(Thread.currentThread());
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
             e.printStackTrace();
-            Runtime.getRuntime().halt(1);
+            if (ours.contains(thread)) Runtime.getRuntime().halt(1);
+            metrics.libraryError();
+            Log.line("a thread of the library has died, %s: %s", thread.getName(), e);
         });
         Logger.getLogger("").setLevel(Level.WARNING);
-        metrics.serve(settings.metricsPort, () -> subscribed && stream.results() > 0 && metrics.reachedWithin(30));
-        new Thread(() -> {
-            Pulse.beat();
+        metrics.serve(settings.metricsPort, this::ready);
+        start("write", () -> {
             try {
                 writer.run();
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e); // nobody does that
             }
-        }, "write").start();
+        });
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop, "stop"));
-        new Thread(() -> {
+        start("source", () -> {
             try {
                 source.start(stream);
                 subscribed = true;
             } catch (Exception e) {
                 throw new IllegalStateException("the subscription has failed", e);
             }
-        }, "source").start();
+        });
         watch();
     }
 
+    private void start(String name, Runnable task) {
+        Thread thread = new Thread(task, name);
+        ours.add(thread);
+        thread.start();
+    }
+
     /**
-     * A subscription that is lost gives no error: silence is the only sign of it. So after a silence it asks for another
-     * proxy, which subscribes anew, and ends only when that does not help. Meanwhile everything else goes on.
+     * From the first time that it has heard something and reached the table, and then for good: nobody sends us requests,
+     * and "not ready" only tells Kubernetes that it may take the pod away, with all that waits in its memory.
+     */
+    private boolean ready() {
+        if (!wasReady) wasReady = subscribed && stream.heard() > 0 && metrics.everReached();
+        return wasReady;
+    }
+
+    private double between(double least, double most) {
+        return least + chance.nextDouble() * (most - least);
+    }
+
+    /**
+     * A subscription that is lost gives no error: silence is the only sign of it. Only a change newer than all before
+     * breaks a silence; the past that comes with a new proxy does not. If the table has something newer than we have, the
+     * other collector hears and we are deaf: another proxy at once, then every minute. If it has not, CERN is silent, or
+     * both of us are deaf: the connection is kept for some minutes before another proxy is tried. Only after a quarter of
+     * an hour does it end, to begin anew: longer than the 10 minutes after which Kubernetes forgets its back-off.
      */
     private void watch() throws InterruptedException {
-        long before = 0; // results at the last look
-        long again = System.nanoTime(); // not before this
-        int tries = 0;
-        boolean said = false;
+        double end = between(15, 20) * 60;
+        long heard = 0;
+        long asked = 0; // when another proxy was last asked for in this silence; 0: not yet
+        boolean askedAsDeaf = false;
+        double pause = 0;
+        double patience = 0; // while nobody hears anything
+        long ending = 0; // since when, or 0
         for (;; Pulse.sleep(Time.nanos(0.5))) {
             stream.settle(false);
+            stream.checkGap();
+            writer.breakOffIfStuck();
             long now = System.nanoTime();
-            long results = stream.results();
-            if (results > before) {
-                tries = 0;
-                again = now;
-            }
-            before = results;
-            double limit = results == 0 ? NOTHING_YET : settings.silence;
-            if (stream.silentNanos() < Time.nanos(limit) || now - again < 0) continue;
-            if (tries < TRIES) {
-                tries++;
-                again = now + Time.nanos(PATIENCE);
-                metrics.reconnected();
-                Log.line("nothing for %.0f s: asking for another proxy, try %d of %d", stream.silentNanos() / 1e9, tries, TRIES);
-                source.otherProxy();
+            long heardNow = stream.heard();
+            long silent = stream.silentNanos();
+            if (heardNow > heard || silent < Time.nanos(heardNow == 0 ? NOTHING_YET : settings.silence)) {
+                heard = heardNow;
+                asked = 0;
+                askedAsDeaf = false;
+                patience = 0;
+                if (ending != 0) writer.finish(false);
+                ending = 0;
                 continue;
             }
-            stream.settle(true);
-            if (changes.waiting() == 0) {
-                Log.line("still nothing after %d other proxies: ending, a new start may help", TRIES);
-                Runtime.getRuntime().halt(1);
+            if (silent >= Time.nanos(end)) {
+                if (ending == 0) {
+                    Log.line("nothing for %.0f minutes: ending once everything is written, a new start may help", end / 60);
+                    ending = now;
+                    stream.settle(true);
+                    writer.finish(true);
+                }
+                if (writer.finishedSince(ending)) Runtime.getRuntime().halt(1);
+                continue;
             }
-            // Ending now would throw away what waits, and a new start cannot write it either.
-            if (!said) Log.line("still nothing after %d other proxies: ending once the database has taken the %d changes that wait", TRIES, changes.waiting());
-            said = true;
+            boolean deaf = writer.newestInTable() > stream.newestHeard();
+            if (patience == 0) patience = between(2, 4) * 60;
+            boolean due;
+            if (deaf) due = !askedAsDeaf || now - asked >= Time.nanos(pause);
+            else due = asked == 0 ? silent >= Time.nanos(patience) : now - asked >= Time.nanos(patience);
+            if (!due) continue;
+            asked = now;
+            askedAsDeaf = deaf;
+            pause = DEAF * between(0.75, 1.25);
+            metrics.reconnected();
+            Log.line("nothing for %.0f s, %s: asking for another proxy", silent / 1e9, deaf ? "while the table has newer changes" : "and nothing newer in the table either");
+            source.otherProxy();
         }
     }
 
-    /** SIGTERM: what has been received is written, then it ends well. */
+    /** SIGTERM: what has been received is written, then it ends well. If something had to be left, it says so and ends with 1. */
     private void stop() {
+        long since = System.nanoTime();
         stream.close();
         stream.settle(true);
-        long end = System.nanoTime() + Time.nanos(LAST_WORDS);
+        writer.finish(true);
         try {
-            while (changes.waiting() > 0 && System.nanoTime() - end < 0) Thread.sleep(50);
+            while (!writer.finishedSince(since) && System.nanoTime() - since < Time.nanos(LAST_WORDS)) Thread.sleep(50);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        int left = changes.waiting();
-        if (left > 0) Log.line("ending with %d changes that the database has not taken", left);
-        else Log.line("everything received is written: ending");
-        Runtime.getRuntime().halt(0);
+        if (writer.finishedSince(since)) {
+            Log.line("everything received is written: ending");
+            Runtime.getRuntime().halt(0);
+        }
+        Log.line("ending with %d changes that the database has not taken, and what was written lately may not be there", changes.waiting());
+        Runtime.getRuntime().halt(1);
     }
 }

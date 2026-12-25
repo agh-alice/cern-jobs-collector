@@ -50,3 +50,16 @@ def test_collector_writes_the_others_when_the_database_refuses_a_row(image, empt
     rig.wait_for(lambda: collector.metrics()["changes_waiting"] == 0, 10)
     assert len(collector_rig.rows(empty)) == len(changes)
     collector.kill()
+
+
+def test_collector_keeps_a_batch_of_which_the_database_refuses_every_row(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    empty.execute("ALTER TABLE job_status_changes ADD CONSTRAINT none CHECK (job_id < 0)")  # the table's fault, not the rows'
+    changes = [Change(7_000_000 + i, 7, collector_rig.now_ms() - 100 + i) for i in range(50)]
+    collector.tell(changes)
+    rig.wait_for(lambda: collector.metrics()["writes_failed_total"] >= 2, 15)
+    assert collector.metrics()["changes_waiting"] == 50 and collector.metrics()['changes_refused_total{reason="by_database"}'] == 0
+    empty.execute("ALTER TABLE job_status_changes DROP CONSTRAINT none")
+    collector_rig.wait_rows(empty, changes, 20)
+    collector.kill()

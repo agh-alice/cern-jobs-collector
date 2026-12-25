@@ -89,3 +89,19 @@ tests:
     alert_rule_test:
       - {eval_time: 34m, alertname: JobsCollectorRestless, exp_alerts: []}
       - {eval_time: 45m, alertname: JobsCollectorRestless, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, job: jobs-collector, pod: a}}]}
+
+  - name: what-happened-in-a-break-is-lost
+    interval: 1m
+    input_series:
+      # a new pod has counted its gap before it is first looked at
+      - {series: 'jobs_collector_gap_seconds_total{namespace="jobs",job="jobs-collector",pod="new"}', values: '_x10 30x110'}
+      - {series: 'jobs_collector_gap_seconds_total{namespace="jobs",job="jobs-collector",pod="old"}', values: '0x20 40x100'}
+      - {series: 'jobs_collector_gap_seconds_total{namespace="jobs",job="jobs-collector",pod="well"}', values: '0x120'}
+    alert_rule_test:
+      - {eval_time: 12m, alertname: JobsCollectorGap, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs, job: jobs-collector, pod: new}}]}
+      - eval_time: 30m
+        alertname: JobsCollectorGap
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: jobs, job: jobs-collector, pod: new}
+          - exp_labels: {severity: critical, namespace: jobs, job: jobs-collector, pod: old}
+      - {eval_time: 110m, alertname: JobsCollectorGap, exp_alerts: []}

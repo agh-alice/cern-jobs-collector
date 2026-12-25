@@ -1,4 +1,5 @@
-"""Silence is the only sign of a lost subscription: another proxy first, and the end only when that does not help."""
+"""Silence is the only sign of a lost subscription. Only a change newer than all before breaks it, and the table tells
+whether the other collector hears."""
 
 from __future__ import annotations
 
@@ -15,26 +16,59 @@ def asked(collector) -> int:
     return collector.log.read_text().count(ASKS) if collector.log.exists() else 0
 
 
-def test_collector_asks_for_another_proxy_and_goes_on_when_that_helps(image, empty, tmp_path):
-    # ten times faster: 30 s of silence are 3, the 60 s of patience are 6
-    collector = collector_rig.Collector(image, empty, tmp_path, faster=10)
-    collector.wait_up(empty)
-    changes = collector_rig.lives(20)
-    collector.tell(changes[:70])
+def two(image, empty, tmp_path, faster: float):
+    both = [collector_rig.Collector(image, empty, tmp_path, name, faster=faster, options=[f"-Dcollector.seed={seed}"]) for seed, name in ((1, "one"), (2, "other"))]
+    for collector in both:
+        collector.wait_up(empty)
+    return both
+
+
+def test_collector_that_is_deaf_while_the_other_one_hears_asks_at_once(image, empty, tmp_path):
+    # twenty times faster: 30 s of silence are 1.5, the minute between two tries is 3, the 2 to 4 minutes are 6 to 12
+    one, other = two(image, empty, tmp_path, 20)
+    first = Change(7_000_000, 7, collector_rig.now_ms())
+    one.tell([first])
+    other.tell([first])
     began = time.monotonic()
-    rig.wait_for(lambda: asked(collector) == 1, 10, 0.05)
-    assert 2.5 < time.monotonic() - began < 5
-    assert collector.metrics()["reconnects_total"] == 1
-    assert collector.process.poll() is None
-    # the new proxy sends the past again, in halves, and what is new
-    collector.send(half for c in changes[:70] for half in c.halves())
-    collector.tell(changes[70:])
-    collector_rig.wait_rows(empty, changes, 10)
+    turn = 0
+    while not asked(other):
+        assert time.monotonic() - began < 5, "it waited as if nobody heard anything"
+        turn += 1
+        one.tell([Change(7_000_000 + turn, 7, collector_rig.now_ms())])
+        time.sleep(0.2)
+    assert time.monotonic() - began > 1.4
+    # the past that comes with the new proxy is not heard: it stays deaf, and asks again
+    stamp = other.metrics()["last_change_timestamp_seconds"]
+    other.send(half for c in [first, Change(7_000_001, 7, collector_rig.now_ms() - 100)] for half in c.halves())
+    again = time.monotonic()
+    while asked(other) < 2:
+        assert time.monotonic() - again < 6
+        turn += 1
+        one.tell([Change(7_000_000 + turn, 7, collector_rig.now_ms())])
+        time.sleep(0.2)
+    assert other.metrics()["last_change_timestamp_seconds"] == stamp
+    assert asked(one) == 0 and other.metrics()["reconnects_total"] == asked(other)
+    one.kill()
+    other.kill()
+
+
+def test_collector_two_that_hear_nothing_wait_for_minutes_and_not_for_the_same_ones(image, empty, tmp_path):
+    one, other = two(image, empty, tmp_path, 20)
+    change = Change(7_000_000, 7, collector_rig.now_ms())
+    one.tell([change])
+    other.tell([change])
     began = time.monotonic()
-    rig.wait_for(lambda: asked(collector) == 2, 10, 0.05)
-    assert time.monotonic() - began < 5, "and the next silence is treated like the first"
-    assert "try 2 of" not in collector.log.read_text()
-    collector.kill()
+    at = {}
+    while len(at) < 2:
+        assert time.monotonic() - began < 20
+        for name, collector in (("one", one), ("other", other)):
+            if name not in at and asked(collector):
+                at[name] = time.monotonic() - began
+        time.sleep(0.05)
+    assert min(at.values()) > 5, "nothing newer in the table: CERN is silent, or both are deaf"
+    assert abs(at["one"] - at["other"]) > 5 / 20, at
+    one.kill()
+    other.kill()
 
 
 def test_collector_a_pause_of_15_seconds_does_nothing(image, empty, tmp_path):
@@ -47,16 +81,8 @@ def test_collector_a_pause_of_15_seconds_does_nothing(image, empty, tmp_path):
     collector.kill()
 
 
-def test_collector_that_has_heard_nothing_yet_waits_longer(image, empty, tmp_path):
-    began = time.monotonic()
-    collector = collector_rig.Collector(image, empty, tmp_path, faster=20)  # 60 s are 3, 30 s would be 1.5
-    rig.wait_for(lambda: asked(collector) == 1, 20, 0.05)
-    assert 3 <= time.monotonic() - began < 7, "from its start, which is a moment after ours"
-    collector.kill()
-
-
-def test_collector_after_five_proxies_in_vain_writes_what_waits_and_ends_with_1(image, empty, tmp_path):
-    collector = collector_rig.Collector(image, empty, tmp_path, faster=20)  # 1.5 s, then 3 s for each of the five
+def test_collector_after_a_quarter_of_an_hour_of_silence_writes_what_waits_and_ends_with_1(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path, faster=100)  # 2 to 4 minutes are 1.2 to 2.4 s, 15 to 20 are 9 to 12
     collector.wait_up(empty)
     lock = empty.connect()
     lock.autocommit = False
@@ -64,9 +90,9 @@ def test_collector_after_five_proxies_in_vain_writes_what_waits_and_ends_with_1(
     changes = collector_rig.lives(20)
     began = time.monotonic()
     collector.tell(changes)
-    rig.wait_for(lambda: "ending once the database has taken" in collector.log.read_text(), 40, 0.05)
-    assert 14 < time.monotonic() - began < 22
-    assert asked(collector) == 5
+    rig.wait_for(lambda: "ending once everything is written" in collector.log.read_text(), 30, 0.05)
+    assert 8.5 < time.monotonic() - began < 14
+    assert asked(collector) >= 3
     time.sleep(1)
     assert collector.process.poll() is None, "it does not throw away what waits"
     lock.rollback()

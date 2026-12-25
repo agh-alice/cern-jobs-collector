@@ -47,9 +47,11 @@ final class CollectorMetrics {
     private long writesFailed;
     private long partitionsDropped;
     private long reconnects;
+    private long libraryErrors;
+    private double gapSeconds;
     private long lastChange;
     private long lastWrite;
-    private long reached; // System.nanoTime, or 0: the table has never been reached
+    private boolean reached; // the table, ever
 
     CollectorMetrics(Changes changes) {
         this.changes = changes;
@@ -60,7 +62,19 @@ final class CollectorMetrics {
 
     synchronized void change(String status) {
         heard.merge(status.startsWith("UNKNOWN_") ? "UNKNOWN" : status, 1L, Long::sum);
+    }
+
+    /** A change newer than any before: the past, sent again, is no sign that anything is heard. */
+    synchronized void heardNew() {
         lastChange = System.currentTimeMillis();
+    }
+
+    synchronized void gap(double seconds) {
+        gapSeconds += seconds;
+    }
+
+    synchronized void libraryError() {
+        libraryErrors++;
     }
 
     synchronized void refused(String reason, long n) {
@@ -89,11 +103,11 @@ final class CollectorMetrics {
     }
 
     synchronized void reached() {
-        reached = System.nanoTime();
+        reached = true;
     }
 
-    synchronized boolean reachedWithin(double seconds) {
-        return reached != 0 && System.nanoTime() - reached < Time.nanos(seconds);
+    synchronized boolean everReached() {
+        return reached;
     }
 
     /** One family after the other, each with its type first, and the buckets in order: Prometheus insists. */
@@ -111,7 +125,9 @@ final class CollectorMetrics {
         one(s, "writes_failed_total", "counter", "Tries at the database that failed", writesFailed);
         histogram(s, "write_seconds", "How long one batch takes to be written", write);
         histogram(s, "change_to_row_seconds", "From the change of status to its row", late);
-        one(s, "last_change_timestamp_seconds", "gauge", "When the last change was heard", lastChange / 1000.0);
+        one(s, "last_change_timestamp_seconds", "gauge", "When the last change newer than all before was heard", lastChange / 1000.0);
+        one(s, "gap_seconds_total", "counter", "Seconds of which what happened is lost: the past did not reach back over a break", gapSeconds);
+        one(s, "library_errors_total", "counter", "Threads of the MonALISA library that have died", libraryErrors);
         one(s, "reconnects_total", "counter", "Other proxies taken because nothing came", reconnects);
         one(s, "last_write_timestamp_seconds", "gauge", "When the last batch was written", lastWrite / 1000.0);
         one(s, "start_timestamp_seconds", "gauge", "When the program started", started / 1000.0);

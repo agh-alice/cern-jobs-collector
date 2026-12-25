@@ -15,7 +15,7 @@ from collector_rig import Change
 FAMILIES = {
     "changes_total", "changes_refused_total", "changes_waiting", "oldest_waiting_seconds", "changes_dropped_total", "rows_written_total", "rows_repeated_total",
     "writes_failed_total", "write_seconds", "change_to_row_seconds", "last_change_timestamp_seconds", "reconnects_total", "last_write_timestamp_seconds",
-    "start_timestamp_seconds", "partitions_dropped_total", "heap_used_bytes", "heap_max_bytes", "gc_seconds_total",
+    "start_timestamp_seconds", "partitions_dropped_total", "heap_used_bytes", "heap_max_bytes", "gc_seconds_total", "gap_seconds_total", "library_errors_total",
 }  # fmt: skip
 
 
@@ -63,18 +63,34 @@ def test_collector_metrics_are_all_there_from_the_start_and_prometheus_takes_the
     collector.kill()
 
 
-def test_collector_is_ready_once_it_hears_and_can_write_and_healthy_without_a_database(image, server, empty, tmp_path):
-    collector = collector_rig.Collector(image, empty, tmp_path, faster=60, env={"SILENCE_SECONDS": "86400"})  # 30 s are 0.5, ten minutes are 10
+def test_collector_ready_once_stays_ready_and_healthy_without_a_database(image, server, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path, faster=60, env={"SILENCE_SECONDS": "86400"})  # ten minutes are 10
     collector.wait_up(empty)
-    collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
-    rig.wait_for(lambda: collector.status("readyz") == 200, 10, 0.05)
     server.stop()
-    rig.wait_for(lambda: collector.status("readyz") == 503, 10, 0.05)
-    time.sleep(12)  # longer than any thread may be silent
-    assert collector.status("healthz") == 200, "a new start would not bring the database back"
+    collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
+    time.sleep(1)
+    assert collector.status("readyz") in (200, 503)  # it has reached the table before the database went
     server._serve()
     empty._conn = None
     rig.wait_for(lambda: collector.status("readyz") == 200, 20, 0.05)
+    server.stop()
+    time.sleep(12)  # longer than any thread may be silent
+    assert collector.status("readyz") == 200, "not ready would only let Kubernetes take it away, with all that waits"
+    assert collector.status("healthz") == 200, "a new start would not bring the database back"
+    server._serve()
+    empty._conn = None
+    collector.kill()
+
+
+def test_collector_started_without_a_database_is_not_ready_until_it_has_one(image, server, empty, tmp_path):
+    server.stop()
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    rig.wait_for(lambda: collector.status("healthz") == 200, 30, 0.05)
+    collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
+    rig.wait_for(lambda: collector.total("changes_total") == 1, 10)
+    assert collector.status("readyz") == 503
+    server._serve()
+    rig.wait_for(lambda: collector.status("readyz") == 200, 20, 0.1)
     collector.kill()
 
 
@@ -94,4 +110,16 @@ def test_collector_that_subscribes_to_nothing_says_so_and_is_never_ready(image, 
     assert collector.status("readyz") == 503
     assert "subscribed to nothing, so it never becomes ready" in collector.log.read_text()
     assert not (collector.state / "App.properties").exists()
+    collector.kill()
+
+
+def test_collector_lives_when_a_thread_of_the_library_dies(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    collector.send(["die"])
+    rig.wait_for(lambda: collector.metrics()["library_errors_total"] == 1, 10)
+    change = Change(7_000_001, 15, collector_rig.now_ms())
+    collector.tell([change])
+    collector_rig.wait_rows(empty, [change], 10)
+    assert collector.process.poll() is None
     collector.kill()

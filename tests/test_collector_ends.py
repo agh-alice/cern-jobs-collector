@@ -32,7 +32,7 @@ def test_collector_sigterm_writes_everything_received_and_ends_well(image, empty
 
 
 @pytest.mark.parametrize("database", ["away", "never there"])
-def test_collector_sigterm_without_a_database_ends_well_after_a_while(image, empty, server, tmp_path, database):
+def test_collector_sigterm_without_a_database_gives_up_after_a_while_and_says_so(image, empty, server, tmp_path, database):
     env = {"POSTGRES_PORT": str(rig.free_port())} if database == "never there" else {}
     collector = collector_rig.Collector(image, empty, tmp_path, env=env, faster=4)  # 20 s are 5
     rig.wait_for(lambda: collector.status("healthz") == 200, 30, 0.05)
@@ -43,9 +43,45 @@ def test_collector_sigterm_without_a_database_ends_well_after_a_while(image, emp
     rig.wait_for(lambda: collector.total("changes_total") == 70, 10)
     assert collector.status("readyz") == 503 or database == "away"  # away for less than 30 s still counts as reached
     began = time.monotonic()
-    assert collector.terminate(20) == 0
+    assert collector.terminate(20) == 1, "something had to be left"
     assert 4 < time.monotonic() - began < 10
     assert "changes that the database has not taken" in collector.log.read_text()
     if database == "away":
         server._serve()  # for the fixture, which stops it
         empty._conn = None
+
+
+def test_collector_sigterm_waits_for_what_is_being_written_again(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    changes = collector_rig.lives(100)
+    collector.tell(changes)
+    collector_rig.wait_rows(empty, changes, 10)
+    other = empty.connect()
+    other.autocommit = False
+    other.cursor().execute("LOCK TABLE job_status_changes IN EXCLUSIVE MODE")
+    empty.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'jobs-collector'")
+    # nothing waits, but what was committed is being written again: a replica that took over might not have it
+    rig.wait_for(lambda: empty.rows("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'jobs-collector' AND wait_event_type = 'Lock'")[0][0] == 1, 15, 0.05)
+    collector.process.terminate()
+    time.sleep(2)
+    assert collector.process.poll() is None
+    other.rollback()
+    other.close()
+    assert collector.process.wait(20) == 0
+    assert "written again after the break: 700 changes, 0 of their rows had been missing" in collector.log.read_text()
+
+
+def test_collector_sigterm_wakes_a_writer_that_waits_for_its_next_try(image, server, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    server.stop()
+    changes = collector_rig.lives(10)
+    collector.tell(changes)
+    rig.wait_for(lambda: collector.metrics()["writes_failed_total"] >= 4, 30)  # it waits 8 s now
+    server._serve()
+    empty._conn = None
+    began = time.monotonic()
+    assert collector.terminate(20) == 0
+    assert time.monotonic() - began < 5
+    assert collector_rig.rows(empty) == {c.row() for c in changes}

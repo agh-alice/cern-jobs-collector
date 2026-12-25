@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import threading
 import time
 
@@ -94,6 +95,8 @@ def test_collector_gives_the_same_table_whatever_the_database_does(image, server
     stop.set()
     feeder.join()
     collector_rig.wait_rows(empty, changes, 40)
+    # after the replica took over, what had been committed on the old one only was written again
+    assert max(int(n) for n in re.findall(r"(\d+) of their rows had been missing", collector.log.read_text())) > 0
     metrics = collector.metrics()
     assert metrics["changes_dropped_total"] == 0
     assert collector.total("changes_refused_total") == metrics['changes_refused_total{reason="ambiguous"}'] == 1  # the oldest of that past

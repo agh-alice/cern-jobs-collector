@@ -71,7 +71,7 @@ spec:
             - /bin/sh
             - -c
             - |
-              exec java -XX:MaxRAMPercentage=70 \
+              exec java -XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError \
                 -Dfile.encoding=UTF-8 \
                 -Djava.io.tmpdir=/tmp \
                 -Duser.home=/tmp \
@@ -140,7 +140,8 @@ metadata:
     {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
 spec:
   minAvailable: 1
-  # A pod is not ready while the database is away, and then both are not: that must not keep a node from being emptied.
+  # A pod that has been ready stays so while the database is away: what waits in its memory would be gone with it, so the
+  # budget keeps one of the two. A new one that has not reached the database yet is not ready, and may always go.
   unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels: {app: {{ $name }}}
@@ -226,6 +227,19 @@ spec:
               The database is away, refuses the writes, or is too slow. The changes wait in the memory of the programs, for hours if
               need be, and nothing is lost before JobsCollectorDrops. What to do: look after the database; the log names its
               answer. Do not restart the programs meanwhile: what waits would be gone.
+            runbook_url: {{ $runbook }}
+        # A new pod counts its gap before Prometheus first looks, so there is no increase to see: hence the second half.
+        - alert: JobsCollectorGap
+          expr: >-
+            increase(jobs_collector_gap_seconds_total{{ $sel }}[1h]) > 0
+            or (jobs_collector_gap_seconds_total{{ $sel }} unless jobs_collector_gap_seconds_total{{ $sel }} offset 1h) * 1 > 0
+          labels: {severity: critical}
+          annotations:
+            summary: What happened to jobs during a break is lost
+            description: >-
+              {{`{{ $labels.pod }}`}} found that MonALISA's past does not reach back over a break of both programs, or of the database
+              while one was restarted. What to do: the log of the pod says from when to when. Nothing brings these changes back; tell
+              whoever uses the table, and look why both were away.
             runbook_url: {{ $runbook }}
         - alert: JobsCollectorDrops
           expr: increase(jobs_collector_changes_dropped_total{{ $sel }}[10m]) > 0

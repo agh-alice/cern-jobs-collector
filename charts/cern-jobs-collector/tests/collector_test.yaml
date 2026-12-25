@@ -73,3 +73,4 @@ tests:
       - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /readyz, port: metrics}}
       - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 30}
       - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '^exec java (?s).*-Djava\.security\.policy=conf/policy\.all.* JobsCollector\n$'}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '-XX:\+ExitOnOutOfMemoryError'}
