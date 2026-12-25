@@ -23,7 +23,8 @@ connection, and go up in steps, each decided by what the one before has shown (s
   loses nothing. A row and its flag are written together or not at all.
 - No connection to CERN waits for the database: one thread writes whatever has arrived, in one statement.
   With writes of 50 ms, one connection still made 21 requests a second, and eight kept to a limit of 120
-  (`tests/test_rate.py`). It uses three database connections in all.
+  (`tests/test_rate.py`). It keeps three database connections, and opens a fourth for as long as it
+  measures how complete its work is (section 5).
 - Only jobs with a report in the last 24 hours, and `last_update` is never written: whoever loads the data further
   can rely on both after a failover, as datalake-v2's nightly does.
 - A question without a useful answer is repeated after 10 seconds, 80 seconds, 11 minutes and an hour,
@@ -136,15 +137,21 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `answers_unwritten` | at 500 the database is too slow or away, and the questions wait for it |
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
+| `recent_jobs` | the jobs whose last report is 7 to 60 minutes old: those that `make verify` looks at |
+| `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |
+| `recent_timestamp_seconds` | when the two above were last measured; 0: not yet, and they are NaN. The fetcher that holds the lease measures every 10 minutes. It reads the whole table, for 30 s at most. A measurement that fails counts in `looks_failed_total` and leaves the old values |
+| `heap_used_bytes`, `heap_max_bytes`, `gc_seconds_total`, `start_timestamp_seconds` | the Java machine |
 
 | Alert | Means |
 |---|---|
 | `JobDetailsLate` | jobs wait for more than 20 minutes for a first question that is due: more arrive or end than the limit allows; twice the number of new jobs a second is needed. Jobs that still run do not count |
-| `JobDetailsLooksFail` | the fetcher cannot read the database, or not one of its three queries, and does not see new jobs. Its log names the query |
+| `JobDetailsLooksFail` | the fetcher cannot read the database, or not one of its three queries, and does not see new jobs. Its log names the query. A measurement of completeness that fails is counted here, too |
 | `JobDetailsSlowedDown` | half an hour at less than half speed: CERN is slow or failing, or somebody has stopped it, or the database is away |
 | `JobDetailsWithoutStatus` | CERN's lists lack more than a sixth of our jobs. If nearly all: `GetPS` does not work for us, go back to MLClient's loops |
 | `JobDetailsStatusFails` | most questions about the status (`GetPS`) fail. Jobs get JDL and trace, but no status, and nothing else shows it. The log says why; if our library cannot read the answers any more, go back |
 | `JobDetailsGivenUp` | CERN answers, but without what was asked for, for more than 5% of the jobs |
+| `JobDetailsIncomplete` | for half an hour, more than 5 in 100 of the jobs of the last hour have lacked a detail; the label `what` says which. A job is asked about for a day after its last report, then the detail is lost |
+| `JobDetailsNotMeasured` | how complete the work is has not been measured for an hour: the fetcher's log says why |
 
 ## 6. When something breaks
 
