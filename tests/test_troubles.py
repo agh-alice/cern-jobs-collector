@@ -32,12 +32,20 @@ def test_a_limit_above_what_cern_was_told_or_not_a_plain_number_stops_it(image, 
     assert not stub.requests()
 
 
+def looked(fetcher) -> dict[str, float]:
+    """Its metrics, or nothing yet: it says how much it may ask a moment before it serves its pages."""
+    try:
+        return fetcher.metrics()
+    except OSError:
+        return {}
+
+
 def test_with_a_limit_of_0_it_only_looks(image, key, landing, some_jobs, tmp_path):
     stub = rig.Stub(image, key, some_jobs, tmp_path)
     for name, rate, connections in (("no-rate", 0, 4), ("no-connections", 10, 0)):
         fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, name, rate, connections, 30)
         rig.wait_for(lambda: "at most" in fetcher.log.read_text(), 20)
-        metrics = rig.wait_for(lambda: (m := fetcher.metrics()).get('job_details_jobs_waiting{kind="jdl",backlog="true"}') and m, 20)
+        metrics = rig.wait_for(lambda: (m := looked(fetcher)).get('job_details_jobs_waiting{kind="jdl",backlog="true"}') and m, 20)
         assert metrics['job_details_jobs_waiting{kind="jdl",backlog="true"}'] == 60
         assert metrics['job_details_jobs_waiting{kind="status",backlog="true"}'] == 60
         fetcher.kill()
