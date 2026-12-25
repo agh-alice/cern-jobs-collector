@@ -125,7 +125,7 @@ def test_a_job_that_only_reported_late_costs_one_more_question(image, key, landi
 
 
 def test_when_cern_has_no_trace_of_the_later_run_the_old_row_stays_as_old_as_it_was(image, key, landing, tmp_path):
-    """Asked five times, as for any answer without what was asked for: CERN's server also gives an empty text when it cannot
+    """Five tries, as for any answer without what was asked for: CERN's server also gives an empty text when it cannot
     fetch the log. Then the job is given up, and trace_read_at still says that the row may be out of date."""
     now = int(time.time())
     first = world.Run(end=now - 7200, state="ERROR_E", host="first.example")
@@ -145,10 +145,12 @@ def test_when_cern_has_no_trace_of_the_later_run_the_old_row_stays_as_old_as_it_
         return read_again(fetcher)[2] == 1
 
     rig.wait_for(given_up, 70, 0.5)
+    questions = asked(stub, "GetTraceLog", JOB)
     time.sleep(5)  # 25 minutes
+    assert asked(stub, "GetTraceLog", JOB) == questions, "no more"
+    assert 1 + 5 <= questions <= 1 + 12, "the first, five tries, and those that did not count, as nobody else had got an answer since"
     assert trace(landing, JOB) == old and read_at(landing, JOB) == asked_at
     assert noted(landing, JOB) == (True, False, "DONE")
-    assert asked(stub, "GetTraceLog", JOB) == 1 + 5
     assert read_again(fetcher) == [0, 0, 1]
     assert fetcher.metrics()['job_details_jobs_given_up{kind="trace"}'] == 1
     assert landing.rows(OUT_OF_DATE) == [(JOB,)]

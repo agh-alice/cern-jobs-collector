@@ -69,7 +69,7 @@ class Cluster:
             # name|when it is deleted|why it waits|ready|restarts, of the new collector; `states` for the ones that do not just run
             "*'get pods '*deletionTimestamp*": f"printf '%s\\n' {' '.join(shlex.quote(pod + '|' + (states or {}).get(pod, '||true|0')) for pod in pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
-            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"ORDER BY job_id"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
+            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"trace_read_at < last_update"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
             "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
             "*' curl '*/metrics": f"cat {tmp_path}/page",
             # what the scripts let a pod do, with the directory of the test as its own
@@ -289,7 +289,7 @@ def test_the_database_is_only_read_and_not_for_ever(tmp_path):
     cluster = Cluster(tmp_path)
     assert cluster.make("verify", *HERE, "DB_TIMEOUT=30s").returncode == 0
     asked = [c for c in cluster.kubectl.calls if "psql" in c]
-    assert len(asked) == 2
+    assert len(asked) == 3
     for call in asked:
         assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/mlclient --container=watch -- ")
         assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call

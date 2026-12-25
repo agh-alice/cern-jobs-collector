@@ -377,7 +377,8 @@ final class Work {
      * Jobs without all their details: {kind, backlog, one of the above} to {how many, how long the oldest has waited, in
      * seconds, without having been asked about even once}. A job waits for the question about its JDL since it was first
      * seen here, for the one about its status since its last report, and for the one about its trace since CERN has said that
-     * it has ended. Those that have their details, and are only checked for a second start, do not count.
+     * it has ended. Those that have their details, and are only checked for a second start, do not count; those whose trace
+     * is read once more do, as the one they have may be of an earlier run.
      */
     Map<List<Object>, long[]> summary() {
         Map<List<Object>, long[]> summary = new HashMap<>();
