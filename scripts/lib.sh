@@ -6,6 +6,10 @@ die() {
   exit 1
 }
 
+if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404)); then
+  die "needs bash 4.4 or newer, this is $BASH_VERSION (macOS has 3.2: brew install bash)"
+fi
+
 # Whatever changes something outside this directory first says what it is going to do, then calls this. Never a
 # question: a workflow has nobody to answer it. Not confirmed is a failure, so that nobody takes it for done.
 confirmed() {

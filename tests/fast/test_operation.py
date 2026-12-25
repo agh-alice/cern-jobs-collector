@@ -1,0 +1,382 @@
+"""The targets for operation, against a stand-in for kubectl: no cluster is asked for anything."""
+
+from __future__ import annotations
+
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+import pytest
+from stand_in import REPO, StandIn, make
+
+HERE = ("NAMESPACE=jobs", "CONTEXT=ours")
+PAGE = """job_details_limit_requests_per_second 120
+job_details_allowed_requests_per_second {allowed}
+job_details_jobs_waiting{{kind="jdl",backlog="false"}} 3
+job_details_jobs_waiting{{kind="jdl",backlog="true"}} 0
+job_details_oldest_unasked_seconds{{kind="jdl",backlog="false"}} 6
+job_details_jobs_waiting{{kind="trace",backlog="false"}} 12
+job_details_oldest_unasked_seconds{{kind="trace",backlog="false"}} {trace}
+"""
+
+
+class Cluster:
+    """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
+
+    def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
+                 wrong="0", allowed=120.0, trace=300, stopped=False):  # fmt: skip
+        self.bin, self.state = tmp_path / "bin", tmp_path / "state"
+        self.state.mkdir(exist_ok=True)
+        if stopped:
+            (self.state / "stop").touch()
+        (tmp_path / "page").write_text(PAGE.format(allowed=allowed, trace=trace))
+        installed = {"mlclient": mlclient, "collector": collector, "fetcher": "job-details-fetcher"}
+        answers = {"'config current-context'": "echo somebody-elses", "'config view '*": "echo https://cluster.example:6443"}
+        for part, name in installed.items():
+            answers[f"*'get deployment --output=name '*component={part}*"] = f"echo {'deployment.apps/' + name if labels and name else ''}"
+            if name:
+                answers[f"*'get deployment {name} --output=name'"] = f"echo deployment.apps/{name}"
+                answers[f"*'get deployment {name} '*readyReplicas*"] = f"echo '1|{ready}'"
+        answers |= {
+            "*'get deployment '*": 'echo "Error from server (NotFound)" >&2; exit 1',
+            "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
+            "*' psql '*": f'sql=$(cat); case "$sql" in *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
+            "*' curl '*/metrics": f"cat {tmp_path}/page",
+            # what the scripts let a pod do, with the directory of the test as its own
+            "*' -- sh -c '*": f'while [ "$1" != -- ]; do shift; done; shift; STATE_DIR={self.state} "$@"',
+            "*' rollout '*|*' logs '*": "echo done",
+            "*": 'echo "the stand-in does not know: $*" >&2; exit 1',
+        }
+        self.kubectl = StandIn(self.bin, "kubectl", answers)
+
+    def make(self, *arguments, **environment):
+        return make(REPO, self.bin, *arguments, **environment)
+
+    @property
+    def changes(self) -> list[str]:
+        return [c for c in self.kubectl.calls if " rollout " in c or "touch" in c or "rm -f" in c or " patch " in c]
+
+
+READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher")]
+CHANGING = [("fetcher-stop",), ("fetcher-go",), ("fetcher-restart",), ("mlclient-restart",)]
+
+
+def ids(arguments):
+    return arguments[0]
+
+
+@pytest.mark.parametrize("target", READING + CHANGING, ids=ids)
+def test_each_says_which_cluster_it_talks_to(tmp_path, target):
+    result = Cluster(tmp_path).make(*target, *HERE)
+    said = result.stdout + result.stderr
+    assert "Cluster https://cluster.example:6443, context ours, namespace jobs" in said, said
+
+
+@pytest.mark.parametrize("target", READING + CHANGING, ids=ids)
+def test_each_stops_where_its_deployments_are_not(tmp_path, target):
+    """As when KUBECONFIG is that of another project."""
+    cluster = Cluster(tmp_path, labels=False)
+    result = cluster.make(*target, *HERE, "CONFIRM=yes")
+    assert result.returncode == 2 and "Is this the right cluster?" in result.stderr, result.stderr
+    assert not [c for c in cluster.kubectl.calls if " exec " in c or " logs " in c] and not cluster.changes
+
+
+@pytest.mark.parametrize("target", READING + CHANGING, ids=ids)
+def test_each_wants_a_namespace(tmp_path, target):
+    result = Cluster(tmp_path).make(*target, "CONTEXT=ours")
+    assert result.returncode == 2 and "NAMESPACE= is not set" in result.stderr
+
+
+@pytest.mark.parametrize("target", CHANGING, ids=ids)
+def test_what_changes_something_wants_the_cluster_on_the_command_line(tmp_path, target):
+    cluster = Cluster(tmp_path)
+    result = cluster.make(*target, "NAMESPACE=jobs", "CONFIRM=yes", KUBECONFIG="/somebody/elses", CONTEXT="theirs", CLUSTER_GIVEN="yes")
+    assert result.returncode == 2 and "name the cluster on the command line" in result.stderr
+    assert cluster.kubectl.calls == []
+
+
+@pytest.mark.parametrize("given", ["KUBECONFIG=/ours", "CONTEXT=ours"])
+@pytest.mark.parametrize("target", CHANGING, ids=ids)
+def test_what_changes_something_says_so_and_waits_for_the_word(tmp_path, target, given):
+    cluster = Cluster(tmp_path)
+    result = cluster.make(*target, "NAMESPACE=jobs", given, CONFIRM="yes")
+    assert result.returncode == 2 and "CONFIRM=yes" in result.stderr
+    assert "job-details-fetcher" in result.stdout or "mlclient" in result.stdout
+    assert cluster.changes == []
+    assert cluster.make(*target, "NAMESPACE=jobs", given, "CONFIRM=yes").returncode == 0
+    assert cluster.changes
+
+
+def test_a_kubeconfig_from_the_environment_is_named_when_it_is_only_looked_at(tmp_path):
+    result = Cluster(tmp_path).make("status", "NAMESPACE=jobs", KUBECONFIG="/somebody/elses")
+    assert "context somebody-elses, namespace jobs (/somebody/elses)" in result.stdout
+
+
+def test_status_of_a_good_day(tmp_path):
+    result = Cluster(tmp_path, collector="jobs-collector").make("status", *HERE)
+    assert result.returncode == 0, result.stdout + result.stderr
+    for said in (
+        "mlclient: 1 of 1 pods ready",
+        "newest report 1 s ago; 12345 jobs",
+        "newest change 2 s ago",
+        "may ask 120.0 times a second of at most 120",
+        "trace: 12 wait",
+        "All is well.",
+    ):
+        assert said in result.stdout, said
+
+
+@pytest.mark.parametrize(
+    "trouble, says",
+    [
+        ({"ready": ""}, "mlclient has 0 of 1 pods ready"),
+        ({"newest": "61|0"}, "nobody has written a report into job_info for 61 s"),
+        ({"newest": "|0"}, "nobody has written a report into job_info for a long time"),
+        ({"collector": "jobs-collector", "change": "300"}, "nobody has written a change into job_status_changes for 300 s"),
+        ({"allowed": 30.0}, "less than half its speed"),
+        ({"trace": 1300}, "more than 20 minutes for the first question about their trace"),
+        ({"stopped": True}, "somebody has stopped the fetcher"),
+    ],
+    ids=lambda value: next(iter(value)) if isinstance(value, dict) else "",
+)
+def test_status_fails_when_something_is_not_well(tmp_path, trouble, says):
+    result = Cluster(tmp_path, **trouble).make("status", *HERE)
+    assert result.returncode == 2 and "NOT WELL" in result.stdout and says in result.stdout, result.stdout + result.stderr
+
+
+def test_status_without_mlclient(tmp_path):
+    cluster = Cluster(tmp_path, mlclient="")
+    assert cluster.make("status", *HERE).returncode == 0
+    assert not [c for c in cluster.kubectl.calls if "psql" in c]
+
+
+def test_names_of_an_installation_without_the_chart(tmp_path):
+    cluster = Cluster(tmp_path, labels=False)
+    result = cluster.make("status", *HERE, "MLCLIENT=mlclient", "FETCHER=job-details-fetcher")
+    assert result.returncode == 0, result.stdout + result.stderr
+    result = cluster.make("status", *HERE, "MLCLIENT=mlclient", "FETCHER=mistyped")
+    assert result.returncode == 2 and "no Deployment mistyped here" in result.stderr
+
+
+def test_several_releases_have_to_be_told_apart(tmp_path):
+    cluster = Cluster(tmp_path)
+    StandIn(
+        cluster.bin,
+        "kubectl",
+        {"'config '*": "echo x", "*instance=one*": "echo deployment.apps/one-fetcher", "*'--output=name '*": "printf 'deployment.apps/a\\ndeployment.apps/b\\n'", "*": "echo ok"},
+    )
+    result = cluster.make("logs", "PART=fetcher", *HERE)
+    assert result.returncode == 2 and "RELEASE=" in result.stderr
+    assert cluster.make("logs", "PART=fetcher", *HERE, "RELEASE=one").returncode == 0
+
+
+def test_a_broken_answer_is_not_taken_for_a_good_one(tmp_path):
+    """The database, the metrics, the look for the stop file: none of them may fail unseen."""
+    for broken in ("*' psql '*", "*' curl '*", "*' -- sh -c '*", "*' get pods '*"):
+        cluster = Cluster(tmp_path)
+        program = cluster.bin / "kubectl"
+        program.write_text(program.read_text().replace('case "$*" in\n', f'case "$*" in\n  {broken}) echo broken >&2; exit 1 ;;\n', 1))
+        result = cluster.make("status", *HERE)
+        assert result.returncode == 2 and "All is well" not in result.stdout, broken
+
+
+def test_the_database_is_only_read_and_not_for_ever(tmp_path):
+    cluster = Cluster(tmp_path)
+    assert cluster.make("verify", *HERE, "DB_TIMEOUT=30s").returncode == 0
+    asked = [c for c in cluster.kubectl.calls if "psql" in c]
+    assert len(asked) == 2
+    for call in asked:
+        assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/mlclient --container=watch -- ")
+        assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call
+
+
+def test_the_database_can_be_asked_in_its_own_pod(tmp_path):
+    cluster = Cluster(tmp_path, mlclient="")
+    assert "DB_POD=" in cluster.make("verify", *HERE).stderr
+    result = cluster.make("verify", *HERE, "DB_POD=db-1", "DB_NAMESPACE=databases", "DB_NAME=jobs")
+    assert result.returncode == 0, result.stderr
+    assert any("exec --stdin --namespace=databases db-1 --container=postgres -- " in c and "--dbname=jobs" in c for c in cluster.kubectl.calls)
+
+
+def test_verify_says_how_complete_the_jobs_are(tmp_path):
+    result = Cluster(tmp_path).make("verify", *HERE)
+    assert result.returncode == 0 and "Of 1000 jobs" in result.stdout and "99.7 %  of those that ended have their trace" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "trouble, says",
+    [
+        ({"complete": "1000|100.0|99.9|99.8|20.0|94.9"}, "only 94.9% of those that ended have their trace, less than 95%"),
+        ({"complete": "0|||||"}, "nobody writes reports"),
+        ({"wrong": "7"}, "7 jobs were submitted after they started"),
+    ],
+)
+def test_verify_fails_when_too_much_is_missing(tmp_path, trouble, says):
+    result = Cluster(tmp_path, **trouble).make("verify", *HERE)
+    assert result.returncode == 2 and says in result.stdout, result.stdout + result.stderr
+
+
+def test_verify_takes_another_minimum(tmp_path):
+    cluster = Cluster(tmp_path, complete="1000|90.0|90.0|90.0|20.0|90.0")
+    assert cluster.make("verify", *HERE).returncode == 2
+    assert cluster.make("verify", *HERE, "MINIMUM=90").returncode == 0
+
+
+def test_the_brake(tmp_path):
+    cluster = Cluster(tmp_path)
+    assert cluster.make("fetcher-stop", *HERE, "CONFIRM=yes").returncode == 0
+    assert (cluster.state / "stop").exists()
+    assert cluster.make("fetcher-go", *HERE, "CONFIRM=yes").returncode == 0
+    assert not (cluster.state / "stop").exists()
+
+
+def test_a_brake_that_does_not_hold_is_a_failure(tmp_path):
+    cluster = Cluster(tmp_path)
+    cluster.state.chmod(0o500)
+    result = cluster.make("fetcher-stop", *HERE, "CONFIRM=yes")
+    cluster.state.chmod(0o700)
+    assert result.returncode == 2 and "Stopped" not in result.stdout
+
+
+def test_logs_are_those_of_every_pod(tmp_path):
+    cluster = Cluster(tmp_path)
+    assert cluster.make("logs", "PART=mlclient", *HERE, "TAIL=5", "FOLLOW=yes").returncode == 0
+    assert cluster.kubectl.calls[-1] == "--context=ours --namespace=jobs logs --selector=app=mlclient --container=client --prefix --tail=5 --follow"
+    assert "PART= is mlclient, collector or fetcher" in cluster.make("logs", *HERE).stderr
+
+
+def openssl(*arguments):
+    subprocess.run(["openssl", *map(str, arguments)], check=True, capture_output=True)
+
+
+def identity(directory: Path, days: int = 365, subject: str = "/O=test/CN=nobody") -> dict[str, Path]:
+    directory.mkdir()
+    files = {"CERTIFICATE": directory / "usercert.pem", "KEY": directory / "userkey.pem", "PASSPHRASE_FILE": directory / "phrase"}
+    files["PASSPHRASE_FILE"].write_text("only for this test")
+    openssl(
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-days",
+        days,
+        "-subj",
+        subject,
+        "-keyout",
+        files["KEY"],
+        "-out",
+        files["CERTIFICATE"],
+        "-passout",
+        f"file:{files['PASSPHRASE_FILE']}",
+    )
+    return files
+
+
+def in_the_pods(cluster: Cluster, held: Path, used: Path) -> None:
+    """The certificate that the Secret holds and the one the programs have read, where the pods have them."""
+    program = cluster.bin / "kubectl"
+    script = f"""  *' -- sh -c '*usercert.pem*)
+    while [ "$1" != -- ]; do shift; done; shift
+    exec "${{@:1:4}}" {shlex.quote(str(held))} {shlex.quote(str(used))} ;;
+"""
+    program.write_text(program.read_text().replace('case "$*" in\n', 'case "$*" in\n' + script, 1))
+
+
+def test_certificate_says_how_long(tmp_path):
+    cluster, one = Cluster(tmp_path), identity(tmp_path / "one")
+    in_the_pods(cluster, one["CERTIFICATE"], one["CERTIFICATE"])
+    result = cluster.make("certificate", *HERE)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(re.findall("valid for 36[45] more days", result.stdout)) == 2 and "nobody" not in result.stdout, "not the name in it"
+
+
+def test_certificate_fails_a_month_before_the_end(tmp_path):
+    cluster, one = Cluster(tmp_path), identity(tmp_path / "one", days=20)
+    in_the_pods(cluster, one["CERTIFICATE"], one["CERTIFICATE"])
+    result = cluster.make("certificate", *HERE)
+    assert result.returncode == 2 and re.search("ends in (19|20) days", result.stdout)
+    assert cluster.make("certificate", *HERE, "DAYS=10").returncode == 0
+
+
+def test_certificate_notices_a_program_that_has_not_been_restarted(tmp_path):
+    cluster, new, old = Cluster(tmp_path), identity(tmp_path / "new"), identity(tmp_path / "old")
+    in_the_pods(cluster, new["CERTIFICATE"], old["CERTIFICATE"])
+    result = cluster.make("certificate", *HERE)
+    assert result.returncode == 2 and "make fetcher-restart" in result.stdout and "make mlclient-restart" in result.stdout
+
+
+def test_certificate_of_a_file(tmp_path):
+    cluster, one = Cluster(tmp_path), identity(tmp_path / "one", days=20)
+    assert cluster.make("certificate", f"FILE={one['CERTIFICATE']}").returncode == 2
+    assert cluster.make("certificate", f"FILE={one['CERTIFICATE']}", "DAYS=10").returncode == 0
+    assert cluster.make("certificate", f"FILE={one['KEY']}").returncode == 2
+    assert cluster.kubectl.calls == []
+
+
+def with_secret(cluster: Cluster, held: Path, owner="", keys="pem-passphrase usercert.pem userkey.pem ") -> Path:
+    """A Secret `grid`, and where what is patched into it ends up."""
+    patched = cluster.bin / "patched.json"
+    StandIn(cluster.bin, "kubectl", {
+        "'config '*": "echo https://cluster.example:6443",
+        "*'get secret grid --output=go-template'*": f"printf '%s' '{owner}|{keys}'",
+        "*'get secret grid '*jsonpath*": f"base64 < {held}",
+        "'create secret '*--dry-run=client*": "echo '{\"data\":{}}'",
+        "*' patch secret grid '*": f"cat > {patched}",
+        "*": "exit 1",
+    })  # fmt: skip
+    return patched
+
+
+def renew(cluster, files, *more):
+    return cluster.make("certificate-renew", *HERE, "SECRET=grid", *(f"{k}={v}" for k, v in files.items()), *more)
+
+
+def test_certificate_renew(tmp_path):
+    cluster, new, old = Cluster(tmp_path), identity(tmp_path / "new"), identity(tmp_path / "old")
+    patched = with_secret(cluster, old["CERTIFICATE"])
+    result = renew(cluster, new)
+    assert result.returncode == 2 and "CONFIRM=yes" in result.stderr and not patched.exists()
+    result = renew(cluster, new, "CONFIRM=yes")
+    assert result.returncode == 0, result.stderr
+    assert patched.exists() and "make fetcher-restart" in result.stdout
+    said = result.stdout + result.stderr + "".join(cluster.kubectl.calls)
+    assert "only for this test" not in said and "nobody" not in said and "BEGIN" not in said
+
+
+def test_certificate_renew_refuses_what_does_not_belong_together(tmp_path):
+    cluster, new, old = Cluster(tmp_path), identity(tmp_path / "new"), identity(tmp_path / "old")
+    patched = with_secret(cluster, old["CERTIFICATE"])
+    newline, wrong = tmp_path / "newline", tmp_path / "wrong"
+    newline.write_text("only for this test\n")
+    wrong.write_text("something else")
+    ends_soon, somebody = identity(tmp_path / "soon", days=3), identity(tmp_path / "somebody", subject="/O=test/CN=somebody else")
+    for files, says in (
+        ({**new, "KEY": old["KEY"]}, "is not the key of"),
+        ({**new, "PASSPHRASE_FILE": wrong}, "does not open"),
+        ({**new, "PASSPHRASE_FILE": newline}, "ends with a newline"),
+        ({**new, "PASSPHRASE_FILE": "the passphrase itself"}, "PASSPHRASE_FILE= has to be a file"),
+        (ends_soon, "is it the old one?"),
+        (somebody, "for another name"),
+    ):
+        result = renew(cluster, files, "CONFIRM=yes")
+        assert result.returncode == 2 and says in result.stderr, (says, result.stderr)
+        assert "the passphrase itself" not in result.stdout + result.stderr and "somebody else" not in result.stdout + result.stderr
+    assert not patched.exists()
+
+
+def test_certificate_renew_refuses_a_secret_that_something_else_fills(tmp_path):
+    cluster, new = Cluster(tmp_path), identity(tmp_path / "new")
+    patched = with_secret(cluster, new["CERTIFICATE"], owner="ExternalSecret/grid ")
+    assert "filled by ExternalSecret/grid" in renew(cluster, new, "CONFIRM=yes").stderr
+    patched = with_secret(cluster, new["CERTIFICATE"], keys="something usercert.pem ")
+    assert "has other keys" in renew(cluster, new, "CONFIRM=yes").stderr
+    assert "name the cluster on the command line" in cluster.make("certificate-renew", "NAMESPACE=jobs", "SECRET=grid", *(f"{k}={v}" for k, v in new.items()), "CONFIRM=yes").stderr
+    assert not patched.exists()
+
+
+def test_image_public_asks_without_a_login(tmp_path):
+    docker = StandIn(tmp_path / "bin", "docker", {"*manifest*1.2.3": "echo {}", "*": "exit 1"})
+    assert make(REPO, tmp_path / "bin", "image-public", "VERSION=1.2.3").returncode == 0
+    assert "--config" in docker.calls[0] and "ghcr.io/agh-alice/cern-jobs-collector:1.2.3" in docker.calls[0]
+    assert make(REPO, tmp_path / "bin", "image-public", "VERSION=9").returncode == 2

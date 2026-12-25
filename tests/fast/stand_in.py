@@ -28,5 +28,5 @@ class StandIn:
 
 def make(directory: Path, stand_ins: Path, *arguments: str, **environment: str) -> subprocess.CompletedProcess:
     """`make`, with nothing of our own environment: whoever runs the tests may have a KUBECONFIG or a token in theirs."""
-    env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": str(stand_ins), **environment}
+    env = {"PATH": f"{stand_ins}:{os.environ['PATH']}", "HOME": str(stand_ins), "TMPDIR": str(stand_ins), **environment}
     return subprocess.run(["make", "--no-print-directory", *arguments], cwd=directory, env=env, capture_output=True, text=True, timeout=60)

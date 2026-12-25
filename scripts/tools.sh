@@ -15,6 +15,9 @@ case $tool in
   ct) version=3.15.0 file=ct more=(etc/lintconf.yaml etc/chart_schema.yaml)
     url=$github/helm/chart-testing/releases/download/v3.15.0/chart-testing_3.15.0_linux_amd64.tar.gz
     sum=467561730f25fe09d5e6cd09a3e1f6aa759871c657a57602947c716d9be2c583 ;;
+  gitleaks) version=8.30.1 file=gitleaks
+    url=$github/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+    sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
   helm-unittest) version=1.3.0 file=untt-linux-amd64
     url=$github/helm-unittest/helm-unittest/releases/download/v1.3.0/helm-unittest-linux-amd64-1.3.0.tgz
     sum=086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a ;;
