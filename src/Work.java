@@ -208,7 +208,7 @@ final class Work {
         int part = ready(statusLine, true, now) ? statusLine.peek().part : ready(checkLine, true, now) ? checkLine.peek().part : 0;
         // 500 jobs are work for CERN's database, 0.15 to 0.24 s (2026-12-23). While jobs that lack something fill a question, it
         // gets one every 2 seconds, a tenth of its time: 250 jobs a second, four times as many as can get their two other
-        // questions meanwhile, at 120 requests a second. While these questions keep failing, it is every 15 seconds.
+        // questions meanwhile, at 120 requests a second, the mean. While these questions keep failing, it is every 15 seconds.
         double pause = failedTogether > IN_PARTS ? 15 : statusLine.size() >= BATCH ? 2 : statusLine.size() + checkLine.size() >= BATCH ? 5 : 15;
         if (part > 0 && (part < BATCH || now - lastStatuses >= Time.nanos(pause))) {
             for (Deque<Job> from : List.of(statusLine, checkLine)) { // those that lack nothing only fill it up

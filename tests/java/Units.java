@@ -305,11 +305,12 @@ final class Units {
         return brake;
     }
 
-    /** How many left in the next second. */
-    private static int inASecond() throws Exception {
+    /** How many a second left, over about a second: a sleep may well be longer than asked for. */
+    private static double inASecond() throws Exception {
+        long from = System.nanoTime();
         int before = SENT.get();
         Thread.sleep(1000);
-        return SENT.get() - before;
+        return (SENT.get() - before) * 1e9 / (System.nanoTime() - from);
     }
 
     static void slowingDownBitesAlsoWhenTheAllowanceIsSpent(Path dir) throws Exception {
@@ -318,7 +319,7 @@ final class Units {
         hammer(brake, 8, 0.1);
         for (int i = 0; i < 6; i++) window(brake, 100, 0.05, 0);
         check(brake.inForce() == 100 && brake.limit() == 200, "with it spent, what fills it", brake.inForce());
-        int sent = inASecond();
+        double sent = inASecond();
         check(sent >= 90 && sent <= 115, "with it spent", sent);
         window(brake, 100, 0.17, 0);
         check(brake.inForce() == 50, "slow answers halve what it really asks, and not only the limit", brake.inForce());
@@ -340,10 +341,13 @@ final class Units {
         Files.createFile(dir.resolve("stop"));
         Thread.sleep(250);
         check(inASecond() == 0 && brake.inForce() == 0, "sent after the stop");
-        Files.delete(dir.resolve("stop"));
+        long from = System.nanoTime();
         int before = SENT.get();
+        Files.delete(dir.resolve("stop"));
         Thread.sleep(300);
-        check(SENT.get() - before <= 0.3 * 200 + 1, "a burst after a pause", SENT.get() - before);
+        int burst = SENT.get() - before;
+        double seconds = (System.nanoTime() - from) / 1e9;
+        check(burst <= 200 * seconds + 1, "a burst after a pause", burst, seconds);
         brake.endLease();
         Thread.sleep(250);
         check(inASecond() == 0, "sent without a lease");

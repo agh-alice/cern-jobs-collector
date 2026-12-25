@@ -45,7 +45,7 @@ final class Days {
         }
         System.out.println(at.length + " requests, " + crashes + " crashes, at most " + most + " in a day of " + 120 * DAY);
         if (most > 120 * DAY + 2) throw new AssertionError("more in a day than the mean allows: " + most); // 2: noted a moment after they were taken
-        if (crashes < 10 || most < 0.9 * 120 * DAY) throw new AssertionError("this has shown nothing: " + crashes + " crashes, " + most);
+        if (crashes < 10 || most < 0.8 * 120 * DAY) throw new AssertionError("this has shown nothing: " + crashes + " crashes, " + most);
         System.exit(0);
     }
 

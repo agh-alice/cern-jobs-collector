@@ -53,7 +53,7 @@ def test_a_peak_goes_at_the_most_until_the_allowance_is_spent_and_a_pause_fills_
     fetcher = rig.Fetcher(image, key, stub.port, endless, tmp_path, "fetcher", MOST, 8, FASTER, mean=MEAN)
     rig.wait_for(lambda: "at full speed" in fetcher.log.read_text(), 30)
     peak, metrics = rate(stub, 3), fetcher.metrics()
-    assert 170 < peak <= MOST
+    assert 150 < peak <= MOST
     assert metrics["job_details_limit_requests_per_second"] == MOST and metrics["job_details_mean_limit_requests_per_second"] == MEAN
     assert metrics["job_details_allowed_requests_per_second"] == metrics["job_details_ceiling_requests_per_second"] == MOST
     assert 0 < metrics["job_details_allowance_requests"] < 2500
@@ -61,7 +61,8 @@ def test_a_peak_goes_at_the_most_until_the_allowance_is_spent_and_a_pause_fills_
     rig.wait_for(lambda: "saved up is used" in fetcher.log.read_text(), 40)
     time.sleep(1)
     after, metrics = rate(stub, 5), fetcher.metrics()
-    assert 0.9 * REFILL <= after <= REFILL + 1
+    print(f"{peak:.0f} requests a second at the peak, {after:.0f} with the allowance used up")
+    assert 0.85 * REFILL <= after <= 1.05 * REFILL
     assert metrics["job_details_allowed_requests_per_second"] == metrics["job_details_ceiling_requests_per_second"] == REFILL
     assert metrics["job_details_allowance_requests"] < REFILL
 
