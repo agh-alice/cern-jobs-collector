@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import random
 import re
 import shutil
+import string
 import subprocess
 
 import pytest
@@ -201,3 +203,28 @@ def test_chart_push_wants_a_package_of_what_is_committed(ready, tmp_path):
     (copy / "charts/cern-jobs-collector/values.yaml").write_text("changed: true")
     assert "in no commit" in make(copy, tmp_path / "bin", "chart-push", "CONFIRM=yes").stderr
     assert helm.calls == []
+
+
+def test_secrets_finds_a_token_wherever_it_is_in_the_history(copy, tmp_path):
+    (copy / "build/bin").mkdir(parents=True)
+    (copy / "build/bin/gitleaks").symlink_to(REPO / "build/bin/gitleaks")
+    assert make(copy, tmp_path, "secrets").returncode == 0
+    token = "ghp_" + "".join(random.choices(string.ascii_letters + string.digits, k=36))  # made here, or it would be found in this file
+    (copy / "notes").write_text(f"token = {token}\n")
+    git(copy, "add", "notes")
+    result = make(copy, tmp_path, "secrets")
+    assert result.returncode == 2 and token not in result.stdout + result.stderr, "before it is committed, and without repeating it"
+    committed(copy)
+    (copy / "notes").unlink()
+    committed(copy)
+    assert make(copy, tmp_path, "secrets").returncode == 2, "deleted is not gone"
+
+
+def test_secrets_does_not_trust_half_a_history(copy, tmp_path):
+    (copy / "new").touch()
+    committed(copy)
+    git(tmp_path, "clone", "--quiet", "--depth", "1", f"file://{copy}", "shallow")
+    gitleaks = StandIn(tmp_path / "shallow/build/bin", "gitleaks")
+    result = make(tmp_path / "shallow", tmp_path, "secrets")
+    assert result.returncode == 2 and "only a part of the history" in result.stderr
+    assert gitleaks.calls == []

@@ -18,9 +18,10 @@ Collects data about the Grid jobs of the ALICE experiment into a PostgreSQL data
 4. **Two Secrets.** The chart makes none:
 
 ```bash
-kubectl create secret generic database --from-literal=password="$(openssl rand -hex 32)"   # the user's; hexadecimal digits only
+# the database user's password, hexadecimal digits only
+openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic database --from-file=password=/dev/stdin
 kubectl create secret generic grid-certificate \
-  --from-file=usercert.pem --from-file=userkey.pem --from-file=pem-passphrase             # no newline at the end of the passphrase
+  --from-file=usercert.pem --from-file=userkey.pem --from-file=pem-passphrase   # no newline at the end of the passphrase
 ```
 
 ## Install it

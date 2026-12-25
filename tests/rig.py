@@ -237,10 +237,13 @@ class Fetcher:
         self.process.wait()
 
 
+def run(command, environment=None) -> str:
+    return subprocess.run(command, check=True, capture_output=True, text=True, env={**os.environ, **(environment or {})}).stdout
+
+
 def psql(landing, file: Path) -> str:
     server = landing.server
-    command = [server.bin / "psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", str(server.port), "-U", "mon_user", "-d", landing.name, "-f", file]
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return run([server.bin / "psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", str(server.port), "-U", "mon_user", "-d", landing.name, "-f", file])
 
 
 def rows(landing) -> dict[str, dict[int, tuple]]:
