@@ -93,7 +93,7 @@ final class CollectorMetrics {
     }
 
     synchronized boolean reachedWithin(double seconds) {
-        return reached != 0 && System.nanoTime() - reached < (long) (seconds * 1e9);
+        return reached != 0 && System.nanoTime() - reached < Time.nanos(seconds);
     }
 
     /** One family after the other, each with its type first, and the buckets in order: Prometheus insists. */
