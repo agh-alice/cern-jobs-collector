@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import socket
 import threading
 import time
@@ -134,7 +135,10 @@ def test_a_list_of_jobs_with_none_of_ours_or_no_list(image, key, landing, some_j
     rig.wait_for(lambda: landing.rows("SELECT count(*) FROM trace")[0][0] == 60, 120)
     metrics = fetcher.metrics()
     fetcher.kill()
-    assert sum(r.kind == "GetPS" for r in stub.requests()) <= 8, "five tries, and not in parts: no single job can be the reason"
+    # not how many questions there were: that goes by how many jobs were due in one look
+    questions = [r.jobs for r in stub.requests() if r.kind == "GetPS"]
+    assert max(collections.Counter(job for jobs in questions for job in jobs).values()) <= 5, "five tries"
+    assert all(len(jobs) > 1 for jobs in questions), "and not in parts: no single job can be the reason"
     assert "CERN lists none of these jobs" in fetcher.log.read_text()
     assert metrics['job_details_requests_total{kind="status",result="in_vain"}'] > 0
     assert metrics['job_details_status_jobs_total{listed="true"}'] == 0 and metrics['job_details_status_jobs_total{listed="false"}'] >= 60
