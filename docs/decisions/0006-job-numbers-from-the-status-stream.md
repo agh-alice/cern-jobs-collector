@@ -14,8 +14,9 @@
 
 **The new collector live, 2026-12-25.**
 
-- Does the stream name every job? Of 4,354 jobs whose last change, by CERN's own trace fetched later over another way, fell into a recording of 15 minutes, the stream named 4,354; the times agree within 1 s for 99% of them. In a later quarter of an hour, with both programs listening, 5,348 of 5,349: one job that ended was never named. So the stream itself loses a message now and then; together 9,702 of 9,703.
-- The inherited collector, looked at half an hour later, has 99.92% of the jobs that ran (5,992 of 5,997).
+- Does the stream name every job? Nearly. Of 196,080 jobs whose last change, by CERN's own trace fetched later over another way, fell into 04:05 to 10:30 UTC, it named 195,890 = 99.90%; the times agree within 1 s for 99%.
+- **It lacks changes that CERN makes to many jobs at once.** 189 of the 190 are ERROR_EW, set to hundreds of jobs within seconds; of 1,099 such last changes the stream has fewer than half, of 185,937 to DONE all but 132. It comes by UDP, and a burst is where that loses messages; likely, not shown. No collector can hear what is not sent, and a second one does not help. The fetcher's question for the status finds it.
+- The inherited collector, in the same hours, has 98.0% of the jobs that started; it lacks the short ones.
 - The database was out of reach for 23 minutes from the program's first start. It kept 87,713 changes and had all of them written within ten seconds once the database was there. A second one, started later, had 27,020; every one was in the table already.
 - Both were killed at once (`--grace-period=0 --force`) and were ready again after 42 and 47 s. An independent listener heard 8,888 changes in the 190 s around it; the table has exactly the same 8,888. That has its limit: the past closes the gap but for what is ambiguous.
 - Of the 5,000 changes of a past, 25 could not be told apart in a quiet hour, and 688 (31 pairs of time and node) while many jobs were being submitted. 1,736 more shared a time and node with others and one status (up to 82 jobs, parts of one job that was split): those are joined, as there is nothing to guess.
@@ -27,4 +28,5 @@
 - A job exists for us from its first change of status, whether or not it ever runs.
 - What one collector misses while it is away, the other one has. A break of both, longer than the last 5,000 changes, loses changes for good.
 - The stream says nothing about what a job uses. CPU use stays with the fetcher's trace.
+- The last status of a job is not certain from the stream alone. Whoever needs it asks JAliEn again about jobs that seem to go on for too long.
 - The stream can take the old collector's place as the source of job numbers ([decision 4](0004-replace-the-inherited-collector.md)). Still open: whether it loses messages under load.
