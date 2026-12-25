@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import time
 
 import psycopg2
+import pytest
 import rig
 
 LOOKS = (rig.REPO / "src/Fetcher.java").read_text()
@@ -44,6 +47,37 @@ def test_index_script_can_run_again_and_replaces_a_broken_index(server, landing)
     rig.psql(landing, rig.INDEXES)
     ((new_oid, valid),) = landing.rows(with_oid)
     assert valid and new_oid != oid
+
+
+def test_the_two_columns_are_added_once_and_wait_for_nobody_for_long(server):
+    """To a table as MLClient makes it, with rows in it. While somebody holds the table, as the nightly does when it reads it,
+    the script gives up rather than have the collector's writes queue behind it; the pod runs it again."""
+    columns = "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attnum > 0 ORDER BY attnum"
+    with server.database() as landing:
+        landing.execute("INSERT INTO job_info (job_id, site) VALUES (1, 'x')")
+        before = landing.rows(columns)
+        reader = server.connect(landing.name)
+        reader.autocommit = False
+        reader.cursor().execute("LOCK TABLE job_info IN ACCESS SHARE MODE")
+        began = time.monotonic()
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            rig.psql(landing, rig.INDEXES)
+        assert "lock timeout" in failed.value.stderr and 2 <= time.monotonic() - began < 20, failed.value.stderr
+        assert landing.rows(columns) == before
+        reader.close()
+        rig.psql(landing, rig.INDEXES)
+        added = [(name, "timestamp with time zone", False) for name in ("status_read_at", "trace_read_at")]
+        assert landing.rows(columns) == before + added
+        assert landing.rows("SELECT status_read_at, trace_read_at FROM job_info") == [(None, None)]
+        comments = "SELECT col_description('job_info'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname LIKE '%%_read_at' ORDER BY attnum"
+        assert [bool(comment) for (comment,) in landing.rows(comments)] == [True, True]
+        # they are there: nothing to add, and nothing to wait for
+        reader = server.connect(landing.name)
+        reader.autocommit = False
+        reader.cursor().execute("LOCK TABLE job_info IN ACCESS SHARE MODE")
+        rig.psql(landing, rig.INDEXES)
+        reader.close()
+        assert landing.rows(columns) == before + added
 
 
 def test_the_collectors_sign_of_life(server, landing):

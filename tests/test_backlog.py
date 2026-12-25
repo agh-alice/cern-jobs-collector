@@ -49,3 +49,29 @@ def test_the_questions_go_on_with_millions_waiting(image, key, server, landing, 
     assert sum(pauses) < 0.03 * (end - begin)
     assert rate > 0.95 * most
     assert memory < 0.95 * (LIMIT_MB - TRACES_MB)
+
+
+def test_the_looks_for_traces_to_read_again_with_millions_of_rows(image, key, server, landing, tmp_path):
+    """No index can serve them, as none may name last_update: they read the whole table. 5 million jobs that have their
+    trace, as after some days; of every hundredth no note says when it was read, and it ended long before the last report."""
+    landing.execute(
+        "INSERT INTO job_info (job_id, site, jdl_set, trace_set, status, last_update, trace_read_at) SELECT 3500000000 + i, 'Made-Up', true, true, 'DONE', "
+        "now() - interval '1 hour' - random() * interval '4 days', CASE WHEN i % 100 <> 0 THEN now() END FROM generate_series(1, 5000000) i"
+    )
+    landing.execute(
+        "INSERT INTO trace (job_id, host, finalTimestamp, lastStatusChangeTimestamp) SELECT job_id, 'made.example', ms, ms FROM "
+        "(SELECT job_id, 1000 * (extract(epoch FROM last_update::timestamptz)::bigint - 3600) ms FROM job_info) j"
+    )
+    for table in ("job_info", "trace"):
+        landing.execute(f"VACUUM ANALYZE {table}")
+    admin = server.connect("postgres", "postgres")
+    admin.cursor().execute(f"ALTER DATABASE {landing.name} SET log_min_duration_statement = 100")
+    admin.close()
+    fetcher = rig.Fetcher(image, key, rig.free_port(), landing, tmp_path, "fetcher", 0, 0, 10)  # it looks, and asks nobody
+    rig.wait_for(lambda: fetcher.metrics().get('job_details_jobs_waiting{kind="trace",backlog="true"}') == 50_000, 180)
+    assert fetcher.metrics()["job_details_looks_failed_total"] == 0
+    fetcher.kill()
+    print("statements of more than 0.1 s:")
+    for line in (server.root / "log").read_text().splitlines():
+        if "duration:" in line:
+            print(line.split("LOG:")[-1].strip()[:200])

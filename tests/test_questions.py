@@ -44,6 +44,31 @@ def test_complete(landing):
     assert answer(landing, "complete.sql") == ["10", "90.0", "90.0", "80.0", "20.0", "85.7"]
 
 
+def test_traces_of_an_earlier_run(landing):
+    """(job, status, minutes since the last report, minutes between the end of the trace and that report, when it was read)"""
+    jobs = [
+        (1, "DONE", 60, 10, "after"),  # read since its last report
+        (2, "DONE", 60, 120, None),  # from before the note, long after its trace: may have run again
+        (3, "DONE", 60, 40, None),  # the same, but not by more than an hour
+        (4, "DONE", 60, 120, "after"),  # reported late, and asked about since
+        (5, "DONE", 60, 1, "before"),  # has reported since
+        (6, "DONE", 2880, 120, None),  # not of the last day
+        (7, "ERROR_E", 60, 120, None),  # not DONE
+    ]
+    for job, status, reported, ended, read in jobs:
+        landing.execute(
+            "INSERT INTO job_info (job_id, site, trace_set, status, last_update, trace_read_at) VALUES (%s, 'x', true, %s, now() - %s * interval '1 min', "
+            "now() - CASE %s WHEN 'after' THEN 0 WHEN 'before' THEN %s + 1 END * interval '1 min')",
+            (job, status, reported, read, reported),
+        )
+        landing.execute(
+            "INSERT INTO trace (job_id, finalTimestamp) SELECT job_id, 1000 * (extract(epoch FROM last_update::timestamptz)::bigint - %s * 60) FROM job_info WHERE job_id = %s",
+            (ended, job),
+        )
+    assert answer(landing, "earlier-run.sql") == ["5", "40.00"], "2 and 4, of the five DONE ones of the last day"
+    assert answer(landing, "traces-out-of-date.sql")[0].split() == ["2", "3", "5", "6", "7"]
+
+
 def test_submitted(landing):
     landing.execute(
         "INSERT INTO job_info (job_id, site, job_submit_timestamp) VALUES (1, 'x', 1000000000), (2, 'x', 1000000000), (3, 'x', 1000000000000), (4, 'x', 100), (5, 'x', NULL)"
@@ -98,4 +123,5 @@ esac
     landing.execute("UPDATE job_info j SET job_submit_timestamp = t.startedTimestamp / 1000 - 60 FROM trace t WHERE t.job_id = j.job_id")
     code, said = says("verify.sh")
     assert code == 0 and "Of 20 jobs" in said and "100.0 %  of those that ended have their trace" in said, said
+    assert re.search(r"Of \d+ DONE jobs of the last day with a trace, [\d.]+ % have one that ended more than an hour before", said), said
     fetcher.kill()

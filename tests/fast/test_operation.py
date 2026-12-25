@@ -46,7 +46,7 @@ class Cluster:
     """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
 
     def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
-                 wrong="0", allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
+                 wrong="0", earlier="900|0.04", allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
         self.bin, self.state = tmp_path / "bin", tmp_path / "state"
         self.state.mkdir(exist_ok=True)
         if stopped:
@@ -69,7 +69,7 @@ class Cluster:
             # name|when it is deleted|why it waits|ready|restarts, of the new collector; `states` for the ones that do not just run
             "*'get pods '*deletionTimestamp*": f"printf '%s\\n' {' '.join(shlex.quote(pod + '|' + (states or {}).get(pod, '||true|0')) for pod in pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
-            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
+            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"ORDER BY job_id"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
             "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
             "*' curl '*/metrics": f"cat {tmp_path}/page",
             # what the scripts let a pod do, with the directory of the test as its own
@@ -87,7 +87,7 @@ class Cluster:
         return [c for c in self.kubectl.calls if " rollout " in c or "touch" in c or "rm -f" in c or " patch " in c]
 
 
-READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher"), ("counts",)]
+READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher"), ("counts",), ("traces-out-of-date",)]
 CHANGING = [("fetcher-stop",), ("fetcher-go",), ("fetcher-restart",), ("mlclient-restart",)]
 
 
@@ -348,6 +348,19 @@ def test_verify_takes_another_minimum(tmp_path):
     cluster = Cluster(tmp_path, complete="1000|90.0|90.0|90.0|20.0|90.0")
     assert cluster.make("verify", *HERE).returncode == 2
     assert cluster.make("verify", *HERE, "MINIMUM=90").returncode == 0
+
+
+def test_verify_says_how_many_traces_are_of_an_earlier_run(tmp_path):
+    result = Cluster(tmp_path, earlier="900|1.21").make("verify", *HERE)
+    assert result.returncode == 0 and "Of 900 DONE jobs of the last day with a trace, 1.21 % have one that ended more than an hour before" in result.stdout, result.stdout
+
+
+def test_the_traces_that_may_be_out_of_date_are_listed_and_nothing_else_is_on_standard_output(tmp_path):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("traces-out-of-date", *HERE)
+    assert result.returncode == 0 and result.stdout == "101\n102\n" and "Cluster https://cluster.example:6443" in result.stderr, result.stderr
+    (asked,) = [c for c in cluster.kubectl.calls if "psql" in c]
+    assert "default_transaction_read_only=on" in asked
 
 
 def test_the_brake(tmp_path):
