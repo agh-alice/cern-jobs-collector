@@ -47,7 +47,9 @@ def test_collector_metrics_are_all_there_from_the_start_and_prometheus_takes_the
     assert families(before) == FAMILIES
     check_metrics(before)
     metrics = collector.metrics()
-    assert all(value == 0 for name, value in metrics.items() if name.split("{")[0].endswith("_total"))
+    # all but the time spent cleaning memory: the Java machine may have done that before anybody asks
+    moved = {name: value for name, value in metrics.items() if name.split("{")[0].endswith("_total") and name != "gc_seconds_total" and value}
+    assert not moved, f"not 0 at the start: {moved}"
     assert {name for name in metrics if name.startswith("changes_refused_total")} == {
         f'changes_refused_total{{reason="{r}"}}' for r in ("malformed", "ambiguous", "other_cluster", "too_old", "by_database")
     }
