@@ -16,7 +16,7 @@ import java.util.function.BooleanSupplier;
 /** What Prometheus reads from the collector, in its text format, and the two health pages. */
 final class CollectorMetrics {
     private static final String PREFIX = "jobs_collector_";
-    private static final String[] REASONS = {"malformed", "ambiguous", "too_old", "by_database"};
+    private static final String[] REASONS = {"malformed", "ambiguous", "other_cluster", "too_old", "by_database"};
 
     private static final class Histogram {
         final double[] bounds;

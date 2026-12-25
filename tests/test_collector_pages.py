@@ -48,7 +48,7 @@ def test_collector_metrics_are_all_there_from_the_start_and_prometheus_takes_the
     metrics = collector.metrics()
     assert all(value == 0 for name, value in metrics.items() if name.split("{")[0].endswith("_total"))
     assert {name for name in metrics if name.startswith("changes_refused_total")} == {
-        f'changes_refused_total{{reason="{r}"}}' for r in ("malformed", "ambiguous", "too_old", "by_database")
+        f'changes_refused_total{{reason="{r}"}}' for r in ("malformed", "ambiguous", "other_cluster", "too_old", "by_database")
     }
     assert metrics['changes_total{status="DONE"}'] == 0
     collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])

@@ -17,6 +17,7 @@ def test_a_collector_change_becomes_a_row_within_3_seconds(image, empty, tmp_pat
     collector.tell(changes)
     collector_rig.wait_rows(empty, changes, 3)
     assert {row[3] for row in collector_rig.rows(empty)} == {"wn1.example", None}
+    assert empty.rows("SELECT status_id, status FROM job_status_changes ORDER BY job_id") == [(7, "STARTED"), (15, "DONE"), (-3, "ERROR_E")]
     rig.wait_for(lambda: collector.status("readyz") == 200, 5)
     collector.kill()
 
@@ -56,4 +57,17 @@ def test_collector_table_is_partitioned_by_day_and_documented(image, empty, tmp_
     assert empty.rows("SELECT obj_description('job_status_changes'::regclass) IS NOT NULL") == [(True,)]
     undocumented = empty.rows("SELECT attname FROM pg_attribute WHERE attrelid = 'job_status_changes'::regclass AND attnum > 0 AND col_description(attrelid, attnum) IS NULL")
     assert not undocumented
+    collector.kill()
+
+
+def test_collector_keys_a_row_by_cerns_number_of_the_status_not_by_its_name(image, empty, tmp_path):
+    # a library that knows more names must not write a second row for the same change
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    rig.wait_for(lambda: empty.rows("SELECT count(*) FROM pg_inherits WHERE inhparent = 'job_status_changes'::regclass")[0][0] == 2, 10)  # today and tomorrow
+    change = Change(7_000_001, 15, collector_rig.now_ms())
+    empty.execute("INSERT INTO job_status_changes (job_id, status_id, status, status_time) VALUES (%s, 15, 'A_NEWER_NAME', to_timestamp(%s / 1000.0))", (change.job, change.ms))
+    collector.tell([change])
+    rig.wait_for(lambda: collector.metrics()["rows_repeated_total"] == 1, 10)
+    assert empty.rows("SELECT status FROM job_status_changes") == [("A_NEWER_NAME",)]
     collector.kill()

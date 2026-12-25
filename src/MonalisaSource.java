@@ -18,7 +18,7 @@ import java.util.List;
  * there, and only there; `registerPredicate` would not survive that.
  */
 final class MonalisaSource implements Source {
-    private static final String CLUSTER = "TaskQueue_Jobs_ALICE";
+    static final String CLUSTER = "TaskQueue_Jobs_ALICE";
 
     private volatile Main client;
 
@@ -40,6 +40,12 @@ final class MonalisaSource implements Source {
                 ".level = WARNING",
                 "java.util.logging.ConsoleHandler.level = WARNING",
                 "java.util.logging.ConsoleHandler.formatter = java.util.logging.SimpleFormatter",
+                // Or the library puts "now" for every time that is more than a minute ahead or more than a day old.
+                "lia.Monitor.JStore.correctTimestamps=false",
+                "lia.Monitor.JStore.storeLocalTime=false",
+                // Or it subscribes a filter of its own, MFilter2. A lone comma, because the library splits at commas: an empty
+                // value would be one filter with an empty name.
+                "lia.Monitor.JiniClient.Store.filters=,",
                 // nothing is stored but what we store
                 "lia.Monitor.memory_store_only=true",
                 "lia.Monitor.JStore.disable_internal_results_logger=true"), StandardCharsets.UTF_8);

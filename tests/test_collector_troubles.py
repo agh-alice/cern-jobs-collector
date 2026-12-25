@@ -17,8 +17,9 @@ def test_collector_gives_the_same_table_whatever_the_database_does(image, server
     collector = collector_rig.Collector(image, empty, tmp_path, faster=5, env={"SILENCE_SECONDS": "3600"})
     collector.wait_up(empty)
     changes = collector_rig.lives(4000)
-    # every tenth in halves, as after a new proxy
-    batches = [[line for i, c in enumerate(changes[at : at + 50], at) for line in (c.halves() if i % 10 == 0 else [c.line()])] for at in range(0, len(changes), 50)]
+    batches = [[c.line() for c in changes[at : at + 50]] for at in range(0, len(changes), 50)]
+    # and once, in the middle, the past again in halves, as after a new proxy
+    batches.insert(len(batches) // 2, [half for c in changes[:500] for half in c.halves()])
     stop = threading.Event()
 
     def feed():
@@ -94,6 +95,7 @@ def test_collector_gives_the_same_table_whatever_the_database_does(image, server
     feeder.join()
     collector_rig.wait_rows(empty, changes, 40)
     metrics = collector.metrics()
-    assert metrics["changes_dropped_total"] == 0 and collector.total("changes_refused_total") == 0
+    assert metrics["changes_dropped_total"] == 0
+    assert collector.total("changes_refused_total") == metrics['changes_refused_total{reason="ambiguous"}'] == 1  # the oldest of that past
     assert collector.process.poll() is None
     collector.kill()

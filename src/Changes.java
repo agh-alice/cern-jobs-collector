@@ -12,13 +12,15 @@ import java.util.List;
 final class Changes {
     static final class Change {
         final long job;
-        final String status;
+        final int statusId; // CERN's number of it, as it came
+        final String status; // its name, as far as our library knows one
         final long time; // when it changed to it, MonALISA's clock, milliseconds
         final String host; // null: NO_SITE
         final long arrived = System.nanoTime();
 
-        Change(long job, String status, long time, String host) {
+        Change(long job, int statusId, String status, long time, String host) {
             this.job = job;
+            this.statusId = statusId;
             this.status = status;
             this.time = time;
             this.host = host;

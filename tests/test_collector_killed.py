@@ -31,6 +31,7 @@ def test_collector_killed_in_the_middle_and_started_again_gives_the_same_table(i
     second.send(half for c in past for half in c.halves())
     second.tell(changes[13000:])
     collector_rig.wait_rows(empty, changes, 30)
-    rig.wait_for(lambda: second.metrics()["rows_repeated_total"] == 1000, 10)
-    assert second.total("changes_refused_total") == 0
+    rig.wait_for(lambda: second.metrics()["rows_repeated_total"] == 999, 10)  # not the oldest one
+    # the oldest millisecond of the past, which the first one had written
+    assert second.total("changes_refused_total") == second.metrics()['changes_refused_total{reason="ambiguous"}'] == 1
     second.kill()

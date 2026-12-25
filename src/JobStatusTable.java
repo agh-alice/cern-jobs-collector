@@ -34,24 +34,26 @@ final class JobStatusTable implements Closeable {
     private static final long DROPPING = 7_216_035_146L;
     private static final DateTimeFormatter DAY = DateTimeFormatter.BASIC_ISO_DATE;
     private static final Pattern PARTITION = Pattern.compile(TABLE + "_(\\d{8})");
-    private static final Comparator<Changes.Change> BY_KEY = Comparator.<Changes.Change>comparingLong(c -> c.job).thenComparingLong(c -> c.time).thenComparing(c -> c.status);
+    private static final Comparator<Changes.Change> BY_KEY = Comparator.<Changes.Change>comparingLong(c -> c.job).thenComparingLong(c -> c.time).thenComparingInt(c -> c.statusId);
 
     private static final String[] CREATE = {
         "CREATE SEQUENCE " + SEQUENCE,
         // Not an identity column: on partitioned tables those are supported only since PostgreSQL 17.
         "CREATE TABLE " + TABLE + " ("
                 + "job_id bigint NOT NULL, "
+                + "status_id integer NOT NULL, "
                 + "status text NOT NULL, "
                 + "status_time timestamptz NOT NULL, "
                 + "host text, "
                 + "written_at timestamptz NOT NULL DEFAULT now(), "
                 + "seq bigint NOT NULL DEFAULT nextval('" + SEQUENCE + "'), "
-                + "PRIMARY KEY (job_id, status_time, status)) "
+                + "PRIMARY KEY (job_id, status_time, status_id)) "
                 + "PARTITION BY RANGE (status_time)",
         "ALTER SEQUENCE " + SEQUENCE + " OWNED BY " + TABLE + ".seq",
         "CREATE INDEX " + TABLE + "_seq_idx ON " + TABLE + " (seq)",
         "COMMENT ON TABLE " + TABLE + " IS 'Every change of status of every ALICE job, as CERN reports it to MonALISA. Rows are added and never changed. One partition a day, UTC.'",
         "COMMENT ON COLUMN " + TABLE + ".job_id IS 'Number of the job in ALICE''s task queue'",
+        "COMMENT ON COLUMN " + TABLE + ".status_id IS 'CERN''s number of the new status, as it came. It is in the key: a newer library may know more names'",
         "COMMENT ON COLUMN " + TABLE + ".status IS 'Name of the new status, as in job_info.status; UNKNOWN_n for a number without a name'",
         "COMMENT ON COLUMN " + TABLE + ".status_time IS 'When the job changed to it, by the clock of MonALISA, not ours'",
         "COMMENT ON COLUMN " + TABLE + ".host IS 'Host of the job as it came, NULL for NO_SITE. Not the site: thousands of hosts serve several'",
@@ -61,9 +63,10 @@ final class JobStatusTable implements Closeable {
     };
 
     /** The key makes a repeat harmless: from the history after a start, or from a second collector. */
-    private static final String INSERT = "INSERT INTO " + TABLE + " (job_id, status, status_time, host) "
-            + "SELECT job, status, to_timestamp(ms / 1000.0), host FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::text[]) AS change (job, status, ms, host) "
-            + "ON CONFLICT (job_id, status_time, status) DO NOTHING RETURNING (extract(epoch FROM status_time) * 1000)::bigint";
+    private static final String INSERT = "INSERT INTO " + TABLE + " (job_id, status_id, status, status_time, host) "
+            + "SELECT job, id, status, to_timestamp(ms / 1000.0), host "
+            + "FROM unnest(?::bigint[], ?::integer[], ?::text[], ?::bigint[], ?::text[]) AS change (job, id, status, ms, host) "
+            + "ON CONFLICT (job_id, status_time, status_id) DO NOTHING RETURNING (extract(epoch FROM status_time) * 1000)::bigint";
 
     private final String url;
     private final Properties login = new Properties();
@@ -185,9 +188,10 @@ final class JobStatusTable implements Closeable {
     private long[] insert(Changes.Change[] sorted) throws SQLException {
         try (PreparedStatement s = db.prepareStatement(INSERT)) {
             s.setArray(1, db.createArrayOf("bigint", Arrays.stream(sorted).map(c -> c.job).toArray(Long[]::new)));
-            s.setArray(2, db.createArrayOf("text", Arrays.stream(sorted).map(c -> c.status).toArray(String[]::new)));
-            s.setArray(3, db.createArrayOf("bigint", Arrays.stream(sorted).map(c -> c.time).toArray(Long[]::new)));
-            s.setArray(4, db.createArrayOf("text", Arrays.stream(sorted).map(c -> c.host).toArray(String[]::new)));
+            s.setArray(2, db.createArrayOf("integer", Arrays.stream(sorted).map(c -> c.statusId).toArray(Integer[]::new)));
+            s.setArray(3, db.createArrayOf("text", Arrays.stream(sorted).map(c -> c.status).toArray(String[]::new)));
+            s.setArray(4, db.createArrayOf("bigint", Arrays.stream(sorted).map(c -> c.time).toArray(Long[]::new)));
+            s.setArray(5, db.createArrayOf("text", Arrays.stream(sorted).map(c -> c.host).toArray(String[]::new)));
             long[] added = new long[sorted.length];
             int n = 0;
             try (ResultSet r = s.executeQuery()) {

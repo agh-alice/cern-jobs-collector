@@ -17,9 +17,11 @@ def test_collector_counts_wrong_values_and_writes_the_rest(image, empty, tmp_pat
     wrong += [Change(7_000_000, 7, ms).line() for ms in (0, 1_577_836_799_999, now + 2 * 3_600_000)]
     wrong += [Change(-1, 7, now).halves()[0], Change(7_000_000, 7.5, now).halves()[1]]
     late = now - 8 * 86_400_000
-    too_old = [Change(7_000_001, 7, late).line(), *Change(7_000_002, 7, late).halves()]
+    # of the past, the oldest millisecond is left out before its age is looked at
+    too_old = [Change(7_000_001, 7, late).line(), *Change(7_000_009, 7, late - 1).halves(), *Change(7_000_002, 7, late).halves()]
+    elsewhere = f"{Change(7_000_010, 7, now).line()}\tcluster=ALICE::Some::Site_Jobs"
     good = [Change(7_000_003, 7, now), Change(7_000_004, 15, now + 1_800_000), Change(7_000_005, 7, now - 6 * 86_400_000)]
-    collector.send(wrong + too_old + [c.line() for c in good])
+    collector.send(wrong + too_old + [elsewhere] + [c.line() for c in good])
     # numbers without a name
     collector.send([Change(7_000_006, 99, now).line(), Change(7_000_007, 0, now).line(), Change(7_000_008, -100, now).line()])
     unknown = {(7_000_006, "UNKNOWN_99", now, "wn1.example"), (7_000_007, "UNKNOWN_0", now, "wn1.example"), (7_000_008, "UNKNOWN_-100", now, "wn1.example")}
@@ -27,6 +29,7 @@ def test_collector_counts_wrong_values_and_writes_the_rest(image, empty, tmp_pat
     rig.wait_for(lambda: collector_rig.rows(empty) == expected and collector.metrics()['changes_refused_total{reason="too_old"}'] == 2, 10)
     metrics = collector.metrics()
     assert metrics['changes_refused_total{reason="malformed"}'] == len(wrong)
+    assert metrics['changes_refused_total{reason="other_cluster"}'] == 1 and metrics['changes_refused_total{reason="ambiguous"}'] == 1
     assert metrics['changes_total{status="UNKNOWN"}'] == 3
     assert collector.log.read_text().count("refused, malformed") == 10, "the first few only"
     assert collector.process.poll() is None

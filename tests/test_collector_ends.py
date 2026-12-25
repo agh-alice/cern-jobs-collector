@@ -14,13 +14,14 @@ def test_collector_sigterm_writes_everything_received_and_ends_well(image, empty
     collector = collector_rig.Collector(image, empty, tmp_path)
     collector.wait_up(empty)
     changes = collector_rig.lives(3000)
-    half = Change(1001, 10, collector_rig.now_ms())  # its partner is here, but it is not yet quiet: it counts, too
+    now = collector_rig.now_ms()
+    older, half = Change(1000, 10, now - 1), Change(1001, 10, now)  # in halves; the oldest of a past is left out
     other = empty.connect()
     other.autocommit = False
     other.cursor().execute("LOCK TABLE job_status_changes IN EXCLUSIVE MODE")
     collector.tell(changes)
-    collector.send(half.halves())
-    rig.wait_for(lambda: collector.total("changes_total") >= len(changes), 30)
+    collector.send([*older.halves(), *half.halves()])
+    rig.wait_for(lambda: collector.total("changes_total") == len(changes) + 1, 30)  # joined once the past is all there
     collector.process.terminate()
     time.sleep(3)
     assert collector.process.poll() is None, "what it has received is not in the table yet"

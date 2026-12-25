@@ -1,0 +1,37 @@
+import lia.Monitor.JiniClient.Store.Main;
+import lia.Monitor.monitor.AppConfig;
+import lia.Monitor.monitor.Result;
+
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.Map;
+
+/**
+ * What CERN's library makes of the settings that MonalisaSource writes, without a connection: its own processResult on a
+ * Main whose constructor never ran, and its own reading of the filters. Nothing is started.
+ */
+public final class CollectorLibrary {
+    public static void main(String[] args) throws Exception {
+        Map<String, String> env = Map.of("POSTGRES_HOST", "x", "POSTGRES_PORT", "1", "POSTGRES_DB", "x", "POSTGRES_USER", "x",
+                "POSTGRES_PASSWORD", "x", "STATE_DIR", args[0], "MONALISA_LOOKUP", "127.0.0.1");
+        new MonalisaSource(new JobsCollector.Settings(env));
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        Field one = unsafe.getDeclaredField("theUnsafe");
+        one.setAccessible(true);
+        Main main = (Main) unsafe.getMethod("allocateInstance", Class.class).invoke(one.get(null), Main.class);
+        for (long off : new long[] {-2 * 86_400_000L, 120_000L}) {
+            long then = System.currentTimeMillis() + off;
+            Result r = new Result();
+            r.time = then;
+            try {
+                main.processResult(r);
+            } catch (RuntimeException e) {
+                // it goes on to stores that were never made
+            }
+            System.out.println("time kept: " + (r.time == then));
+        }
+        String[] filters = AppConfig.getVectorProperty("lia.Monitor.JiniClient.Store.filters", "MFilter2");
+        System.out.println("filters: " + (filters == null ? 0 : filters.length) + " " + Arrays.toString(filters));
+        System.exit(0);
+    }
+}

@@ -5,11 +5,14 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The collector with lines on its standard input where MonALISA would be. A line is one result: the time in milliseconds,
- * the node, then name=value, separated by tabs. The line `null` is no result at all. What MonalisaSource would do about a
- * silence is only said here: the test decides what comes afterwards.
+ * the node, then name=value, separated by tabs; `cluster=` and `farm=` are not values but where it comes from. The line
+ * `null` is no result at all. What MonalisaSource would do about a silence is only said here: the test decides what comes
+ * afterwards.
  */
 public final class CollectorFromLines implements Source {
     @Override
@@ -39,13 +42,19 @@ public final class CollectorFromLines implements Source {
         r.NodeName = parts[1];
         r.FarmName = "CERN";
         r.ClusterName = "TaskQueue_Jobs_ALICE";
-        r.param_name = new String[parts.length - 2];
-        r.param = new double[parts.length - 2];
-        for (int i = 0; i < r.param.length; i++) {
-            String[] value = parts[i + 2].split("=", 2);
-            r.param_name[i] = value[0];
-            r.param[i] = Double.parseDouble(value[1]);
+        List<String> names = new ArrayList<>();
+        List<Double> values = new ArrayList<>();
+        for (int i = 2; i < parts.length; i++) {
+            String[] value = parts[i].split("=", 2);
+            if (value[0].equals("cluster")) r.ClusterName = value[1];
+            else if (value[0].equals("farm")) r.FarmName = value[1];
+            else {
+                names.add(value[0]);
+                values.add(Double.parseDouble(value[1]));
+            }
         }
+        r.param_name = names.toArray(new String[0]);
+        r.param = values.stream().mapToDouble(Double::doubleValue).toArray();
         return r;
     }
 

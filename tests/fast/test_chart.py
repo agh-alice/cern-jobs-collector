@@ -115,8 +115,6 @@ def test_the_new_collector_reads_every_setting_the_chart_gives_it_and_no_other()
 
 def test_the_new_collector_has_the_metrics_that_alerts_and_status_ask_for():
     source = REPO / "src/CollectorMetrics.java"
-    if not source.exists():
-        pytest.skip("the program is not here yet; from then on this counts by itself")
     asked = (REPO / "scripts/status.sh").read_text()
     docs = render(CHART, PRODUCTION, "collector.enabled=true")
     asked += "".join(rule["expr"] for group in docs["PrometheusRule", "jobs-collector"]["spec"]["groups"] for rule in group["rules"])
