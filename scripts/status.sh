@@ -57,7 +57,7 @@ if [ -n "${deployments[fetcher]-}" ]; then
   if [ "$brake" = stopped ]; then
     problem "somebody has stopped the fetcher: make fetcher-go"
   elif above "$limit" 0 && above "$(awk -v l="$limit" 'BEGIN {print l / 2}')" "$allowed"; then
-    problem "the fetcher runs at less than half its speed: CERN is slow or failing, or the database is away. Its log says which"
+    problem "the fetcher runs at less than half its speed. It has started a minute ago, or CERN is slow or failing, or the database is away: its log says which"
   fi
 fi
 echo
