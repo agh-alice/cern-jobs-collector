@@ -25,10 +25,10 @@ RECENT = [
     (1, 30, True, False, "STARTED", 1000),
     (1, 30, True, False, "SAVING", 1000),
     (1, 40, True, True, "DONE", None),  # no submit time at all: it lacks it, as much as with 0
-    (1, 59, False, False, None, None),  # nothing yet: no status, no submit time, and nothing says that it has ended
+    (1, 50, False, False, None, None),  # nothing yet: no status, no submit time, and nothing says that it has ended
 ]
 # Not of the last hour, or too recent for it: each of them would change every share.
-OTHERS = [(5, minutes, *details) for minutes in (3, 6, 62, 2880) for details in ((False, False, None, None), (True, True, "DONE", 0))]
+OTHERS = [(5, minutes, *details) for minutes in (3, 5, 62, 2880) for details in ((False, False, None, None), (True, True, "DONE", 0))]
 
 
 def put(landing, rows, first=1):
@@ -122,9 +122,9 @@ def test_a_measurement_that_takes_too_long_holds_up_no_look(image, key, landing,
         holder.cursor().execute("SELECT pg_advisory_lock(1)")
         fetcher = looking(image, key, landing, tmp_path)
         rig.wait_for(lambda: landing.rows(waiting)[0][0], 30, 0.05)
-        before = jobs_without_jdl(metrics(fetcher))
+        rig.wait_for(lambda: jobs_without_jdl(metrics(fetcher)) == 2, 2, 0.05)  # two of RECENT have none
         put(landing, [(1, 1, False, False, None, None)], first=1000)
-        rig.wait_for(lambda: jobs_without_jdl(metrics(fetcher)) == before + 1, 2, 0.05)
+        rig.wait_for(lambda: jobs_without_jdl(metrics(fetcher)) == 3, 2, 0.05)
         assert landing.rows(waiting)[0][0], "the looks have gone on while the measurement waited"
         rig.wait_for(lambda: "statement timeout" in fetcher.log.read_text(), 10)
         m = metrics(fetcher)
@@ -148,7 +148,7 @@ def test_a_locked_table_is_counted_and_the_old_values_stay(image, key, landing, 
         assert {k: v for k, v in m.items() if "recent" in k} == {k: v for k, v in old.items() if "recent" in k}
         holder.rollback()
     put(landing, [(1, 10, False, False, None, None)], first=1000)
-    rig.wait_for(lambda: jobs_without_jdl(metrics(fetcher)) > jobs_without_jdl(old), 5)  # the looks, at once
+    rig.wait_for(lambda: jobs_without_jdl(metrics(fetcher)) == 3, 5)  # the looks, at once
     assert measured(fetcher, after=old["job_details_recent_timestamp_seconds"])["job_details_recent_jobs"] == 15
     fetcher.kill()
 
