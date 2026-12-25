@@ -9,8 +9,6 @@ import json
 import re
 from pathlib import Path
 
-import yaml
-
 REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "charts/cern-jobs-collector"
 SCHEMA = (REPO / "tests/collector_schema.sql").read_text()
@@ -57,7 +55,6 @@ def test_the_tables_were_read_from_the_image_ours_is_made_of():
     assert re.search(r"^-- collector-image: (\S+)$", SCHEMA, re.MULTILINE)[1] == base, (
         "the collector image changed: read its CREATE TABLE statements again, update tests/collector_schema.sql, then the digest in it"
     )
-    assert yaml.safe_load((CHART / "values.yaml").read_text())["images"]["mlclient"] == base
 
 
 def test_the_program_and_the_schema_have_the_same_ceilings():

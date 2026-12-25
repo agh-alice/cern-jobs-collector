@@ -1,0 +1,62 @@
+{{- /*
+Who may connect to these pods: Prometheus, for the metrics, and nobody else. Nothing here serves other pods. The way out
+is not restricted: MonALISA uses ports that change. MLClient's pod offers nothing and has no policy of its own; to close
+it, too, give the namespace one that denies all incoming connections.
+*/}}
+{{- if and .Values.networkPolicy.enabled .Values.certificateWatch.enabled }}
+{{- $name := include "cern-jobs-collector.name" (list $ "certificate-watch") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app: {{ $name }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- toYaml .Values.networkPolicy.metricsFrom | nindent 8 }}
+      ports: [{port: 9793, protocol: TCP}]
+{{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.fetcher.enabled }}
+{{- $name := include "cern-jobs-collector.name" (list $ "fetcher") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "fetcher") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app: {{ $name }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- toYaml .Values.networkPolicy.metricsFrom | nindent 8 }}
+      ports: [{port: 9404, protocol: TCP}]
+{{- end }}
+{{- if and .Values.networkPolicy.enabled .Values.collector.enabled }}
+{{- $name := include "cern-jobs-collector.name" (list $ "collector") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app: {{ $name }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- toYaml .Values.networkPolicy.metricsFrom | nindent 8 }}
+      ports: [{port: 9405, protocol: TCP}]
+{{- end }}

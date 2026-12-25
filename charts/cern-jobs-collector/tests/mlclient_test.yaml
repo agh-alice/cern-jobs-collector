@@ -1,0 +1,76 @@
+suite: MLClient, the inherited collector
+templates: [templates/mlclient.yaml]
+values: [../ci/minimal-values.yaml]
+tests:
+  - it: is one pod at a time
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy, value: {type: Recreate}}
+  - it: runs without its own loops, from our image
+    documentSelector: {path: kind, value: Deployment}
+    set: {image.digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/agh-alice/cern-jobs-collector@sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '-classpath "fetcher:bin:lib/\*"'}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '\n +CollectorWithoutLoops ;'}
+  - it: runs with its own loops, if wanted from the original image
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      mlclient: {detailLoops: true, image: {repository: original.example/collector, tag: "1"}}
+      image.tag: not-this-one
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "original.example/collector:1"}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '-classpath "bin:lib/\*"'}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '\n +SimpleClient ;'}
+  - it: has the command line it has been running with for years, and one switch of ours
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: 'cp /root/certs/\.\.data/userkey\.pem /root/\.globus/'}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: 'echo "\$PEM_PASSPHRASE" \| java'}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '-Xmx16G \\\n +-Xms16G \\\n +-XX:ActiveProcessorCount=32'}
+      # without it the collector stands still 40% of the time
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '-XX:\+DisableExplicitGC'}
+  - it: gets password and passphrase from Secrets, by the names of their keys
+    documentSelector: {path: kind, value: Deployment}
+    set: {database.keys.password: db-password, certificate.keys.passphrase: phrase}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: database, key: db-password}}}
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: PEM_PASSPHRASE, valueFrom: {secretKeyRef: {name: grid-certificate, key: phrase}}}
+      - contains:
+          path: "spec.template.spec.initContainers[0].env"
+          content: {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: database, key: db-password}}}
+  - it: sees the certificate and its key as files, and not the passphrase
+    documentSelector: {path: kind, value: Deployment}
+    set: {certificate.keys.certificate: cert, certificate.keys.privateKey: private}
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: cern-certificate-volume
+            secret: {secretName: grid-certificate, items: [{key: cert, path: usercert.pem}, {key: private, path: userkey.pem}]}
+  - it: sends its own metrics nowhere unless told
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{notContains: {path: "spec.template.spec.containers[0].env", content: {name: APMON_CONFIG}, any: true}}]
+  - it: opens its connections without TLS, or it cannot keep up
+    documentSelector: {path: metadata.name, value: RELEASE-NAME-cern-jobs-collector-mlclient-jdbc}
+    asserts: [{equal: {path: 'data["driverconfig.properties"]', value: "sslmode=disable\n"}}]
+  - it: uses TLS where the database insists on it
+    documentSelector: {path: metadata.name, value: RELEASE-NAME-cern-jobs-collector-mlclient-jdbc}
+    set: {mlclient.sslMode: require}
+    asserts: [{equal: {path: 'data["driverconfig.properties"]', value: "sslmode=require\n"}}]
+  # Kubernetes expands $(...) in args; IF NOT EXISTS for an index locks the table even when the index is there; an index on
+  # last_update would make each of the collector's 530 updates a second several times as expensive.
+  - it: prepares the tables without a trap
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - matchRegex: {path: "spec.template.spec.initContainers[0].args[2]", pattern: IS NULL THEN CREATE INDEX mon_jdls_job_id_idx ON mon_jdls \(job_id\)}
+      - notMatchRegex: {path: "spec.template.spec.initContainers[0].args[1]", pattern: '\$|last_update'}
+      - notMatchRegex: {path: "spec.template.spec.initContainers[0].args[2]", pattern: '\$|last_update|INDEX IF NOT EXISTS'}
+  - it: is not there when it is switched off
+    set: {mlclient.enabled: false, fetcher.enabled: false}
+    asserts: [{hasDocuments: {count: 0}}]

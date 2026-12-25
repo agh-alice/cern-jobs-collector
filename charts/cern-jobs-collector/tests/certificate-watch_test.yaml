@@ -1,0 +1,44 @@
+suite: the watch on the certificate
+templates: [templates/certificate-watch.yaml]
+release: {namespace: somewhere}
+values: [../ci/minimal-values.yaml]
+set: {certificateWatch.fullnameOverride: watch, monitoring.prometheusRule.enabled: true}
+tests:
+  - it: sees the certificate, and neither its key nor the passphrase
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.volumes, count: 2}
+      - contains: {path: spec.template.spec.volumes, content: {name: grid, secret: {secretName: grid-certificate, items: [{key: usercert.pem, path: usercert.pem}]}}}
+      - notExists: {path: "spec.template.spec.containers[0].env"}
+      # a subPath mount would never get the renewed certificate
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: grid, mountPath: /grid, readOnly: true}}
+  - it: has no access to Kubernetes
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{equal: {path: spec.template.spec.automountServiceAccountToken, value: false}}]
+  - it: has an account without a token
+    documentSelector: {path: kind, value: ServiceAccount}
+    asserts: [{equal: {path: automountServiceAccountToken, value: false}}]
+  - it: names nobody in an alert
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'exposeSubjectFields: \[O\]'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'exposeIssuerFields: \[CN\]'}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: 'paths: \[/grid/usercert\.pem\]'}
+  - it: warns as many days ahead as it is told, about this certificate only
+    documentSelector: {path: kind, value: PrometheusRule}
+    set: {certificateWatch.warnDays: 45, certificateWatch.criticalDays: 10}
+    asserts:
+      - equal: {path: "spec.groups[0].rules[0].expr", value: '(x509_cert_not_after{namespace="somewhere", job="watch", filepath="/grid/usercert.pem"} - time()) < 3888000'}
+      - equal: {path: "spec.groups[0].rules[1].expr", value: '(x509_cert_not_after{namespace="somewhere", job="watch", filepath="/grid/usercert.pem"} - time()) < 864000'}
+  - it: says in both alerts what one has to know here
+    documentSelector: {path: kind, value: PrometheusRule}
+    set: {certificateWatch.renewalNote: Ask next door.}
+    asserts:
+      - matchRegex: {path: "spec.groups[0].rules[0].annotations.description", pattern: "Secret, and check .* Ask next door\\.$"}
+      - matchRegex: {path: "spec.groups[0].rules[1].annotations.description", pattern: "Ask next door\\.$"}
+  - it: works alone
+    set: {mlclient.enabled: false, fetcher.enabled: false}
+    asserts: [{hasDocuments: {count: 5}}]
+  - it: can be switched off
+    set: {certificateWatch.enabled: false}
+    asserts: [{hasDocuments: {count: 0}}]

@@ -1,0 +1,8 @@
+# Not in the package: it is for whoever changes the chart.
+/tests/
+/ci/
+.DS_Store
+*.swp
+*.bak
+*.orig
+*~

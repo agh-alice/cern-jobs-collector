@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[2]
 class StandIn:
     def __init__(self, directory: Path, name: str, answers: dict[str, str] | None = None):
         """`answers`: a pattern of the shell for the arguments, and the commands that answer it."""
-        directory.mkdir(exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True)
         self.log = directory / f"{name}.log"
         self.log.touch()
         cases = "".join(f"  {pattern}) {answer} ;;\n" for pattern, answer in (answers or {}).items())

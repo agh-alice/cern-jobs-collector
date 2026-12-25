@@ -1,0 +1,82 @@
+{{- /*
+The daily restart of MLClient: a guard against its database writer hanging, which stopped the original for days without a
+word in May 2026.
+
+`kubectl rollout restart` of the one Deployment, and a Role for that one by name with get and patch, nothing else. The
+original deleted pods by a label; deleting cannot be limited to one Deployment, and in a namespace that others use, too,
+it would reach their pods. With Recreate a rollout restart is the same: one pod goes, then one comes.
+
+The image has no shell, only kubectl: hence `args`, and no script.
+*/}}
+{{- if and .Values.mlclient.enabled .Values.mlclient.restart.enabled }}
+{{- $name := include "cern-jobs-collector.name" (list $ "mlclient-restart") }}
+{{- $mlclient := include "cern-jobs-collector.name" (list $ "mlclient") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "mlclient-restart") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "mlclient-restart") | nindent 4 }}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [{{ $mlclient }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "mlclient-restart") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "mlclient-restart") | nindent 4 }}
+spec:
+  schedule: {{ .Values.mlclient.restart.schedule | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          serviceAccountName: {{ $name }}
+          restartPolicy: OnFailure
+          containers:
+            - name: kubectl
+              image: {{ include "cern-jobs-collector.image" (dict "image" .Values.mlclient.restart.image "tag" "") }}
+              imagePullPolicy: IfNotPresent
+              args: ["rollout", "restart", "deployment/{{ $mlclient }}", "-n", {{ .Release.Namespace | quote }}]
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 65534
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+              resources:
+                {{- toYaml .Values.mlclient.restart.resources | nindent 16 }}
+{{- end }}

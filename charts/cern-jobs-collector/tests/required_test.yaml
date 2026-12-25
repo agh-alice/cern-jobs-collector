@@ -1,0 +1,22 @@
+suite: what has to be set
+templates: [templates/mlclient.yaml]
+values: [../ci/minimal-values.yaml]
+tests:
+  - it: names the missing host
+    set: {database.host: ""}
+    asserts: [{failedTemplate: {errorPattern: database.host is not set}}]
+  - it: names the missing user
+    set: {database.user: ""}
+    asserts: [{failedTemplate: {errorPattern: database.user is not set}}]
+  - it: names the missing database
+    set: {database.name: ""}
+    asserts: [{failedTemplate: {errorPattern: database.name is not set}}]
+  - it: names the missing Secret with the password
+    set: {database.existingSecret: ""}
+    asserts: [{failedTemplate: {errorPattern: database.existingSecret is not set}}]
+  - it: names the missing Secret with the certificate
+    set: {certificate.existingSecret: ""}
+    asserts: [{failedTemplate: {errorPattern: certificate.existingSecret is not set}}]
+  - it: wants an image to be a certain one
+    set: {psql.image: {tag: "", digest: ""}}
+    asserts: [{failedTemplate: {errorPattern: neither a tag nor a digest}}]
