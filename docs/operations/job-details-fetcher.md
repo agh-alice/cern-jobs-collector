@@ -16,8 +16,8 @@ connection, and go up in steps, each decided by what the one before has shown (s
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
 | a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`; if it goes on, again after 1, 2, 4 ... minutes, then hourly |
 | its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at` |
-| it has its trace, has reported again since that was asked for, and is silent again | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
-| it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status` |
+| it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
+| it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
 - Jobs that have just ended come first, then new ones, then the backlog; the newest first.
 - **The database is the only work list.** It is read again every 5 seconds, so a restart or a failover
@@ -34,8 +34,9 @@ connection, and go up in steps, each decided by what the one before has shown (s
   asked about again at once, in parts, and that does not count either.
 - Rows are MLClient's to the last character, backslashes included: `tests/test_rows.py`
   compares them with what MLClient's own code writes. Two columns of `trace` differ on purpose: MLClient leaves `requestedTTL`
-  and `masterJobID` at -1, and they are read from the log here. A row from before that is only confirmed keeps -1; the job's
-  description has both. Like MLClient, it sets the flag without
+  and `masterJobID` at -1, and they are read from the log here, from whole lines in CERN's words, the first of each, as any
+  user can write a line into their job's log. A row from before that is only confirmed keeps -1; the job's description has
+  both. Like MLClient, it sets the flag without
   a row when the database cannot take one (a job type longer than 255 characters). One difference, on
   purpose: a submit time of 0 replaces none that is there.
 
@@ -50,12 +51,17 @@ memory and host. It shows by the job's reports.
 - A job with `trace_read_at` before `last_update` has run again, or its last report came late. Silent again, it is asked
   about like a job without a trace, once for each time that it has reported again. A late report costs those two questions.
   These are in no hurry: they count as backlog, behind the fresh work, and not in the ages that `JobDetailsLate` watches.
+  The same goes for a failed job that the hourly check finds DONE: it has run again, also if it never reported. The database
+  says so: DONE, with `status_read_at` after `trace_read_at`. A job is not asked about twice at once, and of two answers
+  about it the one to the later question counts.
 - The new trace replaces the row, every column of it, if its last change of status is later; else the row is not touched.
   Either way `trace_read_at` moves. The JDL is not asked for again: JAliEn writes `origJdl`, which we ask for, only when a
   job is submitted; a resubmission clears `resultsJdl` and the path (`TaskQueueUtils`: `getJDL`, `resubmitJob`).
+- **A later run that goes on** although the log says nothing of a resubmission shows by a last change of status after the
+  final state. Read again, such a trace counts as one without an end; a first reading keeps it, as better than none.
 - **If CERN has no trace to give** (any more), or no row can be made or written of it: the old row stays, `trace_read_at`
-  does not move, and after five tries the job is given up, counted as `gone`. A restart asks again, within a day of the last
-  report.
+  does not move, and after five tries the job is given up, for whatever reason, and counted as `gone`. A restart asks
+  again, within a day of the last report.
 - **Which rows may be out of date:** `make traces-out-of-date NAMESPACE=... CONTEXT=...` prints the numbers of the jobs, one
   a line.
 - **Rows from before `trace_read_at`:** where the job's last report came more than 30 minutes after the trace ended, the
@@ -209,8 +215,9 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 
 ## 7. Known limits
 
-- **A second run that is never reported is not noticed.** The fetcher goes by `last_update`, which the collector writes when it
-  hears of a job: MLClient only of jobs that report their CPU use, and of those that ran under a minute only 58% (2026-12-25).
+- **A second run that is never reported is noticed only if a failed job ends DONE in it** (the hourly check). Else the
+  fetcher goes by `last_update`, which the collector writes when it hears of a job: MLClient only of jobs that report their
+  CPU use, and of those that ran under a minute only 58% (2026-12-25).
 - **A job that its agent at CERN puts back to WAITING** (`JobAgent`: it could not start it, or had to end it) has both runs in
   one log without the line that says it was resubmitted, at which the parser begins anew. `wallTime`, `maxRSS` and `maxVirt` are
   then the greater of both runs, and `cpuTime` can count both. As with MLClient.
