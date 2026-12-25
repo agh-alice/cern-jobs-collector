@@ -7,7 +7,20 @@ set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 tool=${1:?usage: scripts/tools.sh TOOL}
 github=https://github.com
+more=() # files that belong to it and go into build/bin, too
 case $tool in
+  helm) version=4.3.3 file=linux-amd64/helm
+    url=https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+    sum=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;;
+  ct) version=3.15.0 file=ct more=(etc/lintconf.yaml etc/chart_schema.yaml)
+    url=$github/helm/chart-testing/releases/download/v3.15.0/chart-testing_3.15.0_linux_amd64.tar.gz
+    sum=467561730f25fe09d5e6cd09a3e1f6aa759871c657a57602947c716d9be2c583 ;;
+  helm-unittest) version=1.3.0 file=untt-linux-amd64
+    url=$github/helm-unittest/helm-unittest/releases/download/v1.3.0/helm-unittest-linux-amd64-1.3.0.tgz
+    sum=086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a ;;
+  kubeconform) version=0.8.0 file=kubeconform
+    url=$github/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+    sum=9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883 ;;
   promtool) version=3.17.0 file=prometheus-3.17.0.linux-amd64/promtool
     url=$github/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
     sum=9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427 ;;
@@ -17,6 +30,11 @@ case $tool in
   *) die "unknown tool: $tool" ;;
 esac
 bin=$(cd "$(dirname "$0")/.." && pwd)/build/bin
+have=$bin/.$tool-$sum
+if [ -x "$bin/$tool" ] && [ -e "$have" ]; then # another tool's line has changed, not this one's
+  touch "$bin/$tool"
+  exit
+fi
 if [ "$(uname -sm)" != "Linux x86_64" ]; then
   die "for $(uname -sm) there is no checksum here: install $tool $version yourself and link it as $bin/$tool"
 fi
@@ -24,7 +42,9 @@ mkdir -p "$bin"
 work=$(mktemp -d "$bin/../$tool.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 echo "$tool $version from $url"
-curl --fail --silent --show-error --location --retry 3 --output "$work/archive" "$url"
+curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output "$work/archive" "$url"
 echo "$sum  $work/archive" | sha256sum --check --quiet
-tar -xzf "$work/archive" -C "$work" "$file"
+tar -xzf "$work/archive" -C "$work" "$file" "${more[@]}"
+for one in "${more[@]}"; do install -m 644 "$work/$one" "$bin/"; done
 install -m 755 "$work/$file" "$bin/$tool"
+touch "$have"

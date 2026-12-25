@@ -19,7 +19,7 @@ flowchart LR
 
 ## Status
 
-**Being moved here from [datalake-v2](https://github.com/agh-alice/datalake-v2) since 2026-12-25.** The programs in operation are still built and deployed from there. The fetcher and its tests are complete. The chart is being turned from a part of datalake-v2 into one of its own. The collector in operation is an older program, whose source is not here; a new one takes its place once it has shown that it misses nothing the old one sees ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)).
+**Being moved here from [datalake-v2](https://github.com/agh-alice/datalake-v2) since 2026-12-25.** The programs in operation are still built and deployed from there. The fetcher, its tests and the chart are complete; nothing has been released yet. The collector in operation is an older program, whose source is not here; a new one takes its place once it has shown that it misses nothing the old one sees ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)).
 
 ## What you need
 
@@ -34,7 +34,8 @@ flowchart LR
 | `Makefile` | everything one builds, checks, releases or does in operation: `make` prints the list |
 | `src/` | the programs, Java |
 | `tests/` | against a stub of CERN's server and a real PostgreSQL, without any way out to the network |
-| `charts/cern-jobs-collector/` | the Helm chart |
+| [`charts/cern-jobs-collector/`](charts/cern-jobs-collector/) | the Helm chart: how to install it |
+| [`docs/chart.md`](docs/chart.md) | why the chart is as it is |
 | [`docs/architecture.md`](docs/architecture.md) | how it works, and the rules the programs keep to |
 | [`docs/decisions/`](docs/decisions/) | why it is built this way |
 | [`docs/metrics.md`](docs/metrics.md) | what shows that it does a good job |
@@ -43,7 +44,7 @@ flowchart LR
 ## Working on it
 
 ```bash
-make check                              # under a minute, needs no image: before every commit
+make check                              # a minute, needs no image: before every commit
 make build && make test test-acceptance # 25 minutes, Linux and Docker
 ```
 
