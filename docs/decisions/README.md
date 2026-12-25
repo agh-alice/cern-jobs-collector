@@ -1,0 +1,11 @@
+# Decisions
+
+Why things are as they are, one page each, in the form of [architecture decision records](https://adr.github.io/). A decision is not edited when it is overtaken: a new one replaces it and says so.
+
+| | | Status |
+|---|---|---|
+| [1](0001-one-repository-for-both.md) | One repository for both programs, with their chart | accepted |
+| [2](0002-our-own-fetcher.md) | Job details by a program of our own | accepted, in operation |
+| [3](0003-cern-libraries-from-source.md) | CERN's libraries: current, and built from their source | proposed |
+| [4](0004-replace-the-inherited-collector.md) | Replace the inherited collector | proposed |
+| [5](0005-license-gpl-3.md) | License: GPL-3.0 | accepted |

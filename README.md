@@ -1,0 +1,48 @@
+# cern-jobs-collector
+
+Collects data about the jobs of the ALICE experiment at CERN, as they run on the Grid, into a PostgreSQL database. Two programs, one image, one Helm chart.
+
+| Program | Listens to or asks | Writes |
+|---|---|---|
+| **collector** | MonALISA, ALICE's monitoring system: events of the running jobs of all sites | one row per job: `job_info` |
+| **job details fetcher** | JAliEn, ALICE's Grid middleware: description (JDL), status and trace of each job | `mon_jdls`, `trace`, and the status in `job_info` |
+
+```mermaid
+flowchart LR
+  ML[MonALISA] -- events --> C[collector]
+  C -- a job exists --> DB[(PostgreSQL)]
+  DB -- which jobs lack something --> F[job details fetcher]
+  J[JAliEn] -- description, status, trace --> F
+  F --> DB
+  DB --> N[whoever loads it further,<br/>here agh-alice/datalake-v2]
+```
+
+## Status
+
+**Being moved here from [datalake-v2](https://github.com/agh-alice/datalake-v2) since 2026-12-25.** The programs in operation are still built and deployed from there. The fetcher and its tests are complete. The chart is being turned from a part of datalake-v2 into one of its own. The collector in operation is an older program, whose source is not here; a new one takes its place once it has shown that it misses nothing the old one sees ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)).
+
+## What you need
+
+- PostgreSQL 16 or newer, and a user who may create tables in one database
+- a Grid certificate of the ALICE virtual organisation, with its key and passphrase
+- Kubernetes for the chart; the Prometheus operator if you want its alerts
+
+## Contents
+
+| | |
+|---|---|
+| `src/` | the programs, Java |
+| `tests/` | against a stub of CERN's server and a real PostgreSQL, without any way out to the network |
+| `charts/cern-jobs-collector/` | the Helm chart |
+| [`docs/architecture.md`](docs/architecture.md) | how it works, and the rules the programs keep to |
+| [`docs/decisions/`](docs/decisions/) | why it is built this way |
+| [`docs/metrics.md`](docs/metrics.md) | what shows that it does a good job |
+| [`docs/operations/`](docs/operations/) | how to run it, and what to do when something breaks |
+
+## Be kind to CERN
+
+The fetcher asks a production service of the experiment. It never makes more than 120 requests a second over 8 connections, slows down by itself when answers get slow, and can be stopped at once by touching a file. **No test may ever reach a CERN host.** If you run your own copy, use your own certificate, and tell the people who run ALICE's central services.
+
+## License
+
+[GPL-3.0](LICENSE), because the programs are linked with JAliEn: [decision 5](docs/decisions/0005-license-gpl-3.md). MonALISA is under the Apache License 2.0.
