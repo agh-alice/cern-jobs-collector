@@ -8,6 +8,45 @@
 
 They share nothing but the database. Either can be stopped, restarted or replaced without the other.
 
+## The new collector
+
+It is to take the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). It is on trial beside it since 2026-12-25; `collector.enabled` is off unless someone turns it on, and nothing loads its table further yet.
+
+**What it does.** CERN's central service reports every change of status of every ALICE job to MonALISA ([decision 6](decisions/0006-job-numbers-from-the-status-stream.md)). The program subscribes to that and adds each change as one row to `job_status_changes`. A row is never updated.
+
+```mermaid
+flowchart LR
+  ML[MonALISA] -- every change of status --> S[StatusStream<br/>checks, joins halves]
+  S --> Q[Changes<br/>queue in memory]
+  Q -- batches of up to 5,000 --> T[(job_status_changes)]
+```
+
+**Two of it always run.** A new subscription gets the last 5,000 changes first, and nothing older: some 3 minutes in a quiet night, 20 seconds at 250 changes a second. One program alone therefore cannot close its own gap. Two run side by side, a rolling update starts the new one before the old one ends, and both write the same rows.
+
+| Rule | Why |
+|---|---|
+| **A repeat changes nothing.** The key is (`job_id`, `status_time`, `status_id`: CERN's number of the status), and a batch is sorted by it | the history after a start, a second collector and a write whose outcome is unknown are then all harmless. In the same order, two writers cannot lock each other out |
+| **A change leaves the memory when it is committed** | whatever the database does, it is written again, for ever, after waits of 1 to 10 seconds |
+| **What was committed in the last five minutes is written again after the connection has broken** | an asynchronous replica that takes over may not have had it yet. It says how many rows had been missing |
+| **A row the database refuses is found by halving the batch** | it is counted and logged; it does not stop the others. A batch of which every row is refused is the table's fault: nothing is given up |
+| **Nothing is guessed** | the history has job and status in results of their own, tied only by time, node and farm. They are joined once the whole history is there, and only where as many jobs as statuses share the three and all the statuses are one (a job that is split gives its parts one status in one millisecond); the oldest millisecond, where the 5,000 are cut off, is left out. A wrong row would stay for ever |
+| **What stays ambiguous is looked for in the table** | the other collector has it mostly. What the table lacks is counted (`changes_unresolved_total`), logged and alerted: it is missing |
+| **The library changes nothing and adds nothing** | by default it puts "now" for a time more than a day old or a minute ahead, and subscribes a filter of its own: its settings switch that off. Results of other clusters are left out |
+| **A full memory drops the newest** | the older ones cannot be got again; the other collector may have the newest |
+| **Only a change newer than all before breaks a silence** | the history that comes with a new proxy is no sign that anything is heard |
+| **Silence, while the table gets newer changes, is deafness: another proxy at once** | a subscription that is lost gives no error. The other collector's rows tell. Then every minute |
+| **Silence with nothing newer in the table is waited out for 2 to 4 minutes** | CERN may be silent, or both deaf. By chance, so that the two do not act in the same second |
+| **Only after 15 to 20 minutes of silence does it end** | a new Java machine may help where the library does not. Longer than the 10 minutes after which Kubernetes forgets its back-off |
+| **A gap that cannot be closed is told** | if a history begins after the newest change that was there before it, what lies between is lost: counted (`gap_seconds_total`), logged, alerted |
+| **A call to the database that hangs is broken off after 60 s** | a write into a dead connection waits in the kernel, for up to a quarter of an hour |
+| **The library's settings file is written once, with the subscription in it** | the library watches the file, and when it changes it drops every subscription that is not in it |
+
+**The table.** One partition a day (UTC), made before it is needed and attached, so that nobody who reads or writes is held up; old days are dropped whole ([PostgreSQL on partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html)). `seq` is for whoever loads the rows further: it has gaps, and with two writers a smaller number can become visible after a larger one, so whoever reads by it looks back a minute.
+
+**What it takes.** Measured live on 2026-12-25: 40 to 60 changes a second in that night, so 4 to 5 million rows a day, at 170 bytes a row with both indexes; 130 to 220 MB of Java heap. Measured without a network, with a heap of 70% of 1 GiB: 2,000,000 changes that wait for the database take about 200 MiB of it and the whole process at most 605 MiB, or 661 MiB while it writes them, which took 107 s. So `MAX_CHANGES_IN_MEMORY` of 2,000,000 fits; the chart gives the pod 1.5 GiB, for the library's buffers, which that measurement did not have.
+
+**In the program.** `JobsCollector` puts the parts together and watches for silence. `StatusStream` takes the library's results, `Changes` is what waits, `JobsWriter` writes it with `JobStatusTable`, `CollectorMetrics` reports. Only `MonalisaSource` touches the library's client, and no test starts it: the tests give results through the same interface, `Source`.
+
 ## Rules both keep to
 
 | Rule | Why |
@@ -16,7 +55,7 @@ They share nothing but the database. Either can be stopped, restarted or replace
 | **A row and its flag are written together, or not at all** | a job never looks complete without being so |
 | **Only the collector writes `last_update`** | whoever loads the data further uses it to find what was lost in a failover |
 | **What comes from CERN is stored as it came** | interpretation belongs to whoever reads it; a mistake here could not be repaired later |
-| **One copy of each** | two fetchers would double the load on CERN; a lock in the database lets only one of them ask |
+| **One copy of each** | two fetchers would double the load on CERN; a lock in the database lets only one of them ask. The new collector is the exception, below: it asks nobody anything |
 | **Judge them by the rows, not by their own word** | a dead collector has reported "queue 0, 0 ms" |
 
 ## Tables
@@ -26,6 +65,7 @@ They share nothing but the database. Either can be stopped, restarted or replace
 | `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set` | both |
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
+| `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
 
 The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of each job, for some hours).
 
@@ -34,3 +74,5 @@ The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of
 - The collector in operation hears only of jobs that report their CPU use (`instant_cpu_usage`). How many never do is not known yet.
 - Its `last_update` is the time of the write, not of the event.
 - A failed job that is started again keeps the trace of its first run.
+- The new collector keeps what waits in memory only: killed, it loses that, and gets back the last 5,000 changes. A break of both collectors, or of the database while they are restarted, that is longer than that loses changes for good.
+- **A break of both is closed but for what is ambiguous.** Of a history of 5,000 changes, 25 were in a quiet hour and 688 while many jobs were being submitted. Without the other collector they are missing; how many, and when, is told.

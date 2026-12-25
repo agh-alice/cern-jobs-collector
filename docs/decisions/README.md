@@ -7,5 +7,6 @@ Why things are as they are, one page each, in the form of [architecture decision
 | [1](0001-one-repository-for-both.md) | One repository for both programs, with their chart | accepted |
 | [2](0002-our-own-fetcher.md) | Job details by a program of our own | accepted, in operation |
 | [3](0003-cern-libraries-from-source.md) | CERN's libraries: current, and built from their source | proposed |
-| [4](0004-replace-the-inherited-collector.md) | Replace the inherited collector | proposed |
+| [4](0004-replace-the-inherited-collector.md) | Replace the inherited collector | accepted, on trial |
 | [5](0005-license-gpl-3.md) | License: GPL-3.0 | accepted |
+| [6](0006-job-numbers-from-the-status-stream.md) | The source of job numbers is the status stream | accepted, on trial |

@@ -1,0 +1,194 @@
+import alien.taskQueue.JobStatus;
+
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+import java.util.function.BooleanSupplier;
+
+/** What Prometheus reads from the collector, in its text format, and the two health pages. */
+final class CollectorMetrics {
+    private static final String PREFIX = "jobs_collector_";
+    private static final String[] REASONS = {"malformed", "ambiguous", "other_cluster", "too_old", "by_database"};
+
+    private static final class Histogram {
+        final double[] bounds;
+        final long[] upTo;
+        long count;
+        double sum;
+
+        Histogram(double... bounds) {
+            this.bounds = bounds;
+            upTo = new long[bounds.length];
+        }
+
+        void observe(double value) {
+            for (int i = 0; i < bounds.length; i++) if (value <= bounds[i]) upTo[i]++;
+            count++;
+            sum += value;
+        }
+    }
+
+    private final Changes changes;
+    private final Map<String, Long> heard = new LinkedHashMap<>(); // by status
+    private final Map<String, Long> refused = new LinkedHashMap<>(); // by reason
+    private final Histogram write = new Histogram(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20);
+    private final Histogram late = new Histogram(1, 2, 5, 10, 15, 30, 60, 300, 1800);
+    private long written;
+    private long repeated;
+    private long writesFailed;
+    private long partitionsDropped;
+    private long reconnects;
+    private long libraryErrors;
+    private double gapSeconds;
+    private long unresolved;
+    private long lastChange;
+    private long lastWrite;
+    private boolean reached; // the table, ever
+
+    CollectorMetrics(Changes changes) {
+        this.changes = changes;
+        for (JobStatus status : JobStatus.values()) if (status != JobStatus.ANY) heard.put(status.name(), 0L);
+        heard.put("UNKNOWN", 0L);
+        for (String reason : REASONS) refused.put(reason, 0L);
+    }
+
+    synchronized void change(String status) {
+        heard.merge(status.startsWith("UNKNOWN_") ? "UNKNOWN" : status, 1L, Long::sum);
+    }
+
+    /** A change newer than any before: the past, sent again, is no sign that anything is heard. */
+    synchronized void heardNew() {
+        lastChange = System.currentTimeMillis();
+    }
+
+    synchronized void gap(double seconds) {
+        gapSeconds += seconds;
+    }
+
+    /** Changes that are known to have happened and are not in the table, because what they were cannot be told. */
+    synchronized void unresolved(long n) {
+        unresolved += n;
+    }
+
+    synchronized void libraryError() {
+        libraryErrors++;
+    }
+
+    synchronized void refused(String reason, long n) {
+        refused.merge(reason, n, Long::sum);
+    }
+
+    /** @param added for every row that is really new, the time of its change in milliseconds */
+    synchronized void wrote(double seconds, long[] added, int there) {
+        write.observe(seconds);
+        lastWrite = System.currentTimeMillis();
+        // Never below 0, also with a clock behind MonALISA's: the sum of a histogram must not fall.
+        for (long time : added) late.observe(Math.max(0, lastWrite - time) / 1000.0);
+        written += added.length;
+        repeated += there;
+    }
+
+    synchronized void writeFailed() {
+        writesFailed++;
+    }
+
+    synchronized void partitionsDropped(int n) {
+        partitionsDropped += n;
+    }
+
+    synchronized void reconnected() {
+        reconnects++;
+    }
+
+    synchronized void reached() {
+        reached = true;
+    }
+
+    synchronized boolean everReached() {
+        return reached;
+    }
+
+    /** One family after the other, each with its type first, and the buckets in order: Prometheus insists. */
+    synchronized String text() {
+        StringBuilder s = new StringBuilder();
+        family(s, "changes_total", "counter", "Changes of status heard, by the new status");
+        heard.forEach((status, n) -> sample(s, "changes_total", "{status=\"" + status + "\"}", n));
+        family(s, "changes_refused_total", "counter", "Changes that are not written, by why");
+        refused.forEach((reason, n) -> sample(s, "changes_refused_total", "{reason=\"" + reason + "\"}", n));
+        one(s, "changes_waiting", "gauge", "Changes that are not in the database yet", changes.waiting());
+        one(s, "oldest_waiting_seconds", "gauge", "How long the oldest of them has waited", changes.oldestSeconds());
+        one(s, "changes_dropped_total", "counter", "Changes dropped because too many waited", changes.dropped());
+        one(s, "rows_written_total", "counter", "Rows added to the table", written);
+        one(s, "rows_repeated_total", "counter", "Changes that were in the table already", repeated);
+        one(s, "writes_failed_total", "counter", "Tries at the database that failed", writesFailed);
+        histogram(s, "write_seconds", "How long one batch takes to be written", write);
+        histogram(s, "change_to_row_seconds", "From the change of status to its row", late);
+        one(s, "last_change_timestamp_seconds", "gauge", "When the last change newer than all before was heard", lastChange / 1000.0);
+        one(s, "gap_seconds_total", "counter", "Seconds of which what happened is lost: the past did not reach back over a break", gapSeconds);
+        one(s, "changes_unresolved_total", "counter", "Changes of a past that could not be named and are not in the table", unresolved);
+        one(s, "library_errors_total", "counter", "Threads of the MonALISA library that have died", libraryErrors);
+        one(s, "reconnects_total", "counter", "Other proxies taken because nothing came", reconnects);
+        one(s, "last_write_timestamp_seconds", "gauge", "When the last batch was written", lastWrite / 1000.0);
+        one(s, "partitions_dropped_total", "counter", "Days dropped because they were old", partitionsDropped);
+        Jvm.write(s, PREFIX);
+        return s.toString();
+    }
+
+    private static void histogram(StringBuilder s, String name, String help, Histogram h) {
+        family(s, name, "histogram", help);
+        for (int i = 0; i < h.bounds.length; i++) sample(s, name + "_bucket", "{le=\"" + h.bounds[i] + "\"}", h.upTo[i]);
+        sample(s, name + "_bucket", "{le=\"+Inf\"}", h.count);
+        sample(s, name + "_sum", "", h.sum);
+        sample(s, name + "_count", "", h.count);
+    }
+
+    private static void one(StringBuilder s, String name, String type, String help, double value) {
+        family(s, name, type, help);
+        sample(s, name, "", value);
+    }
+
+    private static void family(StringBuilder s, String name, String type, String help) {
+        s.append("# HELP ").append(PREFIX).append(name).append(' ').append(help).append(".\n# TYPE ").append(PREFIX).append(name).append(' ').append(type).append('\n');
+    }
+
+    private static void sample(StringBuilder s, String name, String labels, double value) {
+        s.append(PREFIX).append(name).append(labels).append(String.format(Locale.ROOT, value == Math.rint(value) ? " %.0f\n" : " %.6f\n", value));
+    }
+
+    /**
+     * /metrics for Prometheus; /healthz and /readyz for the kubelet. Not healthy: a thread hangs, and only a new start
+     * helps. A database or a CERN that is away is no reason for that.
+     */
+    void serve(int port, BooleanSupplier ready, ThreadFactory threads) throws IOException {
+        HttpServer http = HttpServer.create(new InetSocketAddress(port), 0);
+        // A few threads of their own: a reader that sends half a request must not hold up the probes.
+        http.setExecutor(Executors.newFixedThreadPool(4, threads));
+        http.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            int status = 200;
+            String body = "";
+            if (path.equals("/metrics")) {
+                body = text();
+            } else if (path.equals("/healthz") || path.equals("/readyz")) {
+                boolean well = path.equals("/healthz") ? Pulse.allTurn() : ready.getAsBoolean();
+                status = well ? 200 : 503;
+                body = String.valueOf(well);
+            } else {
+                status = 404;
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+            exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        http.start();
+    }
+}

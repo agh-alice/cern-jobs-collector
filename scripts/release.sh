@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Releases the commit that is checked out: image and chart into the registry, then the tag on GitHub. The tag comes last:
+# Releases the commit that is checked out: images and chart into the registry, then the tag on GitHub. The tag comes last:
 # if something fails on the way, the same command can simply be given again. What is there already with the same content is
 # left as it is.
 #
@@ -28,7 +28,7 @@ case $found in
 esac
 cat <<WHAT
 Releases $VERSION, commit $commit:
-  the image    $REPOSITORY:$VERSION
+  the images   $REPOSITORY:$VERSION and, the collector's own, $REPOSITORY:$VERSION-collector
   the chart    $CHART_REPOSITORY/cern-jobs-collector:$VERSION
   the tag      v$VERSION on GitHub
 WHAT

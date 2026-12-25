@@ -90,7 +90,8 @@ collector:
   enabled: false
   # fullnameOverride: a name of its own even beside others, so that nobody mistakes it for mlclient
   fullnameOverride: jobs-collector
-  # image, if it is to run from another one than `image` above, with the same fields
+  # image: by default the collector runs from its own small image of the same version, `image` above with the tag
+  # <tag>-collector (never its digest, which is the large one's). Another one, with the same fields, if it is named here.
   image: {}
   # replicas: two, always side by side. After a break MonALISA repeats only the last 5,000 changes, at high load some 20
   # seconds, so one alone cannot close its own gap. Both write the same rows, and the table's key makes that harmless.
@@ -108,10 +109,11 @@ collector:
     KEEP_DAYS: 7
     # MAX_CHANGES_IN_MEMORY while the database is away: 11 hours at 50 a second. More of them need more memory, below.
     MAX_CHANGES_IN_MEMORY: 2000000
-  # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit.
+  # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit; the buffers of the MonALISA
+  # library come on top of what 2,000,000 waiting changes take.
   resources:
     requests: {cpu: 100m, memory: 512Mi}
-    limits: {memory: 1Gi}
+    limits: {memory: 1536Mi}
   # affinity, if it is to be another one than: rather not two on one node
   affinity: {}
   nodeSelector: {}

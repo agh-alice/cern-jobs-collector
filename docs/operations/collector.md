@@ -20,10 +20,12 @@ A restart replaces one pod after the other, so nothing is missed. **Not while th
 | Alert | Means | What to do |
 |---|---|---|
 | `JobsCollectorGone` | none is running for 5 minutes | get one up soon. MonALISA repeats only the last 5,000 changes, and what is older is lost |
-| `JobsCollectorDeaf` | neither has heard of any job for 5 minutes. The longest pause measured was 11 seconds, and each has tried other proxies by itself | see in the logs whether they connect. If they do, MonALISA itself is silent: compare with MLClient, then ask ALICE's central services |
-| `JobsCollectorAlone` | only one is left for 15 minutes | nothing is lost yet, but the next restart would leave a gap. See why the other one does not run |
-| `JobsCollectorBehind` | changes have waited for 5 minutes to be written | look after the database. **Do not restart the programs:** what waits is in their memory only |
+| `JobsCollectorDeaf` | neither has heard of any job for 5 minutes (one that has just started counts from its start). The longest pause measured was 11 seconds, and each has tried other proxies by itself | see in the logs whether they connect. If they do, MonALISA itself is silent: compare with MLClient, then ask ALICE's central services |
+| `JobsCollectorAlone` | fewer than two have heard something in the last 2 minutes, for 15 minutes | nothing is lost yet, but the next restart would leave a gap. See why the other one does not run or hears nothing |
+| `JobsCollectorBehind` | changes have waited for 3 minutes to be written | look after the database. **Do not restart the programs:** what waits is in their memory only |
+| `JobsCollectorRefuses` | changes were left out: refused by the database, unreadable, or too old | the log of the pod says which and why |
+| `JobsCollectorGap` | what happened in a break is lost: the past did not reach back over it, or has changes whose status it cannot tell | the log says from when to when. Nothing brings it back; tell whoever uses the table, and look why both were away |
 | `JobsCollectorDrops` | no room left in memory, changes are dropped | bring the database back at once. If only one drops them, the other one has them |
 | `JobsCollectorRestless` | one has changed its proxy more than six times in an hour, because it heard nothing | if the other one is well, delete this pod; if both do it, see `JobsCollectorDeaf` |
 
-The metrics are `jobs_collector_*`, on port 9405, with `/healthz` (its threads turn; neither the database nor CERN count) and `/readyz` (it hears and can write).
+The metrics are `jobs_collector_*`, on port 9405, with `/healthz` (its threads turn; neither the database nor CERN count) and `/readyz` (it has heard something and reached the database once, and stays so: a pod that says it is not ready may be taken away, with all that waits in its memory).

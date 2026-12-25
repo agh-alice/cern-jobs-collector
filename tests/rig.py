@@ -14,6 +14,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -45,18 +46,24 @@ class Image:
     def __init__(self, work: Path):
         root = Path(os.environ["COLLECTOR_ROOT"]).resolve()
         self.app = root / "app"
-        self.bin = root / "usr/local/openjdk-11/bin"
+        # The image's Java, wherever it has it. One without a compiler gets the tests' classes compiled by another.
+        self.bin = Path(os.environ.get("IMAGE_JAVA") or root / "usr/local/openjdk-11") / "bin"
+        self.javac = Path(os.environ.get("IMAGE_JDK") or self.bin.parent) / "bin/javac"
         # Several jars have the same classes. In the collector's pod they come in alphabetical order.
         jars = sorted((self.app / "lib").glob("*.jar"))
         self.collector = [self.app / "bin", *jars]
         self.ours = self.app / "fetcher"
         if not self.ours.is_dir():
             self.ours = self.compile(REPO / "src", work / "ours", self.collector)
-        self.tests = self.compile(HERE / "java", work / "tests", [self.ours, *self.collector])
-        self.guard = self.compile(HERE / "java/guard", work / "guard", self.collector)
+        # The collector's own image has no `bin`, the inherited collector's classes, and only the jars it needs: there the
+        # tests of the fetcher are not compiled, and they do not run.
+        whole = (self.app / "bin").is_dir()
+        ours_alone = "Collector[!s]*.java"  # not CollectorsOwn, which is the fetcher's
+        self.tests = self.compile(HERE / "java", work / "tests", [self.ours, *self.collector], "*.java" if whole else ours_alone)
+        self.guard = self.compile(HERE / "java/guard", work / "guard", self.collector) if whole else None
 
-    def compile(self, sources: Path, to: Path, path: list[Path]) -> Path:
-        subprocess.run([self.bin / "javac", "-Xlint:all,-processing,-path", "-Werror", "-d", to, "-cp", join(path), *sources.glob("*.java")], check=True)
+    def compile(self, sources: Path, to: Path, path: list[Path], which: str = "*.java") -> Path:
+        subprocess.run([self.javac, "-Xlint:all,-processing,-path", "-Werror", "-d", to, "-cp", join(path), *sources.glob(which)], check=True)
         return to
 
     def java(self, main: str, *args, options=(), first=None, **popen) -> subprocess.Popen:
@@ -220,8 +227,7 @@ class Fetcher:
         self.process.stdin.close()
 
     def page(self, name: str) -> str:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{self.metrics_port}/{name}", timeout=5) as r:
-            return r.read().decode()
+        return page(self.process, self.metrics_port, name)
 
     def metrics(self) -> dict[str, float]:
         return {k: float(v) for k, v in (line.rsplit(" ", 1) for line in self.page("metrics").splitlines() if not line.startswith("#"))}
@@ -295,10 +301,30 @@ def busiest(times: list[float], window: float = 1.0) -> int:
     return most
 
 
+class NotYet(ConnectionRefusedError):
+    """A program that lives does not serve its pages yet: wait_for goes on waiting."""
+
+
+def page(process: subprocess.Popen, port: int, name: str) -> str:
+    """One of a program's pages. Before it serves them, NotYet; once it has ended, a failure that says so."""
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{port}/{name}", timeout=5) as answer:
+            return answer.read().decode()
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ConnectionRefusedError):
+            raise
+        if process.poll() is not None:
+            raise AssertionError(f"the program has ended with {process.returncode}: it serves no /{name}") from e
+        raise NotYet(f"/{name} is not served yet") from e
+
+
 def wait_for(what, seconds: float, every: float = 0.2):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
-        value = what()
+        try:
+            value = what()
+        except NotYet:
+            value = None
         if value:
             return value
         time.sleep(every)

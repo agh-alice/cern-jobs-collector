@@ -30,6 +30,9 @@ case $tool in
   shellcheck) version=0.12.0 file=shellcheck-v0.12.0/shellcheck
     url=$github/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.gz
     sum=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e ;;
+  trivy) version=0.77.0 file=trivy # releases are immutable since the incident of March 2026, GHSA-69fq-xp46-6x23
+    url=$github/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+    sum=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 ;;
   *) die "unknown tool: $tool" ;;
 esac
 bin=$(cd "$(dirname "$0")/.." && pwd)/build/bin
