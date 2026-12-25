@@ -2,6 +2,17 @@
 
 It hears from MonALISA every change of status of every ALICE job and adds it to the table `job_status_changes`. Two of it run side by side and write the same rows. It is off by default (`collector.enabled`) and is to take MLClient's place ([decision 4](../decisions/0004-replace-the-inherited-collector.md)); MLClient has a runbook of its own, [mlclient.md](mlclient.md).
 
+## Look, and restart it
+
+```bash
+make status NAMESPACE=... CONTEXT=...                                  # pods, the newest change
+make logs PART=collector NAMESPACE=... CONTEXT=...
+make metrics PART=collector NAMESPACE=... CONTEXT=...
+make collector-restart NAMESPACE=... CONTEXT=... CONFIRM=yes           # after a new database password
+```
+
+A restart replaces one pod after the other, so nothing is missed. **Not while the database is away:** what waits in their memory would be gone.
+
 ## When an alert fires
 
 | Alert | Means | What to do |
