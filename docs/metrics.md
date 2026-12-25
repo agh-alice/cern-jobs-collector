@@ -32,11 +32,11 @@ A program cannot say what it has never heard of. For that one needs a second wit
 - **another listener** to the same stream, for some minutes, compared with the table change by change;
 - **the traces**, which the fetcher gets from JAliEn over another way: which jobs ended in these minutes, and does the collector have them?
 
-Look late enough: MLClient has been up to 17 minutes late, and at first that looked like loss.
+Look late enough: MLClient has been up to 17 minutes late, and at first that looked like loss. And look at many hours: a quarter of an hour at night showed 99.99% for the new one and 99.7 to 99.9% for MLClient. Another listener hears the same stream, so it cannot show what the stream itself lacks; only the traces can.
 
 | 25 December 2026 | |
 |---|---|
 | new collector, 3 comparisons with another listener: twice while both pods were killed, once during a new version | 24,732 changes heard, 24,730 in the table; the two were named by the program itself |
-| new collector against the traces, two times 15 minutes | 9,702 of 9,703 jobs |
-| MLClient against the status stream | 99.66% of 13,624 jobs that started, 99.92% of 5,997 that ended on a machine; what it lacks ran for a minute or two |
+| new collector against the traces, 04:05 to 10:30 UTC | 195,890 of 196,080 jobs that ended = 99.90%. 189 of the other 190 are ERROR_EW, set by CERN to hundreds of jobs within seconds; of such changes the stream has only about half |
+| MLClient against the status stream, the same hours | 245,938 of 250,871 jobs that started = 98.0%; of those that ran under a minute 58% |
 | from a change to its row, new collector | 6 s (median), 11 s (99%) |

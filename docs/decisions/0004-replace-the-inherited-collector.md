@@ -17,7 +17,7 @@ Speed is not a reason: on 2026-12-25 it wrote 6,343 events a second for 49 secon
 
 **What to subscribe to** is [decision 6](0006-job-numbers-from-the-status-stream.md).
 
-**Found on the way, 2026-12-25.** MLClient is late rather than incomplete: up to 17 minutes, and it has 99.7 to 99.9% of the jobs that ran. What it never has are jobs of a minute or two. So the reasons above stand, but completeness alone would not be one.
+**Found on the way, 2026-12-25.** MLClient is up to 17 minutes late, and it has 98.0% of the jobs that ran (04:05 to 10:30 UTC, 250,871 jobs). What it lacks are short ones: 42% of those that ran under a minute, 0.2% of those that ran longer than half an hour. By day there are more of them than by night.
 
 **Before the switch**
 1. 24 hours of both side by side.
