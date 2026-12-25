@@ -1,0 +1,5 @@
+line-length = 180
+
+[lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]  # how long a line may be is the formatter's business; a long text stays in one piece

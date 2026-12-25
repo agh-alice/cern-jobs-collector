@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
  * Asks CERN's JAliEn for the details of the jobs the collector has recorded, over several connections:
  * the JDL of every new job, the status of jobs that have gone silent, the trace of those that have ended.
  * It takes the place of the collector's own three loops and writes the same rows.
- * docs/runbooks/job-details-fetcher.md says how to run it.
+ * docs/operations/job-details-fetcher.md says how to run it.
  *
  * Its classes have no package because the image's Trace has none, and Java cannot import that from one.
  */
@@ -40,7 +40,7 @@ final class Fetcher {
      * clock after that, whatever has become of the database, and the next one waits longer than that before it begins.
      *
      * With two primaries, each would have a lock to give. Why there is no second fetcher in that minute:
-     * docs/runbooks/job-details-fetcher.md, section 2.
+     * docs/operations/job-details-fetcher.md, section 2.
      */
     private static final double LEASE = 15;
     private static final double BEFORE_THE_FIRST = LEASE + 5;

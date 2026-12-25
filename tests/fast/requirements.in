@@ -1,0 +1,4 @@
+# For make check and make fmt. After a change: make lock
+pytest==9.2.0
+pyyaml==6.0.5
+ruff==0.17.8

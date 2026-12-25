@@ -84,7 +84,7 @@ def _jdl(rng: random.Random, i: int, trouble: str) -> str | None:
     LPMRunNumber = {rng.randrange(500000, 600000)};
     {"" if trouble == "bare" else f"LPMJobTypeID = {job_type};"}
     Requirements = ( member(other.Packages,"VO_ALICE@O2sim::v1-1") ) && ( other.TTL > 72000 );
-    {rng.choice(["", 'Empty = "";', "EmptyList = {{ }};".format(), "Nothing = ;", "lpmpassname = \"pass1\";"])}
+    {rng.choice(["", 'Empty = "";', "EmptyList = {{ }};".format(), "Nothing = ;", 'lpmpassname = "pass1";'])}
 """
 
 
@@ -104,7 +104,9 @@ def _trace(rng: random.Random, job: Job, faster_start: int) -> str:
     cpu = 0.0
     for n in range(1, rng.randrange(1, 60)):
         cpu += rng.uniform(0, 70)
-        lines.append(f"{t + 12 + 60 * n} [proc      ]: 00:{n % 60:02d}:00 {60 * n} {rng.uniform(5, 130):.2f} 2.20 {cpu:.2f} {rng.uniform(1e2, 4e3):.2f} {rng.uniform(1e3, 9e3):.2f} 16 6 2095 289.11")
+        lines.append(
+            f"{t + 12 + 60 * n} [proc      ]: 00:{n % 60:02d}:00 {60 * n} {rng.uniform(5, 130):.2f} 2.20 {cpu:.2f} {rng.uniform(1e2, 4e3):.2f} {rng.uniform(1e3, 9e3):.2f} 16 6 2095 289.11"
+        )
     if job.trouble == "infinite":
         lines = [line for line in lines if "[proc" not in line] + [f"{t + 14} [proc      ]: 00:01:00 60 {'9' * 60} 1 5.0 1 1 1 "]
     if job.trouble == "odd trace":

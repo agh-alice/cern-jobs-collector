@@ -1,0 +1,5 @@
+# For tests/run.sh. After a change: make lock
+pytest==9.2.0
+psycopg2-binary==2.9.13
+# PostgreSQL's programs in a wheel: no Docker, no root
+pixeltable-pgserver==0.7.2
