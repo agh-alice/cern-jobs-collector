@@ -102,8 +102,12 @@ final class JobStatusTable implements Closeable {
         }
     }
 
+    /**
+     * A look into the catalog itself. `to_regclass` answers from the session's cache, which an advisory lock does not
+     * refresh: after waiting for the other one, it still said that there is no table.
+     */
     private static boolean exists(Statement s, String table) throws SQLException {
-        return yes(s, "SELECT to_regclass('" + table + "') IS NOT NULL");
+        return yes(s, "SELECT EXISTS (SELECT FROM pg_class WHERE relname = '" + table + "' AND relnamespace = current_schema()::regnamespace)");
     }
 
     private static boolean yes(Statement s, String query) throws SQLException {
@@ -123,7 +127,9 @@ final class JobStatusTable implements Closeable {
         db.setAutoCommit(false);
         try (Statement s = db.createStatement()) {
             s.execute("SELECT pg_advisory_xact_lock(" + CREATING + ")");
-            if (!yes(s, "SELECT EXISTS (SELECT FROM pg_inherits WHERE inhparent = '" + TABLE + "'::regclass AND inhrelid = to_regclass('" + name + "'))")) {
+            // Attached, not merely there: a table of that name that is none of ours makes the next statement fail, loudly.
+            if (!yes(s, "SELECT EXISTS (SELECT FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                    + "WHERE i.inhparent = '" + TABLE + "'::regclass AND c.relname = '" + name + "')")) {
                 s.execute("CREATE TABLE " + name + " (LIKE " + TABLE + " INCLUDING DEFAULTS INCLUDING CONSTRAINTS)");
                 s.execute("ALTER TABLE " + TABLE + " ATTACH PARTITION " + name + " FOR VALUES FROM ('" + day + " 00:00:00+00') TO ('" + day.plusDays(1) + " 00:00:00+00')");
             }

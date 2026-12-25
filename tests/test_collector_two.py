@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import time
+
 import collector_rig
 import rig
 from collector_rig import Change
 
 
-def start_two(image, empty, tmp_path, **how):
+def start_two(image, server, empty, tmp_path, **how):
     both = [collector_rig.Collector(image, empty, tmp_path, name, **how) for name in ("one", "other")]  # they create the table at once
     for collector in both:
         collector.wait_up(empty)
-        rig.wait_for(lambda: collector.metrics()["writes_failed_total"] == 0 and collector.metrics()["rows_written_total"] == 0, 10)
+    time.sleep(1)  # both have been at the table by then
+    assert not complaints(server)
+    assert all(c.metrics()["writes_failed_total"] == 0 for c in both)
     return both
 
 
@@ -20,7 +24,7 @@ def complaints(server) -> list[str]:
 
 
 def test_two_collectors_make_the_table_of_one_and_never_lock_each_other_out(image, server, empty, tmp_path):
-    one, other = start_two(image, empty, tmp_path)
+    one, other = start_two(image, server, empty, tmp_path)
     expected = []
     for turn in range(5):
         # Held up by a lock, both have 5,000 waiting when it is let go, and write the same ones at once.
@@ -39,14 +43,16 @@ def test_two_collectors_make_the_table_of_one_and_never_lock_each_other_out(imag
         lock.rollback()
         lock.close()
         collector_rig.wait_rows(empty, expected, 20)
-    assert not complaints(server)
+        for collector in (one, other):
+            rig.wait_for(lambda: collector.metrics()["changes_waiting"] == 0, 20)
+        assert not complaints(server)
     assert one.metrics()["rows_written_total"] + other.metrics()["rows_written_total"] == len(expected)
     for collector in (one, other):
         collector.kill()
 
 
 def test_two_collectors_make_the_partitions_they_need_at_the_same_moment(image, server, empty, tmp_path):
-    one, other = start_two(image, empty, tmp_path)
+    one, other = start_two(image, server, empty, tmp_path)
     day = 86_400_000
     midnight = (collector_rig.now_ms() // day - 3) * day  # a day that neither has seen
     changes = [Change(7_000_000 + i, 7, midnight - 50 + i) for i in range(100)]
