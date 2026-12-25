@@ -120,7 +120,8 @@ def test_the_new_collector_has_the_metrics_that_alerts_and_status_ask_for():
     asked += "".join(rule["expr"] for group in docs["PrometheusRule", "jobs-collector"]["spec"]["groups"] for rule in group["rules"])
     names = set(re.findall(r"jobs_collector_(\w+)", asked))
     assert len(names) >= 6
-    assert {name for name in names if not re.search(f'(family|one)\\(s, "{name}"', source.read_text())} == set()
+    own, of_java = source.read_text(), (REPO / "src/Jvm.java").read_text()
+    assert {name for name in names if not re.search(f'(family|one)\\(s, "{name}"', own) and f'prefix + "{name}"' not in of_java} == set()
 
 
 def in_bytes(quantity: str) -> int:

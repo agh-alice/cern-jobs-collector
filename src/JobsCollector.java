@@ -126,7 +126,12 @@ final class JobsCollector {
             Log.line("a thread of the library has died, %s: %s", thread.getName(), e);
         });
         Logger.getLogger("").setLevel(Level.WARNING);
-        metrics.serve(settings.metricsPort, this::ready);
+        metrics.serve(settings.metricsPort, this::ready, task -> {
+            Thread thread = new Thread(task, "pages");
+            thread.setDaemon(true);
+            ours.add(thread);
+            return thread;
+        });
         start("write", () -> {
             try {
                 writer.run();

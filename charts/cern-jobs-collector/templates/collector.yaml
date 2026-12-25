@@ -195,7 +195,11 @@ spec:
               last 5,000 changes, and what is older is lost.
             runbook_url: {{ $runbook }}
         - alert: JobsCollectorDeaf
-          expr: time() - max by (namespace) (jobs_collector_last_change_timestamp_seconds{{ $sel }}) > 300
+          # one that has just started counts from its start, not from 1970
+          expr: >-
+            time() - max by (namespace) (
+              jobs_collector_last_change_timestamp_seconds{{ $sel }} > jobs_collector_start_timestamp_seconds{{ $sel }}
+              or jobs_collector_start_timestamp_seconds{{ $sel }}) > 300
           for: 2m
           labels: {severity: critical}
           annotations:
@@ -207,22 +211,26 @@ spec:
             runbook_url: {{ $runbook }}
         {{- if gt (int $c.replicas) 1 }}
         - alert: JobsCollectorAlone
-          expr: count by (namespace) (up{{ $sel }} == 1) == 1
+          # not by `up`: one that runs and hears nothing is no help either
+          expr: >-
+            (count by (namespace) (time() - jobs_collector_last_change_timestamp_seconds{{ $sel }} < 120)
+              or count by (namespace) (jobs_collector_last_change_timestamp_seconds{{ $sel }}) * 0) < 2
           for: 15m
           labels: {severity: warning}
           annotations:
-            summary: Only one new collector is left
+            summary: Only one new collector hears, or none
             description: >-
               Nothing is lost yet, but the next restart would leave a gap that nobody closes. What to do: look why the other
-              pod of {{ $name }} does not run: mostly there is no room on another node, or it ends again and again.
+              pod of {{ $name }} does not run or hears nothing: mostly there is no room on another node, or it ends again and
+              again.
             runbook_url: {{ $runbook }}
         {{- end }}
         - alert: JobsCollectorBehind
-          expr: max by (namespace) (jobs_collector_oldest_waiting_seconds{{ $sel }}) > 300
-          for: 5m
+          expr: max by (namespace) (jobs_collector_oldest_waiting_seconds{{ $sel }}) > 180
+          for: 3m
           labels: {severity: warning}
           annotations:
-            summary: Changes have waited for more than five minutes to be written
+            summary: Changes have waited for more than three minutes to be written
             description: >-
               The database is away, refuses the writes, or is too slow. The changes wait in the memory of the programs, for hours if
               need be, and nothing is lost before JobsCollectorDrops. What to do: look after the database; the log names its
@@ -240,6 +248,16 @@ spec:
               {{`{{ $labels.pod }}`}} found that MonALISA's past does not reach back over a break of both programs, or of the database
               while one was restarted. What to do: the log of the pod says from when to when. Nothing brings these changes back; tell
               whoever uses the table, and look why both were away.
+            runbook_url: {{ $runbook }}
+        - alert: JobsCollectorRefuses
+          expr: increase(jobs_collector_changes_refused_total{namespace="{{ .Release.Namespace }}", job="{{ $name }}", reason=~"by_database|malformed|too_old"}[10m]) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: A new collector leaves changes out
+            description: >-
+              {{`{{ $labels.pod }}`}} did not write changes because of {{`{{ $labels.reason }}`}}. What to do: look into its
+              log. by_database: the table takes a row no more; malformed: MonALISA sends what the program cannot read;
+              too_old: changes older than KEEP_DAYS arrive, or a clock is wrong.
             runbook_url: {{ $runbook }}
         - alert: JobsCollectorDrops
           expr: increase(jobs_collector_changes_dropped_total{{ $sel }}[10m]) > 0

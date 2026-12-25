@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -59,7 +60,8 @@ final class JobStatusTable implements Closeable {
         "COMMENT ON COLUMN " + TABLE + ".host IS 'Host of the job as it came, NULL for NO_SITE. Not the site: thousands of hosts serve several'",
         "COMMENT ON COLUMN " + TABLE + ".written_at IS 'When the row was written'",
         "COMMENT ON COLUMN " + TABLE + ".seq IS 'For whoever loads the rows further. It has gaps, and with two writers a smaller number can become visible "
-                + "after a larger one, up to the longest transaction (20 s) later: whoever reads by it has to look back a minute'",
+                + "after a larger one, up to the longest transaction (20 s) later: whoever reads by it has to look back a minute. After a failover, rows "
+                + "that are written again can have numbers that a reader has passed already: whoever loads by it looks back by written_at, too'",
     };
 
     /** The key makes a repeat harmless: from the history after a start, or from a second collector. */
@@ -262,7 +264,12 @@ final class JobStatusTable implements Closeable {
      */
     int dropOlderThan(int keepDays) throws SQLException {
         open();
-        Instant oldest = Instant.now().minus(keepDays, ChronoUnit.DAYS);
+        Instant oldest;
+        // The database's clock, not ours: a program whose clock is ahead must not drop what is young.
+        try (Statement s = db.createStatement(); ResultSet r = s.executeQuery("SELECT (extract(epoch FROM now()) * 1000)::bigint")) {
+            r.next();
+            oldest = Instant.ofEpochMilli(r.getLong(1)).minus(keepDays, ChronoUnit.DAYS);
+        }
         List<String> old = new ArrayList<>();
         List<LocalDate> oldDays = new ArrayList<>();
         try (Statement s = db.createStatement();
@@ -270,7 +277,12 @@ final class JobStatusTable implements Closeable {
             while (r.next()) {
                 Matcher name = PARTITION.matcher(r.getString(1));
                 if (!name.matches()) continue;
-                LocalDate day = LocalDate.parse(name.group(1), DAY);
+                LocalDate day;
+                try {
+                    day = LocalDate.parse(name.group(1), DAY);
+                } catch (DateTimeParseException e) {
+                    continue; // eight digits that are no date: none of ours
+                }
                 if (day.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).isAfter(oldest)) continue;
                 old.add(name.group());
                 oldDays.add(day);
@@ -279,7 +291,15 @@ final class JobStatusTable implements Closeable {
         int dropped = 0;
         for (int i = 0; i < old.size(); i++) {
             days.remove(oldDays.get(i));
-            if (drop(old.get(i))) dropped++;
+            try {
+                if (drop(old.get(i))) dropped++;
+            } catch (SQLException e) {
+                // Tried again in an hour; the writing goes on.
+                Log.line("%s cannot be dropped: %s", old.get(i), e.getMessage());
+                if (db.isClosed()) throw e;
+                if (!db.getAutoCommit()) db.rollback();
+                db.setAutoCommit(true);
+            }
         }
         return dropped;
     }

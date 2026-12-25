@@ -78,7 +78,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "MONALISA_LOOKUP": {"type": "string", "pattern": "^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$"},
+            "MONALISA_LOOKUP": {"type": "string", "pattern": "^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$", "not": {"enum": ["none"]}},
             "MONALISA_GROUP": {"type": "string", "pattern": "^[A-Za-z0-9_,-]+$"},
             "HISTORY_SECONDS": {"type": "integer", "minimum": 0},
             "SILENCE_SECONDS": {"type": "integer", "minimum": 15},

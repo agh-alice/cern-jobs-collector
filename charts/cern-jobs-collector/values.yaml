@@ -108,10 +108,11 @@ collector:
     KEEP_DAYS: 7
     # MAX_CHANGES_IN_MEMORY while the database is away: 11 hours at 50 a second. More of them need more memory, below.
     MAX_CHANGES_IN_MEMORY: 2000000
-  # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit.
+  # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit; the buffers of the MonALISA
+  # library come on top of what 2,000,000 waiting changes take.
   resources:
     requests: {cpu: 100m, memory: 512Mi}
-    limits: {memory: 1Gi}
+    limits: {memory: 1536Mi}
   # affinity, if it is to be another one than: rather not two on one node
   affinity: {}
   nodeSelector: {}

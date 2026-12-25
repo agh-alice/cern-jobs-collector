@@ -34,6 +34,12 @@ tests:
   - it: refuses a setting that the program does not know
     set: {collector.settings.KEEP_DAY: 5}
     asserts: [{failedTemplate: {errorPattern: "settings.*KEEP_DAY.*not allowed"}}]
+  - it: refuses to subscribe to nothing
+    set: {collector.settings.MONALISA_LOOKUP: none}
+    asserts: [{failedTemplate: {errorPattern: "MONALISA_LOOKUP"}}]
+  - it: has the memory that its library and what waits need
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 1536Mi}}]
   - it: refuses to take a pause that is normal for silence
     set: {collector.settings.SILENCE_SECONDS: 5}
     asserts: [{failedTemplate: {errorPattern: "SILENCE_SECONDS.*minimum"}}]

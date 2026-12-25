@@ -3,14 +3,13 @@ import alien.taskQueue.JobStatus;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
-import java.lang.management.GarbageCollectorMXBean;
-import java.lang.management.ManagementFactory;
-import java.lang.management.MemoryUsage;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.function.BooleanSupplier;
 
 /** What Prometheus reads from the collector, in its text format, and the two health pages. */
@@ -41,7 +40,6 @@ final class CollectorMetrics {
     private final Map<String, Long> refused = new LinkedHashMap<>(); // by reason
     private final Histogram write = new Histogram(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20);
     private final Histogram late = new Histogram(1, 2, 5, 10, 15, 30, 60, 300, 1800);
-    private final long started = System.currentTimeMillis();
     private long written;
     private long repeated;
     private long writesFailed;
@@ -85,7 +83,8 @@ final class CollectorMetrics {
     synchronized void wrote(double seconds, long[] added, int there) {
         write.observe(seconds);
         lastWrite = System.currentTimeMillis();
-        for (long time : added) late.observe((lastWrite - time) / 1000.0);
+        // Never below 0, also with a clock behind MonALISA's: the sum of a histogram must not fall.
+        for (long time : added) late.observe(Math.max(0, lastWrite - time) / 1000.0);
         written += added.length;
         repeated += there;
     }
@@ -130,14 +129,8 @@ final class CollectorMetrics {
         one(s, "library_errors_total", "counter", "Threads of the MonALISA library that have died", libraryErrors);
         one(s, "reconnects_total", "counter", "Other proxies taken because nothing came", reconnects);
         one(s, "last_write_timestamp_seconds", "gauge", "When the last batch was written", lastWrite / 1000.0);
-        one(s, "start_timestamp_seconds", "gauge", "When the program started", started / 1000.0);
         one(s, "partitions_dropped_total", "counter", "Days dropped because they were old", partitionsDropped);
-        MemoryUsage heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
-        one(s, "heap_used_bytes", "gauge", "Memory in use", heap.getUsed());
-        one(s, "heap_max_bytes", "gauge", "Memory it may use", heap.getMax());
-        long collecting = 0;
-        for (GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) collecting += Math.max(0, gc.getCollectionTime());
-        one(s, "gc_seconds_total", "counter", "Time spent collecting garbage", collecting / 1000.0);
+        Jvm.write(s, PREFIX);
         return s.toString();
     }
 
@@ -166,8 +159,10 @@ final class CollectorMetrics {
      * /metrics for Prometheus; /healthz and /readyz for the kubelet. Not healthy: a thread hangs, and only a new start
      * helps. A database or a CERN that is away is no reason for that.
      */
-    void serve(int port, BooleanSupplier ready) throws IOException {
+    void serve(int port, BooleanSupplier ready, ThreadFactory threads) throws IOException {
         HttpServer http = HttpServer.create(new InetSocketAddress(port), 0);
+        // A few threads of their own: a reader that sends half a request must not hold up the probes.
+        http.setExecutor(Executors.newFixedThreadPool(4, threads));
         http.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
             int status = 200;

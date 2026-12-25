@@ -83,3 +83,19 @@ def test_collector_makes_a_partition_anew_that_someone_has_dropped(image, empty,
     collector_rig.wait_rows(empty, [Change(7_000_002, 15, then)], 10)
     assert collector.metrics()['changes_refused_total{reason="by_database"}'] == 0
     collector.kill()
+
+
+def test_collector_goes_on_writing_when_a_day_cannot_be_dropped_or_is_none(image, empty, tmp_path):
+    changes, now = old_and_young(image, empty, tmp_path)
+    empty.execute(f"CREATE VIEW somebodys AS SELECT * FROM {name(now - 10 * DAY)}")  # DROP then fails, and not for a lock
+    # a partition of eight digits that are no date
+    empty.execute("CREATE TABLE job_status_changes_20269999 PARTITION OF job_status_changes FOR VALUES FROM ('2001-01-01') TO ('2001-01-02')")
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    rig.wait_for(lambda: collector.status("healthz") == 200 and collector.metrics()["partitions_dropped_total"] == 1, 30)  # the other old day
+    young = Change(7_000_100, 15, collector_rig.now_ms())
+    collector.tell([young])
+    rig.wait_for(lambda: young.row() in collector_rig.rows(empty), 10)
+    assert collector.process.poll() is None and collector.metrics()["writes_failed_total"] == 0
+    assert "cannot be dropped" in collector.log.read_text()
+    assert {name(now - 10 * DAY), "job_status_changes_20269999"} <= days(empty)
+    collector.kill()

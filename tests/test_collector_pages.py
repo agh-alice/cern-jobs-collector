@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 
@@ -122,4 +123,23 @@ def test_collector_lives_when_a_thread_of_the_library_dies(image, empty, tmp_pat
     collector.tell([change])
     collector_rig.wait_rows(empty, [change], 10)
     assert collector.process.poll() is None
+    collector.kill()
+
+
+def test_collector_sum_of_the_lateness_never_falls(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    collector.tell([Change(7_000_001, 15, collector_rig.now_ms() + 1_800_000)])  # as with a clock of ours that is behind
+    rig.wait_for(lambda: collector.metrics()["rows_written_total"] == 1, 10)
+    assert collector.metrics()["change_to_row_seconds_sum"] == 0
+    collector.kill()
+
+
+def test_collector_a_reader_that_sends_half_a_request_does_not_hold_up_the_probes(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    with socket.create_connection(("127.0.0.1", collector.metrics_port)) as stuck:
+        stuck.sendall(b"GET /metr")
+        time.sleep(0.5)
+        assert collector.status("healthz") == 200
     collector.kill()
