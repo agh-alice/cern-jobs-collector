@@ -47,7 +47,9 @@ import javax.net.ssl.TrustManagerFactory;
  * "nobody yes|no" (questions about the status are answered with an empty list), "nolist yes|no" (with none at all),
  * "undated yes|no" (submit times of 0 and -1), "huge JOB" (its trace has 40 MB; 0: all have),
  * "stranger JOB" (every list of jobs has this one, too, which nobody has asked about),
- * "everybody yes|no" (a job it does not know gets the answers of the first one in the list), "drop".
+ * "everybody yes|no" (a job it does not know gets the answers of the first one in the list),
+ * "job LINE" (as in the file: what it says about that job from now on, because it has been started again),
+ * "holdtraces yes|no" (questions about a trace get no answer), "drop".
  */
 final class StubJalien {
     /** A class the client does not have. */
@@ -64,7 +66,7 @@ final class StubJalien {
         String trouble;
     }
 
-    private static final Map<Long, Known> JOBS = new HashMap<>();
+    private static final Map<Long, Known> JOBS = new ConcurrentHashMap<>();
     private static final Set<Socket> OPEN = ConcurrentHashMap.newKeySet();
     private static volatile long delay = 45;
     private static volatile double errors;
@@ -78,27 +80,12 @@ final class StubJalien {
     private static volatile long huge = -1;
     private static volatile boolean everybody;
     private static volatile long stranger;
+    private static volatile boolean holdTraces;
     private static Known first;
     private static PrintWriter log;
 
     public static void main(String[] args) throws Exception {
-        for (String line : Files.readAllLines(Paths.get(args[2]))) {
-            String[] f = line.split("\t", -1);
-            Known job = new Known();
-            String[] states = f[1].split(",");
-            job.from = new long[states.length];
-            job.status = new JobStatus[states.length];
-            for (int i = 0; i < states.length; i++) {
-                job.from[i] = Long.parseLong(states[i].split("@")[1]);
-                job.status[i] = JobStatus.getStatus(states[i].split("@")[0]);
-            }
-            job.received = Long.parseLong(f[2]);
-            job.jdl = text(f[3]);
-            job.trace = text(f[4]);
-            job.trouble = f[5];
-            JOBS.put(Long.parseLong(f[0]), job);
-            if (first == null) first = job;
-        }
+        for (String line : Files.readAllLines(Paths.get(args[2]))) learn(line);
         log = new PrintWriter(new FileWriter(args[3]), true);
         KeyStore keys = KeyStore.getInstance("PKCS12");
         try (FileInputStream in = new FileInputStream(args[0])) {
@@ -127,6 +114,25 @@ final class StubJalien {
                 thread(() -> serve(s));
             }
         }
+    }
+
+    /** A line of the file of jobs, see world.py. */
+    private static void learn(String line) {
+        String[] f = line.split("\t", -1);
+        Known job = new Known();
+        String[] states = f[1].split(",");
+        job.from = new long[states.length];
+        job.status = new JobStatus[states.length];
+        for (int i = 0; i < states.length; i++) {
+            job.from[i] = Long.parseLong(states[i].split("@")[1]);
+            job.status[i] = JobStatus.getStatus(states[i].split("@")[0]);
+        }
+        job.received = Long.parseLong(f[2]);
+        job.jdl = text(f[3]);
+        job.trace = text(f[4]);
+        job.trouble = f[5];
+        JOBS.put(Long.parseLong(f[0]), job);
+        if (first == null) first = job;
     }
 
     private static String text(String base64) {
@@ -159,6 +165,8 @@ final class StubJalien {
                 if (c[0].equals("huge")) huge = Long.parseLong(c[1]);
                 if (c[0].equals("stranger")) stranger = Long.parseLong(c[1]);
                 if (c[0].equals("everybody")) everybody = c[1].equals("yes");
+                if (c[0].equals("job")) learn(line.substring(4));
+                if (c[0].equals("holdtraces")) holdTraces = c[1].equals("yes");
                 if (c[0].equals("drop")) for (Socket s : OPEN) s.close();
             }
         } catch (Exception e) {
@@ -179,7 +187,7 @@ final class StubJalien {
                 String about = o instanceof GetPS ? ids((GetPS) o).toString().replaceAll("[\\[\\] ]", "") : ((Request) o).getArguments().get(0);
                 log(o.getClass().getSimpleName(), s, about);
                 Thread.sleep(delay);
-                if (hang) Thread.sleep(3_600_000);
+                if (hang || holdTraces && o instanceof GetTraceLog) Thread.sleep(3_600_000);
                 if (chance(breaks)) break;
                 if (chance(errors)) ((Request) o).setException(new ServerException("made up", null));
                 else if (!answer(o)) break;

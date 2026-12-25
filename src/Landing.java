@@ -7,6 +7,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongConsumer;
 
 /** One connection to the landing database, used by one thread and opened again whenever it breaks. */
 final class Landing implements Closeable {
@@ -118,15 +120,17 @@ final class Landing implements Closeable {
         this.allowed = allowed;
     }
 
-    /** Runs one statement; tries again when the database, not the statement, is the problem, for as long as it is allowed. */
-    private void write(String statement, Object[]... columns) throws SQLException, InterruptedException, Dropped {
+    /**
+     * Runs one statement; tries again when the database, not the statement, is the problem, for as long as it is allowed.
+     * @return the rows it has written
+     */
+    private int write(String statement, Object[]... columns) throws SQLException, InterruptedException, Dropped {
         for (double wait = 1;; wait = Math.min(10, wait * 2)) {
             if (!allowed.getAsBoolean()) throw new Dropped();
             Pulse.beat();
             try (PreparedStatement s = open().prepareStatement(statement)) {
                 for (int i = 0; i < columns.length; i++) s.setArray(i + 1, db.createArrayOf(columns[i] instanceof Long[] ? "bigint" : "text", columns[i]));
-                s.executeUpdate();
-                return;
+                return s.executeUpdate();
             } catch (SQLException e) {
                 close();
                 if (refusesTheRow(e)) throw e;
@@ -136,45 +140,56 @@ final class Landing implements Closeable {
         }
     }
 
-    void writeStatuses(Collection<Job> jobs) throws SQLException, InterruptedException, Dropped {
+    /** @param sent when the question was sent that these answer */
+    void writeStatuses(Collection<Job> jobs, Instant sent) throws SQLException, InterruptedException, Dropped {
         write(Rows.STATUSES, jobs.stream().map(j -> j.queueId).toArray(Long[]::new), jobs.stream().map(Job::getStatusName).toArray(String[]::new),
-                jobs.stream().map(j -> j.received > 0 ? j.received : null).toArray(Long[]::new));
+                jobs.stream().map(j -> j.received > 0 ? j.received : null).toArray(Long[]::new), jobs.stream().map(j -> sent.toString()).toArray(String[]::new));
     }
 
     /**
      * Writes rows with their flags, in one statement: all of them or none. The collector writes one after the other, and
      * loses a row, or writes it twice, when it stops in between. If the database refuses one for what is in it, the others are
      * written in halves, and that one gets its flag only, as with the collector.
+     *
+     * @param sent of a trace: when the question about each job was sent
+     * @param kept for traces that are read again, or null: told of a job whose new row the database refuses. Its old row stays,
+     *             and nothing is noted for it
+     * @return the rows written into mon_jdls or trace
      */
-    void writeDetails(Kind kind, Map<Long, Object[]> rows) throws SQLException, InterruptedException, Dropped {
+    int writeDetails(Kind kind, Map<Long, Object[]> rows, Map<Long, Instant> sent, LongConsumer kept) throws SQLException, InterruptedException, Dropped {
         try {
             Long[] jobs = rows.keySet().toArray(new Long[0]);
+            List<Object[]> columns = new ArrayList<>(); // the parameters, see Rows: what the flags need, then the rows
+            columns.add(jobs);
+            if (kind == Kind.TRACE) columns.add(rows.keySet().stream().map(job -> sent.get(job).toString()).toArray(String[]::new));
             Object[][] full = rows.values().stream().filter(Objects::nonNull).toArray(Object[][]::new);
             if (full.length == 0) {
-                write(kind == Kind.JDL ? Rows.JDL_FLAGS : Rows.TRACE_FLAGS, new Object[][] {jobs});
-                return;
+                write(kind == Kind.JDL ? Rows.JDL_FLAGS : Rows.TRACE_FLAGS, columns.toArray(new Object[0][]));
+                return 0;
             }
-            Object[][] columns = new Object[full[0].length + 1][];
-            columns[0] = jobs;
-            for (int c = 1; c < columns.length; c++) {
-                int column = c - 1;
-                columns[c] = Arrays.stream(full).map(row -> row[column]).toArray(full[0][column] instanceof Long ? Long[]::new : String[]::new);
+            for (int c = 0; c < full[0].length; c++) {
+                int column = c;
+                columns.add(Arrays.stream(full).map(row -> row[column]).toArray(full[0][column] instanceof Long ? Long[]::new : String[]::new));
             }
-            write(kind == Kind.JDL ? Rows.JDLS : Rows.TRACES, columns);
+            return write(kind == Kind.JDL ? Rows.JDLS : Rows.TRACES, columns.toArray(new Object[0][]));
         } catch (SQLException e) {
             List<Long> jobs = new ArrayList<>(rows.keySet());
             if (jobs.size() == 1) {
                 if (rows.get(jobs.get(0)) == null) throw e;
+                if (kept != null) {
+                    Log.line("%s of %d: the database refuses the new row, the old one stays: %s", kind.label, jobs.get(0), e.getMessage());
+                    kept.accept(jobs.get(0));
+                    return 0;
+                }
                 Log.line("%s of %d: noted as done without a row, as the collector does with one it cannot write", kind.label, jobs.get(0));
-                writeDetails(kind, Collections.singletonMap(jobs.get(0), null));
-                return;
+                return writeDetails(kind, Collections.singletonMap(jobs.get(0), null), sent, null);
             }
             Map<Long, Object[]> half = new LinkedHashMap<>(rows);
             half.keySet().retainAll(jobs.subList(0, jobs.size() / 2));
-            writeDetails(kind, half);
+            int written = writeDetails(kind, half, sent, kept);
             half = new LinkedHashMap<>(rows);
             half.keySet().retainAll(jobs.subList(jobs.size() / 2, jobs.size()));
-            writeDetails(kind, half);
+            return written + writeDetails(kind, half, sent, kept);
         }
     }
 

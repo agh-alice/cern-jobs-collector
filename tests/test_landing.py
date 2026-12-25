@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
+import subprocess
+import threading
+import time
 
 import psycopg2
+import pytest
 import rig
 
 LOOKS = (rig.REPO / "src/Fetcher.java").read_text()
@@ -44,6 +49,118 @@ def test_index_script_can_run_again_and_replaces_a_broken_index(server, landing)
     rig.psql(landing, rig.INDEXES)
     ((new_oid, valid),) = landing.rows(with_oid)
     assert valid and new_oid != oid
+
+
+COLUMNS = "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attnum > 0 ORDER BY attnum"
+ADDED = [(name, "timestamp with time zone", False) for name in ("status_read_at", "trace_read_at")]
+
+
+def holding(server, landing, name="the-nightly"):
+    """Somebody who reads job_info in a transaction that stays open, as the nightly does."""
+    reader = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user", application_name=name)
+    reader.cursor().execute("LOCK TABLE job_info IN ACCESS SHARE MODE")
+    return reader
+
+
+def test_the_two_columns_are_added_once_and_without_a_lock_when_they_are_there(server):
+    """To a table as MLClient makes it, with rows in it."""
+    with server.database() as landing:
+        landing.execute("INSERT INTO job_info (job_id, site) VALUES (1, 'x')")
+        before = landing.rows(COLUMNS)
+        rig.psql(landing, rig.INDEXES)
+        assert landing.rows(COLUMNS) == before + ADDED
+        assert landing.rows("SELECT status_read_at, trace_read_at FROM job_info") == [(None, None)]
+        comments = "SELECT col_description('job_info'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname LIKE '%%_read_at' ORDER BY attnum"
+        assert [bool(comment) for (comment,) in landing.rows(comments)] == [True, True]
+        of_trace = "SELECT col_description('trace'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attname IN ('requestedttl', 'masterjobid')"
+        assert [comment.endswith("-1: not known here; the job's description has it") for (comment,) in landing.rows(of_trace)] == [True, True]
+        # they are there: nothing to add, and nothing to wait for
+        reader = holding(server, landing)
+        began = time.monotonic()
+        rig.psql(landing, rig.INDEXES)
+        assert time.monotonic() - began < 2
+        reader.close()
+        assert landing.rows(COLUMNS) == before + ADDED
+
+
+@contextlib.contextmanager
+def used(landing):
+    """Reads and writes job_info all the time, as the collector does, and notes the longest any of it has taken."""
+    longest, stop = [0.0], threading.Event()
+
+    def use():
+        with contextlib.closing(landing.connect()) as conn, conn.cursor() as cur:
+            while not stop.is_set():
+                began = time.monotonic()
+                cur.execute("INSERT INTO job_info (job_id, site) VALUES (2, 'x') ON CONFLICT (job_id) DO UPDATE SET last_update = now()")
+                cur.execute("SELECT count(*) FROM job_info")
+                longest[0] = max(longest[0], time.monotonic() - began)
+                time.sleep(0.05)
+
+    thread = threading.Thread(target=use)
+    thread.start()
+    try:
+        yield longest
+    finally:
+        stop.set()
+        thread.join()
+
+
+def test_a_table_that_is_held_for_more_than_one_try_gets_the_columns_all_the_same(server):
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        reader = holding(server, landing)
+        release = threading.Timer(5, reader.close)
+        release.start()
+        began = time.monotonic()
+        with used(landing) as longest:
+            rig.psql(landing, rig.INDEXES)
+        release.join()
+        assert time.monotonic() - began > 5, "it had to wait"
+        assert landing.rows(COLUMNS) == before + ADDED
+        assert 1 < longest[0] < 3, "the others queue behind a try, which is 2 s"
+
+
+def test_a_table_that_stays_held_ends_it_with_who_holds_it(server):
+    """Five tries, at least 10 s apart, and no more: the pod starts it again."""
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        reader = holding(server, landing)
+        began = time.monotonic()
+        with used(landing) as longest, pytest.raises(subprocess.CalledProcessError) as failed:
+            rig.psql(landing, rig.INDEXES)
+        assert 5 * 2 + 4 * 10 <= time.monotonic() - began < 120
+        assert longest[0] < 3, "whoever reads and writes meanwhile is held up for 2 s at most"
+        said = failed.value.stderr
+        assert "could not add the columns status_read_at and trace_read_at to job_info" in said, said
+        assert "Held by: the-nightly (idle in transaction, AccessShareLock on job_info)" in said and "Kubernetes starts this step again" in said, said
+        assert said.count("try ") == 5 and "LOCK TABLE" not in said, said
+        assert landing.rows(COLUMNS) == before
+        reader.close()
+
+
+@pytest.mark.parametrize("there", ["status_read_at", "trace_read_at"])
+def test_with_only_one_of_the_columns_there_the_other_is_added(server, there):
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        landing.execute(f"ALTER TABLE job_info ADD COLUMN {there} timestamptz")
+        rig.psql(landing, rig.INDEXES)
+        assert sorted(landing.rows(COLUMNS)) == sorted(before + ADDED)
+
+
+def test_whoever_holds_trace_keeps_no_column_away(server):
+    """Its comments wait for the next start."""
+    comments = "SELECT count(col_description('trace'::regclass, attnum)) FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attnum > 0"
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        holder = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user")
+        holder.cursor().execute("LOCK TABLE trace IN ACCESS EXCLUSIVE MODE")
+        rig.psql(landing, rig.INDEXES)
+        assert landing.rows(COLUMNS) == before + ADDED
+        holder.close()
+        assert landing.rows(comments) == [(0,)]
+        rig.psql(landing, rig.INDEXES)
+        assert landing.rows(comments) == [(3,)]
 
 
 def test_the_collectors_sign_of_life(server, landing):

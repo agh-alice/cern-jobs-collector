@@ -49,3 +49,41 @@ def test_the_questions_go_on_with_millions_waiting(image, key, server, landing, 
     assert sum(pauses) < 0.03 * (end - begin)
     assert rate > 0.95 * most
     assert memory < 0.95 * (LIMIT_MB - TRACES_MB)
+
+
+def test_the_look_for_rows_from_before_on_the_day_of_the_change(image, key, server, landing, tmp_path):
+    """No index can serve the two looks for a trace to read again, as none may name last_update. On the day the columns are
+    added no row has a note, so the look for the old rows joins everything with trace. 5 million jobs of five days; of every
+    hundredth the trace ended an hour before the last report. Twice: without statistics of the new column, as right after
+    ADD COLUMN, and with them. A portion may take 60 s (statement_timeout)."""
+    landing.execute("ALTER TABLE job_info ALTER COLUMN trace_read_at SET STATISTICS 0")
+    landing.execute(
+        "INSERT INTO job_info (job_id, site, jdl_set, trace_set, status, last_update) SELECT 3500000000 + i, 'Made-Up', true, true, 'DONE', "
+        "now() - interval '1 hour' - random() * interval '4 days' FROM generate_series(1, 5000000) i"
+    )
+    landing.execute(
+        "INSERT INTO trace (job_id, host, finalTimestamp, lastStatusChangeTimestamp) SELECT job_id, 'made.example', ms, ms FROM (SELECT job_id, "
+        "1000 * (extract(epoch FROM last_update::timestamptz)::bigint - CASE WHEN job_id % 100 = 0 THEN 3600 ELSE 60 END) ms FROM job_info) j"
+    )
+    for table in ("job_info", "trace"):
+        landing.execute(f"VACUUM ANALYZE {table}")
+    admin = server.connect("postgres", "postgres")
+    admin.cursor().execute(f"ALTER DATABASE {landing.name} SET log_min_duration_statement = 0")
+    admin.close()
+    log = server.root / "log"
+
+    def look(name: str) -> None:
+        before = len(log.read_text())
+        fetcher = rig.Fetcher(image, key, rig.free_port(), landing, tmp_path, name, 0, 0, 10)  # it looks, and asks nobody
+        rig.wait_for(lambda: fetcher.metrics().get('job_details_jobs_waiting{kind="trace",backlog="true"}') == 50_000, 240)
+        assert fetcher.metrics()["job_details_looks_failed_total"] == 0
+        fetcher.kill()
+        lines = log.read_text()[before:].splitlines()
+        for which in ("trace_read_at < last_update", "JOIN trace USING"):
+            took = [float(found[1]) for line in lines if which in line and (found := re.search(r"duration: ([\d.]+) ms +execute", line))]
+            print(f"{name}, the look with {which!r}: {len(took)} portions, together {sum(took) / 1000:.2f} s, the longest {max(took) / 1000:.2f} s")
+
+    look("without statistics")
+    landing.execute("ALTER TABLE job_info ALTER COLUMN trace_read_at SET STATISTICS -1")
+    landing.execute("ANALYZE job_info")
+    look("with statistics")

@@ -17,6 +17,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -85,6 +86,7 @@ final class Jalien implements Closeable {
     private long lastUsed;
     private boolean hasAnswered;
     private long lease;
+    private Instant sent;
 
     Jalien(String server, Brake brake, Metrics metrics) {
         int colon = server.lastIndexOf(':');
@@ -201,8 +203,13 @@ final class Jalien implements Closeable {
         return lease;
     }
 
+    /** When the last question left, by this program's clock: what its answer says was so after that. */
+    Instant sent() {
+        return sent;
+    }
+
     private Object ask(Kind kind, Request request) throws IOException, InterruptedException {
-        long[] sent = new long[1];
+        long[] left = new long[1];
         brake.send(() -> {
             synchronized (gate) {
                 if (plain.isClosed()) throw new Closed();
@@ -212,8 +219,9 @@ final class Jalien implements Closeable {
             // The last thing before the bytes go out: this program may have stood still at any point up to here.
             lease = brake.whichLease();
             if (lease == 0) throw new Closed();
+            sent = Instant.now();
             out.flush();
-            sent[0] = System.nanoTime();
+            left[0] = System.nanoTime();
             within(TO_ANSWER);
         });
         read.sinceQuestion = 0;
@@ -225,7 +233,7 @@ final class Jalien implements Closeable {
         }
         within(2 * IDLE);
         lastUsed = System.nanoTime();
-        double seconds = (lastUsed - sent[0]) / 1e9;
+        double seconds = (lastUsed - left[0]) / 1e9;
         if (answer == null || answer.getClass() != request.getClass() || !((Request) answer).getRequestID().equals(request.getRequestID())) {
             throw new IOException("the answer is not to the question");
         }

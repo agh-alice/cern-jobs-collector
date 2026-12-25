@@ -11,3 +11,4 @@ Why things are as they are, one page each, in the form of [architecture decision
 | [5](0005-license-gpl-3.md) | License: GPL-3.0 | accepted |
 | [6](0006-job-numbers-from-the-status-stream.md) | The source of job numbers is the status stream | accepted, on trial |
 | [7](0007-cerns-counts-of-jobs.md) | CERN's counts of jobs by site are kept as they come | accepted |
+| [9](0009-read-a-trace-again.md) | A job that reports again has its trace read again | accepted |

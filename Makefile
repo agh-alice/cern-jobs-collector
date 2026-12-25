@@ -183,6 +183,10 @@ status: ## Do they work? Pods, the newest rows, the fetcher's speed; fails if so
 verify: ## Are the jobs complete? The last hour's, by the database; fails below MINIMUM=95 percent
 	@scripts/verify.sh
 
+.PHONY: traces-out-of-date
+traces-out-of-date: ## The numbers of the jobs whose trace may be of an earlier run, one a line
+	@scripts/traces-out-of-date.sh
+
 .PHONY: counts
 counts: ## CERN's counts of jobs by site as CSV: SINCE=, UNTIL=, RESOLUTION=2m, 1h or 1d, SITE= ('*' for all)
 	@scripts/counts.sh

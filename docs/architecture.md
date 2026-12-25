@@ -8,6 +8,8 @@
 
 They share nothing but the database. Either can be stopped, restarted or replaced without the other.
 
+A job can be started again under the same number. So one that reports after its trace was read is asked about once more, and the trace of its last run replaces the earlier one ([decision 9](decisions/0009-read-a-trace-again.md)).
+
 ## The new collector
 
 It is to take the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). It is on trial beside it since 2026-12-25; `collector.enabled` is off unless someone turns it on, and nothing loads its table further yet.
@@ -64,7 +66,7 @@ flowchart LR
 
 | Table | One row is | Written by |
 |---|---|---|
-| `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set` | both |
+| `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set`; the fetcher's own `status_read_at`, `trace_read_at`: as of when the status and the trace are | both |
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
 | `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
@@ -78,6 +80,6 @@ The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of
 
 - The collector in operation hears only of jobs that report their CPU use (`instant_cpu_usage`). How many never do is not known yet.
 - Its `last_update` is the time of the write, not of the event.
-- A failed job that is started again keeps the trace of its first run.
+- A job that is started again keeps the trace of its earlier run if it is never reported again, and where CERN no longer has the trace of the later one ([runbook](operations/job-details-fetcher.md), section 7).
 - The new collector keeps what waits in memory only: killed, it loses that, and gets back the last 5,000 changes. A break of both collectors, or of the database while they are restarted, that is longer than that loses changes for good.
 - **A break of both is closed but for what is ambiguous.** Of a history of 5,000 changes, 25 were in a quiet hour and 688 while many jobs were being submitted. Without the other collector they are missing; how many, and when, is told.

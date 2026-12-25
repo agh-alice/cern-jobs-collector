@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -20,8 +21,8 @@ import java.util.stream.Collectors;
 
 /**
  * Asks CERN's JAliEn for the details of the jobs the collector has recorded, over several connections:
- * the JDL of every new job, the status of jobs that have gone silent, the trace of those that have ended.
- * It takes the place of the collector's own three loops and writes the same rows.
+ * the JDL of every new job, the status of jobs that have gone silent, the trace of those that have ended, and that
+ * once more when a job has reported since. It takes the place of the collector's own three loops and writes the same rows.
  * docs/operations/job-details-fetcher.md says how to run it.
  *
  * Its classes have no package because the image's Trace has none, and Java cannot import that from one.
@@ -93,17 +94,30 @@ final class Fetcher {
     }
 
     private final Map<String, String> env = System.getenv();
-    private final String silent = " AND last_update < now() - interval '" + Time.millis(SILENT) + " ms' AND " + LAST_DAY;
+    private final String longSilent = " AND last_update < now() - interval '" + Time.millis(SILENT) + " ms'";
+    private final String silent = longSilent + " AND " + LAST_DAY;
     private final String silentSince = "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info WHERE ";
-    /** Each has a partial index, which the chart creates. */
+    /** The first three have a partial index each, which the chart creates. */
     private final Look[] looks = {
         new Look(new Work.Missing(Kind.JDL, false, 0), 0, "SELECT job_id, 0 FROM job_info WHERE jdl_set IS FALSE AND " + LAST_DAY),
         new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent),
         // Failed jobs can be started again, and end differently: Work.Missing. This one reads those of all the days in the table,
         // and the first question comes an hour after the last report.
-        new Look(new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'" + silent),
+        // Those that have reported since are the next look's.
+        new Look(new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'"
+                + " AND (trace_read_at < last_update) IS NOT TRUE" + silent),
+        // Those that have reported since their trace was asked for, and those found DONE since: a job that failed and is DONE has
+        // run again, also if it never reported. Work.Missing. No index can serve this, as none may name last_update
+        // (job-details-indexes.sql): it reads the whole table, as measure() does.
+        new Look(Work.Missing.reread(Kind.STATUS), 600, silentSince + "trace_set IS TRUE AND (trace_read_at < last_update"
+                + " OR status = 'DONE' AND status_read_at > coalesce(trace_read_at, '-infinity'))" + silent),
+        // The rows from before trace_read_at whose job has reported long after their trace ended: each comes until it has its
+        // note. CERN keeps a trace for five days, so this one, unlike all others, goes that far back.
+        new Look(Work.Missing.reread(Kind.TRACE), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info JOIN trace USING (job_id) "
+                + "WHERE trace_set IS TRUE AND trace_read_at IS NULL AND finalTimestamp < 1000 * (extract(epoch FROM last_update::timestamptz) - 1800)"
+                + longSilent + " AND last_update > now() - '5 days'::interval"),
     };
-    private final Work work = new Work(looks[0].missing, looks[1].missing, looks[2].missing);
+    private final Work work = new Work(Arrays.stream(looks).map(look -> look.missing).toArray(Work.Missing[]::new));
     private final Brake brake = new Brake(number("MAX_REQUESTS_PER_SECOND"), Paths.get(need("STATE_DIR"), "stop"));
     private final Metrics metrics = new Metrics(brake);
     private final Writer writer;
@@ -115,7 +129,7 @@ final class Fetcher {
     private Fetcher() throws IOException {
         login.setProperty("user", need("POSTGRES_USER"));
         login.setProperty("password", need("POSTGRES_PASSWORD"));
-        writer = new Writer(new Landing(url, login, 10), work, brake); // as in hold(): a database this slow ends the lease, too
+        writer = new Writer(new Landing(url, login, 10), work, brake, metrics); // as in hold(): a database this slow ends the lease, too
     }
 
     private String need(String name) {
@@ -289,6 +303,8 @@ final class Fetcher {
 
     private void inVain(List<Work.Job> jobs, Kind kind, Throwable why, boolean tell, boolean oneOfThem) {
         int givenUp = work.inVain(jobs, oneOfThem);
+        // A later run's trace that is not to be had, for whatever reason: the row stays, and so does trace_read_at.
+        if (kind == Kind.TRACE && givenUp > 0 && jobs.get(0).reread) metrics.readAgain(0, 0, 1);
         if (!tell && givenUp == 0) return;
         Log.line("%s of %d%s: %s%s", kind.label, jobs.get(0).id, jobs.size() > 1 ? " and " + (jobs.size() - 1) + " others" : "", why,
                 givenUp > 0 ? ". Giving up on " + givenUp : "");
@@ -299,7 +315,14 @@ final class Fetcher {
         Object[] row = kind == Kind.JDL
                 ? rows.jdl(job, cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL())
                 : rows.trace(job, cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog());
-        writer.write(new Writer.Answer(cern.lease(), kind, one, row, null));
+        // Read again: without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
+        // And while a later run goes on that the log does not call a resubmission, the row would be a mixture of the two.
+        // (A first reading keeps such a row: better than none.)
+        if (kind == Kind.TRACE && one.get(0).reread) {
+            if (row == null) throw new Rows.Nothing("no row can be made of this trace");
+            if (Rows.goesOn(row)) throw new Rows.Nothing("the trace has no end yet: a run goes on");
+        }
+        writer.write(new Writer.Answer(cern.lease(), cern.sent(), kind, one, row, null));
     }
 
     private void statuses(List<Work.Job> jobs, Jalien cern) throws Rows.Nothing, IOException, ServerException, InterruptedException {
@@ -313,6 +336,6 @@ final class Fetcher {
         metrics.listed(listed.get(true).size(), listed.get(false).size());
         if (listed.get(true).isEmpty() && jobs.size() > 1) throw new Rows.Nothing("CERN lists none of these jobs");
         work.notListed(listed.get(false));
-        if (!listed.get(true).isEmpty()) writer.write(new Writer.Answer(cern.lease(), Kind.STATUS, listed.get(true), null, known));
+        if (!listed.get(true).isEmpty()) writer.write(new Writer.Answer(cern.lease(), cern.sent(), Kind.STATUS, listed.get(true), null, known));
     }
 }

@@ -185,8 +185,11 @@ def test_acceptance(image, key, server, landing, tmp_path):
     different = {}
     for table in ours:
         for job in collectors[table].keys() & {j.id for j in recorded}:
-            if ours[table].get(job) != collectors[table][job]:
-                different[table, job] = ours[table].get(job), collectors[table][job]
+            theirs = collectors[table][job]
+            if table == "trace" and job in ours[table]:
+                theirs = rig.but_for_what_we_read(ours[table][job], theirs)  # two columns differ on purpose
+            if ours[table].get(job) != theirs:
+                different[table, job] = ours[table].get(job), theirs
     assert not different, f"{len(different)} of the rows compared, such as {next(iter(different.items()))}"
     assert not ours["mon_jdls"].keys() - ours["job_info"].keys() and not ours["trace"].keys() - ours["job_info"].keys()
     # 3. in time
