@@ -1,357 +1,200 @@
-# Runbook: the MLClient collector (generation 1, ported)
+# Runbook: MLClient, the inherited collector
 
-The MLClient is the Java collector that fills the landing tables: it subscribes
-to MonALISA (Jini) for **every** ALICE site, fetches job details from JAliEn, and
-writes `mon_jdls`, `job_info` and `trace` into PostgreSQL (it creates them itself
-with `CREATE TABLE IF NOT EXISTS`; the running image does not create
-`mon_jobs_data_v3`, and nothing in this repo reads it). Generation 1 has run
-it on its own cluster for years. This repo carries the **same collector, same
-image build, same behaviour** inside the datalake-v2 cluster, so the new
-infrastructure runs in parallel with gen-1 and its own landing database fills
-from the same sources (owner decision: "deploy our own ML client, the one that
-is in Gen 1, as it is").
+A Java program that listens to MonALISA for every ALICE site and writes one row for each job into `job_info`. It makes its tables itself when it first reaches the database (`mon_jdls`, `job_info`, `trace`; not `mon_jobs_data_v3`, which older versions had). It could also fetch the details of the jobs, one at a time over one connection; the [job details fetcher](job-details-fetcher.md) does that now, and MLClient's own three loops are off (`mlclient.detailLoops`).
 
-It is **on** in production since 2026-12-22 (owner's decision), and off on kind.
-To stop it, set `mlclient.enabled: false` in `envs/prod/orchestration/values.yaml`
-only: turning the storage half off as well would hand the database role back to
-its bootstrap password.
-The grid certificate is the one gen-1 runs with now (renewed: the owner reports
-CERN CA 2, valid until 17 January 2028; check it, section 4). Everything below is
-how it was turned on, how to know it works, and how the owner is warned a month
-before that certificate lapses. `LandingWritesStalled` fires when it stops writing, `LandingFetchesStalled` when
-only the job details (JDLs, traces) stop. After changing a source secret
-(certificate or password), wait for both ExternalSecrets to refresh (1h), then
-restart the collector: it reads them only at start.
+**Judge it by the rows, not by its own word.** A dead one has reported "queue 0, 0 ms".
 
-The collector's three loops that fetch job details can be switched off (`mlclient.detailLoops`) once
-another program does that work: `job-details-fetcher.md`.
+Why its Deployment is as it is: [docs/chart.md](../chart.md).
 
-## 1. What is in Git
+## 1. What runs
 
-| Object | Where | Notes |
-|---|---|---|
-| Deployment `mlclient` | `datalake-orchestration` | 1 replica, strategy `Recreate`, image `groundnuty/mlclient@sha256:6a254de3...` (the `66ff27d` build, pushed 2025-10-29, linux/amd64; gen-1's chart template names `0.1.6`, which is not what ran) |
-| CronJob `mlclient-restarter` + ServiceAccount, Role, RoleBinding | `datalake-orchestration` | daily at midnight, `kubectl rollout restart deployment/mlclient`; the Role is `get`+`patch` on that one Deployment by name |
-| ExternalSecret `mlclient-grid` | `datalake-orchestration` | certificate, key, passphrase, from the remote key `mlclient-grid` |
-| ExternalSecret `landing-mon-user` | `datalake-orchestration` | the database password, from the remote key `landing-mon-user` |
-| ExternalSecret `landing-mon-user` | `datalake-storage` | the same remote key, as the `kubernetes.io/basic-auth` Secret CNPG reads |
-| Landing `Cluster`: `managed.roles` gains `mon_user`, `bootstrap.initdb.secret: landing-mon-user` | `datalake-storage` | see section 7 |
-| Deployment, ConfigMap, ServiceAccount, Service `mlclient-cert-exporter`; ServiceMonitor and PrometheusRule (both `release: monitoring`) | `datalake-orchestration` | the certificate expiry watch, section 4; the exporter has no Kubernetes API access |
+| Object | |
+|---|---|
+| Deployment, one pod, `Recreate` | containers `client`, the program, and `watch`, which looks every 10 seconds whether rows arrive; before them `schema`, which prepares `mon_jdls` |
+| CronJob, with a ServiceAccount and a Role for that one Deployment | restarts it daily at midnight |
+| ConfigMaps `...-jdbc` and `...-watch` | defaults of the database driver; the script of `watch` |
+| the certificate watch: Deployment, Service, and with monitoring its alerts | section 4 |
 
-Gates: `mlclient.enabled` in `envs/prod/orchestration/values.yaml` (the
-collector, restarter, expiry watch, two orchestration ExternalSecrets) and in
-`envs/prod/storage/values.yaml` (the database half). Switch both in one change.
-`values-mlclient.yaml` in each chart is only a test and lint fixture (the
-`prod+mlclient` state of `hack/tests/_render.py`): the hydrator never reads it.
-Kind keeps the gate off explicitly (no grid certificate there, and nothing
-provisions the remote secrets).
+What the image expects:
 
-What the image expects, unchanged from gen-1 (names only):
+- environment: `PEM_PASSPHRASE`, `SITES`, `APMON_CONFIG`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
+- `usercert.pem` and `userkey.pem` in `/root/certs`; the command copies them to `/root/.globus`
+- the passphrase on standard input
 
-- environment: `PEM_PASSPHRASE`, `SITES`, `APMON_CONFIG`, `POSTGRES_HOST`,
-  `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
-- a Secret volume at `/root/certs` with the files `usercert.pem` and
-  `userkey.pem` (the command copies them to `/root/.globus`)
-- the live Deployment's own command line, verbatim; it bypasses the image's
-  `run.sh`, and the passphrase reaches the key loader on stdin
-- database `mon_data` on `landing-rw.datalake-storage.svc:5432`, user
-  `mon_user` (`<landing cluster name>-rw`, from `landingDbCluster`)
+## 2. What it costs others
 
-**The reference is the Deployment running on gen-1, not its Helm chart.** The
-chart in `agh-alice/MLClient_postgres` is stale (six CERN farms, 2 CPUs, 4 GiB,
-`run.sh`), and that repository does not contain the source of image `66ff27d`.
-Everything here was read off the live object and the image on 2026-12-22.
+- **CERN.** It listens, and that costs little. With its own loops on it asks JAliEn about 15 times a second. Tell the people who run ALICE's central services before you start a second installation: every question is then asked twice. One certificate can be used by several at once.
+- **The database.** About 530 changes a second, and **up to 43 connections at once** (10 as a rule). Leave room for others beside that. Several of it on one database overloaded it once: never more than one pod.
+- **Memory.** It climbs to about the 16 GiB of its Java heap and stays there. If it does not level off below the limit, use `-XX:+ExplicitGCInvokesConcurrent` instead of `-XX:+DisableExplicitGC`. To look at it, in the container `client`: `jstat -gc <pid> 1000 10`; `FGC` must not go up.
+- **The network.** It has to reach MonALISA (Jini, ports that change) and, with its loops, JAliEn. The chart does not restrict the way out.
+- **The registry.** Its image has a few hundred MB. When a registry refuses anonymous users for a while, as Docker Hub does, the pod shows `ImagePullBackOff`. An image that is named by its digest is not asked for again at later restarts.
 
-Measured on gen-1 (2026-12-22, 43.7 h of uptime): 8.1 CPU cores on average,
-bursts throttled at 16; 10.7 GiB peak memory with a 16 GiB maximum heap. The memory
-limit is gen-1's (26 GiB); the CPU limit is 14, not 16, which is all of a worker node.
-The request is 4 CPU / 20 GiB: here, with the switch below, the collector stayed below
-2.1 CPUs 99% of the time (two hours, 2026-12-23), and the memory holds the 16 GiB heap
-and what Java needs beside it.
+## 3. The two Secrets
 
-**One difference from gen-1:** `-XX:+DisableExplicitGC`. A thread of its database library
-(`DBConnectionWrapper$CleanupThread`) forced a full garbage collection every few seconds, and
-each stopped the program for 3 seconds: 42% of the time on 2026-12-23. With the switch the
-memory is cleaned only when the 16 GiB heap needs it, so the pod's memory climbs to about
-that and stays there. Look at it with `jstat -gc <pid> 1000 10` in the container: `FGC` must
-not go up. If the memory does not level off below the limit, use
-`-XX:+ExplicitGCInvokesConcurrent` instead.
+The chart makes none. Never put a secret on a command line or into Git. If you need files for them, keep them in a directory only you can read, and delete them afterwards.
 
-What it does to the database, same measurement: ~530 upserts a second into
-`job_info`, and **up to 43 connections at once** (median 10). Check
-`landingDb.maxConnections` in the storage chart leaves room for ingest, Trino
-and monitoring beside that.
-
-The init container `schema` creates `mon_jdls` with an index on `job_id` and a
-running number `seq` (which copy of a duplicate JDL came last) before the
-collector starts. The image creates that table without one; gen-1's was
-added by hand. Retention deletes by `job_id` and would otherwise scan the whole
-table for every batch.
-
-## 2. The parallel run, and what it costs the other side
-
-- **Same grid identity.** The new collector authenticates to JAliEn with the
-  same certificate as gen-1's. Both sessions are valid at once, but every query
-  gen-1 makes is now made twice: **JAliEn API load doubles** for as long as both
-  run. Gen-1 makes about **10 JAliEn requests a second** (JDL, status and trace,
-  roughly 3 each; its own metrics, 2026-12-22), so expect about 20 in total.
-  Tell the people who run the ALICE central services before switching it
-  on, and plan to stop gen-1's collector when gen-1 retires.
-- **Separate database.** Gen-1 keeps writing its own PostgreSQL. The new landing
-  database starts empty and fills from the moment the collector starts; the
-  history is a migration question (Plan 4), not this runbook's.
-- **No overlap inside the new cluster.** `strategy: Recreate` and the daily
-  restart both replace one pod with one pod; there is never a second collector
-  on the new database.
-- **Network.** Our NetworkPolicies restrict incoming connections only, so
-  nothing in the cluster blocks the way out to MonALISA (Jini lookup, dynamic
-  ports) or JAliEn. The endpoints gen-1's collector was connected to
-  (`aliendb1.cern.ch:6001`, `pcapiserv08.cern.ch:8098`) and
-  `alice-jcentral.cern.ch:8098` were reachable from this namespace on
-  2026-12-22. The landing database admits this pod by its label
-  `app: mlclient`.
-
-## 3. Provision the two remote secrets (owner)
-
-Both live in the `eso-secret-source-datalake` namespace, which the `datalake`
-ClusterSecretStore reads. Nothing here is ever committed, and no value appears in
-a command line except the generated database password.
-
-**`mlclient-grid`** - the grid certificate and key, and the key passphrase,
-under gen-1's own key names. The owner's decision is to use exactly the
-certificate gen-1 runs with: on gen-1's cluster these are the Secret
-`cern-certificate` (keys `usercert.pem`, `userkey.pem`) and the Secret
-`pem-passphrase` (key `pem-passphrase`) in its `monalisa-client` namespace.
-The files are the PEM certificate and the PEM private key (not the `.p12`);
-the passphrase file holds the passphrase and nothing else (create it with
-`printf '%s' ... > pem-passphrase`, no trailing newline). Export them to a
-private directory, provision, and delete them:
+**The Grid certificate** (`certificate.existingSecret`), three keys: the PEM certificate, the PEM private key (not the `.p12`), and a file with the passphrase and nothing else, no newline at its end (`printf '%s' ... > pem-passphrase`):
 
 ```bash
-kubectl -n eso-secret-source-datalake create secret generic mlclient-grid \
-  --from-file=usercert.pem=<PATH-TO-usercert.pem> \
-  --from-file=userkey.pem=<PATH-TO-userkey.pem> \
-  --from-file=pem-passphrase=<PATH-TO-FILE-WITH-THE-PASSPHRASE>
+kubectl create secret generic grid-certificate \
+  --from-file=usercert.pem=<FILE> --from-file=userkey.pem=<FILE> --from-file=pem-passphrase=<FILE>
 ```
 
-**`landing-mon-user`** - the database owner's credentials. A fresh random
-password, hex only: the collector passes it through `envsubst` into a Java
-`.properties` file, where `\`, `#`, `!`, `=`, `:` or spaces would corrupt it.
+**The database password** (`database.existingSecret`). Hexadecimal digits only: it goes through `envsubst` into a Java `.properties` file, where `\`, `#`, `!`, `=`, `:` and spaces would corrupt it.
 
 ```bash
-kubectl -n eso-secret-source-datalake create secret generic landing-mon-user \
-  --from-literal=username=mon_user \
-  --from-literal=password="$(openssl rand -hex 32)"
+openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic database --from-file=password=/dev/stdin
 ```
 
-After changing either secret, refresh all ExternalSecrets that read it (they do
-it by themselves within an hour), then restart the collector: it reads them only
-at start. **A failed login silences it for good**: it stops trying and logs
-nothing; the same happens after a database failover. The container `watch`
-checks every 10 seconds that rows still arrive, and the liveness probe restarts
-the collector after a minute without any, so both heal by themselves.
+The driver in the image is PostgreSQL 42.4.0. It speaks SCRAM-SHA-256, but refuses a password stored with fewer than 4,096 rounds, and MLClient then stops without a word.
 
-## 4. Certificate expiry: the check, and the alarm
-
-Nothing renews a CERN grid certificate automatically, so it is rotated by hand
-and the cluster warns the owner **a month ahead**. Two parts.
-
-**The check, by hand** (before provisioning, and any time):
+**After changing either one, restart the programs:** they read them only when they start.
 
 ```bash
-openssl x509 -in <PATH-TO-usercert.pem> -noout -enddate
-openssl x509 -in <PATH-TO-usercert.pem> -noout -checkend $((30*24*3600)) \
-  && echo "valid for at least 30 more days" || echo "EXPIRES WITHIN 30 DAYS (or already expired)"
+make mlclient-restart NAMESPACE=... CONTEXT=... CONFIRM=yes
+make fetcher-restart  NAMESPACE=... CONTEXT=... CONFIRM=yes
 ```
 
-and what the cluster actually holds, without writing the certificate anywhere:
+## 4. The certificate
+
+Nothing renews a Grid certificate by itself.
 
 ```bash
-kubectl -n datalake-orchestration get secret mlclient-grid \
-  -o jsonpath='{.data.usercert\.pem}' | base64 -d | openssl x509 -noout -enddate
+make certificate NAMESPACE=... CONTEXT=...     # days left, and whether the programs already use the one in the Secret
+make certificate FILE=usercert.pem             # a file, before it goes into the Secret
 ```
 
-**The alarm, automatic** (switched on with the collector). A small exporter,
-`mlclient-cert-exporter` (enix/x509-certificate-exporter v4.2.7, digest-pinned),
-reads `usercert.pem` through a read-only Secret volume and exports
-`x509_cert_not_after`. It is given the certificate only: the volume projects
-`usercert.pem`, never the key or the passphrase. It has **no Kubernetes API
-access**: its ServiceAccount has no Role or RoleBinding and no token is mounted
-(the kubelet does the Secret access), the root filesystem is read-only, it runs
-as 65534 with every capability dropped. The PrometheusRule (`release:
-monitoring`, adopted by the platform's Prometheus like the other rules) alerts:
+**The alarm.** The certificate watch (`certificateWatch.enabled`) exports how long the certificate is valid. It sees the certificate only, never the key or the passphrase, and has no access to Kubernetes. With `monitoring.prometheusRule.enabled`:
 
 | Alert | Severity | When |
 |---|---|---|
-| `GridCertificateExpiresInAMonth` | warning | less than 30 days of validity left (`mlclient.certWatch.warnDays`) |
-| `GridCertificateExpiresInAWeek` | critical | less than 7 days left, or already expired (`criticalDays`) |
-| `GridCertificateReadErrors` | warning | the exporter counted a read or parse error for the certificate in the last hour |
-| `GridCertificateNotMonitored` | warning | no certificate series for 30 minutes (exporter down, Secret missing, file unreadable), or the source reports down |
+| `GridCertificateExpiresInAMonth` | warning | less than 30 days left (`certificateWatch.warnDays`) |
+| `GridCertificateExpiresInAWeek` | critical | less than 7 days left (`criticalDays`), or expired |
+| `GridCertificateReadErrors` | warning | the watch could not read or parse the certificate in the last hour |
+| `GridCertificateNotMonitored` | warning | no word of any certificate for 30 minutes: the watch is down, the Secret or the file is missing |
 
-The last two exist so that silence never means fine: a missing file produces no
-series and no error at all (checked against the pinned image), so only the
-absence rule sees it. While the remote secret `mlclient-grid` is not provisioned,
-`GridCertificateNotMonitored` fires: provision first, then switch on. Alerts are
-unit-tested with promtool (`hack/tests/alert-rules/grid-certificate.test.yaml`:
-31 days quiet, 29 days warning, 6 days critical, expired, exporter absent, source
-down, read errors). Where they go depends on the platform's Alertmanager routes
-and the Slack webhook (still an open owner item): until then they are visible in
-Prometheus and Alertmanager only.
+The last two are there so that silence never means "fine": a missing file gives neither a number nor an error, and only the absence shows it. In Prometheus: `(x509_cert_not_after{job="<the watch>"} - time()) / 86400`.
 
-Check it works after switch-on, and how long is left:
+**Renewing it:**
+
+1. Renew it on the CERN CA portal, for the same name (DN).
+2. Put it into the Secret. This looks first whether certificate, key and passphrase belong together, and whether the name is the same as before:
+   ```bash
+   make certificate-renew NAMESPACE=... CONTEXT=... SECRET=grid-certificate \
+     CERTIFICATE=usercert.pem KEY=userkey.pem PASSPHRASE_FILE=pem-passphrase CONFIRM=yes
+   ```
+   If something else fills the Secret (External Secrets, for instance), it refuses: do the same with the Secret that one reads.
+3. The watch notices by itself, within a minute or two, and the alert ends.
+4. Restart **both** programs, as in section 3. Nothing else restarts the fetcher.
+5. `make certificate` again: it says so if one still uses the old one.
+6. Tell whoever else uses the same certificate.
+
+## 5. Start and stop it
+
+First the Secrets, then the chart: without them the pod waits (`CreateContainerConfigError`), and `GridCertificateNotMonitored` fires. How to install: the [chart's README](../../charts/cern-jobs-collector/README.md). A healthy start logs that it has found MonALISA and subscribed.
+
+Stopping it is `mlclient.enabled: false`, and then also `fetcher.enabled: false`. The tables stay. Scaling the Deployment to 0 does not last where something like Argo CD puts it back.
 
 ```bash
-kubectl -n datalake-orchestration port-forward svc/mlclient-cert-exporter 9793:9793 &
-curl -s localhost:9793/metrics | grep '^x509_cert_not_after'
-# days left, in Prometheus:  (x509_cert_not_after{job="mlclient-cert-exporter"} - time()) / 86400
-kill %1
+make mlclient-restart NAMESPACE=... CONTEXT=... CONFIRM=yes     # restart it now
+make logs PART=mlclient NAMESPACE=... CONTEXT=... FOLLOW=yes
 ```
 
-**When the alert fires (rotation):** renew the certificate on the CERN CA portal
-(same DN); replace the source Secret in `eso-secret-source-datalake` (delete and
-create `mlclient-grid`, section 3, with the new `usercert.pem`, `userkey.pem` and
-passphrase); ESO refreshes hourly (force it with `kubectl -n datalake-orchestration
-annotate externalsecret mlclient-grid force-sync=$(date +%s) --overwrite`), the
-kubelet updates the volumes, and the exporter follows the file swap without a
-restart, so the alert clears by itself; then restart the collector (section 8) **and the job details
-fetcher** (`kubectl -n datalake-orchestration rollout restart deployment/job-details-fetcher`): both read the
-certificate only when they start, and nothing else restarts the fetcher. And tell whoever runs gen-1 (the same
-certificate lives there).
+Who may create jobs but not change Deployments can use the right of the daily restart: `kubectl create job --from=cronjob/<its name> restart-now`.
 
-## 5. Switch it on
+## 6. Is it working, and what if not
 
-1. Provision both remote secrets (section 3) **first**. On the existing,
-   already bootstrapped landing cluster the order is forgiving: until
-   `landing-mon-user` exists CNPG reports the role under
-   `status.managedRolesStatus.cannotReconcile` and leaves it alone, and the
-   Cluster stays healthy. It is not forgiving on a **fresh** bootstrap (a
-   cluster re-created with the gate on): the initdb Job reads the application
-   secret's `username` (`bootstrap.initdb.secret`, `optional: false`; CNPG
-   `pkg/specs/jobs.go`), so it cannot start until the ESO-materialised
-   `landing-mon-user` exists. Also: until `mlclient-grid` exists the expiry
-   watch (`GridCertificateNotMonitored`) and the collector pod cannot start.
-2. In one commit, set `mlclient.enabled: true` in
-   `envs/prod/storage/values.yaml` **and** `envs/prod/orchestration/values.yaml`,
-   and update `Gate.test_production_is_pinned_off` in `hack/tests/test_mlclient.py`
-   (the one test that pins production off; it is meant to fail on this commit
-   until you edit it). `make lint` must pass. Merge to `main`; the platform's
-   hub hydrates it as for any other change.
-3. Watch it come up:
+```bash
+make status NAMESPACE=... CONTEXT=...
+```
+
+The newest report has to be seconds old. `job_info` grows first, because MonALISA pushes; `mon_jdls` and `trace` follow as the details are fetched.
+
+| | |
+|---|---|
+| no rows ten minutes after a start, the pod `Running` | it is up and fails. Its log says why: certificate, passphrase, the way to CERN, the login to the database |
+| rows stop | after **one** failed login, or after a failover of the database, it stops writing for good and logs nothing. `watch` sees that no row arrives, and the probe restarts it after a minute. If that does not help, look after the database |
+| the database gives no answer | that says nothing about MLClient, so it is left alone for ten minutes, then restarted, and again every quarter of an hour |
+| it is restarted again and again | the login is wrong, or the database takes no writes: `make logs PART=mlclient` |
+
+## 7. In datalake-v2
+
+Our installation. Until it runs from this chart, its files are in [datalake-v2](https://github.com/agh-alice/datalake-v2), and `make` needs the names, because the labels of the chart are missing:
+
+```bash
+make status NAMESPACE=datalake-orchestration MLCLIENT=mlclient FETCHER=job-details-fetcher CONTEXT=...
+```
+
+| Object | Namespace | |
+|---|---|---|
+| Deployment `mlclient`, CronJob `mlclient-restarter`, Deployment `mlclient-cert-exporter` | `datalake-orchestration` | the image is `groundnuty/mlclient@sha256:6a254de3...`, the build `66ff27d` of 2025-10-29, plus our classes. The original's chart names `0.1.6`, which is not what ran |
+| ExternalSecret `mlclient-grid` | `datalake-orchestration` | certificate, key, passphrase, from the Secret of that name in `eso-secret-source-datalake` |
+| ExternalSecret `landing-mon-user` | `datalake-orchestration` | the database password, from there, too |
+| ExternalSecret `landing-mon-user` | `datalake-storage` | the same, as the `kubernetes.io/basic-auth` Secret that CloudNativePG reads |
+| Cluster `landing` | `datalake-storage` | the database `mon_data`, user `mon_user`, at `landing-rw.datalake-storage.svc:5432`. 100 connections at most (`landingDb.maxConnections`) |
+
+`LandingWritesStalled` and `LandingFetchesStalled`, alerts of the storage chart, watch from the database whether reports and details arrive. Trino's catalog `landing` and the nightly ingest read the same tables. Where alerts go depends on the platform's Alertmanager.
+
+When the database gets a new major version, `psql.image` in the values follows it: `watch`, `make status` and `make verify` ask with that `psql`.
+
+### Beside the first generation (V1)
+
+The first generation of the datalake runs the same program on its own cluster, with its own database, and is production. Ours was put beside it on 2026-12-22, "as it is" (the owner), so that both fill from the same sources.
+
+- **The same Grid identity.** V1 uses the same certificate, so a renewed one has to go there, too. It was renewed: valid until 17 January 2028, says the owner (CERN CA 2); `make certificate` shows it.
+- **JAliEn was asked twice.** V1 makes about 10 questions a second (its own metrics, 2026-12-22), so about 20 were expected together. ALICE's central services were to be told first, and V1's collector stops when V1 retires.
+- **Separate databases.** Ours started empty. V1's history is a matter of its own.
+- **Never two on our database:** `Recreate`, and the daily restart, replace one pod by one.
+- **The way to CERN** was open from our namespace on 2026-12-22: `aliendb1.cern.ch:6001`, `pcapiserv08.cern.ch:8098` (where V1's was connected) and `alice-jcentral.cern.ch:8098`. Our network policies restrict incoming connections only; the database lets the pod in by its label `app: mlclient`.
+
+### The Secrets there
+
+External Secrets fills them, from the namespace `eso-secret-source-datalake`. So a renewed certificate goes there:
+
+```bash
+make certificate-renew NAMESPACE=eso-secret-source-datalake SECRET=mlclient-grid CONTEXT=... \
+  CERTIFICATE=usercert.pem KEY=userkey.pem PASSPHRASE_FILE=pem-passphrase CONFIRM=yes
+```
+
+They are copied within an hour (`landing-mon-user` into two namespaces: wait for both), or at once with `kubectl -n datalake-orchestration annotate externalsecret mlclient-grid force-sync=$(date +%s) --overwrite`. Then restart both programs.
+
+The certificate was taken from V1's cluster: the Secrets `cern-certificate` (`usercert.pem`, `userkey.pem`) and `pem-passphrase` in its namespace `monalisa-client`. `landing-mon-user` has `username=mon_user` and a password of `openssl rand -hex 32`.
+
+If one is missing there, the ExternalSecret says `SecretSyncedError`, and the pod one step later `CreateContainerConfigError`.
+
+### Switching it on
+
+Two switches belong together: `mlclient.enabled` in `envs/prod/orchestration/values.yaml` (the programs) and in `envs/prod/storage/values.yaml` (the database's user), changed in one commit, with the test that names the state (`hack/tests/test_mlclient.py`). `make lint` there has to pass; a merge to `main` is live within minutes. `values-mlclient.yaml` is only for tests, and kind keeps it off, because it has no certificate.
+
+1. Both Secrets first. On the database that exists the order does not matter much: until `landing-mon-user` is there, CloudNativePG reports the role under `status.managedRolesStatus.cannotReconcile` and leaves it alone. On a **fresh** one it does: the job that creates it reads the user name from that Secret (`bootstrap.initdb.secret`) and cannot start without it.
+2. The commit.
+3. Look:
 
 ```bash
 kubectl -n datalake-storage get externalsecret landing-mon-user      # SecretSynced
 kubectl -n datalake-orchestration get externalsecret                 # mlclient-grid, landing-mon-user: SecretSynced
-kubectl -n datalake-storage get cluster landing \
-  -o jsonpath='{.status.managedRolesStatus}{"\n"}'                   # mon_user under "reconciled", no cannotReconcile
-kubectl -n datalake-orchestration get pods -l 'app in (mlclient,mlclient-cert-exporter)'
-kubectl -n datalake-orchestration logs deploy/mlclient --tail=50
+kubectl -n datalake-storage get cluster landing -o jsonpath='{.status.managedRolesStatus}{"\n"}'   # mon_user under "reconciled"
+make status NAMESPACE=datalake-orchestration MLCLIENT=mlclient FETCHER=job-details-fetcher CONTEXT=...
 ```
 
-A healthy start logs the MonALISA discovery and subscription, then JAliEn
-fetches. `ExternalSecret ... SecretSyncedError` means the remote secret or one of
-its keys is missing; `CreateContainerConfigError` on the pod means the same one
-step later.
+### The database's user
 
-## 6. Verify it is writing
+**`mon_user` is the owner that CloudNativePG creates at the start**, with a random password in the Secret `landing-app`. Switching MLClient on puts it under `spec.managed.roles`, with the password from `landing-mon-user`. Read in the documentation and source of CloudNativePG 1.30:
 
-Row counts in `landing`, read on the primary (the tables appear on the
-collector's first successful connection):
+- The role is accepted: refused are only `postgres`, `streaming_replica`, `cnpg_*` and `pg_*`. CloudNativePG's own example manages `app`. Before that, the live status listed `mon_user` as `not-managed`.
+- It compares the role's attributes with what is declared, and takes the default of `CREATE ROLE` for whatever is missing. So `login: true` has to be there, or the owner could not log in any more. `inherit: true` and `connectionLimit: -1` are the defaults, written out so that the object does not differ from the live one.
+- The ownership does not move: it only does `ALTER ROLE` and `COMMENT ON ROLE`.
 
-```bash
-PRIMARY=$(kubectl -n datalake-storage get cluster landing -o jsonpath='{.status.currentPrimary}')
-kubectl -n datalake-storage exec "$PRIMARY" -c postgres -- psql -d mon_data -c "
-  SELECT 'mon_jdls' AS t, count(*) FROM mon_jdls
-  UNION ALL SELECT 'job_info', count(*) FROM job_info
-  UNION ALL SELECT 'trace', count(*) FROM trace;"
-kubectl -n datalake-storage exec "$PRIMARY" -c postgres -- psql -d mon_data -c \
-  "SELECT job_id, site, status, last_update FROM job_info ORDER BY last_update DESC LIMIT 3;"
-```
+**Two things in CloudNativePG write that password.** The second is the instance manager: after each of its starts and each failover it sets the password from the application Secret, `landing-app` unless told otherwise. With the managed role alone every restart would bring the old password back, until the role is reconciled again; nobody knows how long that takes. So the cluster also has `bootstrap.initdb.secret: landing-mon-user`, and both write the same. That setting still counts after the start: `GetApplicationSecretName()` reads it at any time, and neither the webhook nor the CRD forbids changing `bootstrap`. This is from the source; it had not been tried on a live cluster when it was written. If it misbehaves, removing the `secret:` lines in `templates/landing-db.yaml` leaves the managed role, with that window.
 
-Run the count twice a few minutes apart: it must grow, and the newest
-`last_update` must be seconds old. `job_info` grows first (MonALISA pushes);
-`mon_jdls` and `trace` follow as the JAliEn fetchers catch up. All
-three at zero after ten minutes with the pod `Running` means the collector is up
-and failing: read the logs (certificate, passphrase, DNS or egress to
-CERN, authentication to the database).
+What follows from it:
 
-Trino's `landing` catalog (`landing_ro`) and the ingest CronWorkflows read these
-same tables, so a growing count is also what unblocks them.
+- **`landing-app` is stale for `mon_user`.** CloudNativePG makes it no more, and the one that exists keeps the old password. Whatever builds a connection from it (the recipes for `PG_URL` in datalake-v2's `ingestion-pipeline.md` and `bootstrap-cyfronet.md`) has to use `landing-mon-user`. The Secret `ingest-env` has the password inside `PG_URL`: change both together, or the nightly cannot log in.
+- A manual `ALTER ROLE mon_user NOLOGIN` is undone.
+- Whoever uses the old password can no longer log in from the moment it changes.
 
-## 7. What changes in the database layer (read before switching on)
+### Switching it off
 
-**`mon_user` is the database owner CNPG creates at bootstrap**, with a random
-password in the Secret `landing-app`. Switching on puts that role under
-`spec.managed.roles` with its password from `landing-mon-user`. Checked against
-CloudNativePG 1.30 (docs and source, `release-1.30`, operator 1.30.0 on the
-cluster):
+Set `mlclient.enabled: false` in `envs/prod/orchestration/values.yaml` **only**. Switched off in the storage chart as well, the user's password goes back to that of `landing-app`: at once or at the next restart of the instance manager, depending on what that remembers. Do not rely on either; if anything still uses the password of `landing-mon-user`, change that first.
 
-- the role is accepted (the webhook rejects only `postgres`,
-  `streaming_replica`, `cnpg_*`, `pg_*`; live status lists `mon_user` as
-  `not-managed` today; CNPG's own sample manages `app`);
-- the reconciler compares login, superuser, createdb, createrole, inherit,
-  replication, bypassrls, connection limit and valid-until to the spec, with the
-  `CREATE ROLE` default for anything omitted. Bootstrap created the owner with
-  `CREATE ROLE ... LOGIN`, so the spec states `login: true` (omitted it would be
-  `false` and CNPG would make the owner `NOLOGIN`), the CRD defaults
-  `inherit: true` and `connectionLimit: -1` (written out so the Cluster does not
-  show OutOfSync), and nothing else;
-- ownership never moves: the reconciler issues `ALTER ROLE` and `COMMENT ON
-  ROLE` only. `mon_data` and its tables stay owned by `mon_user`.
-
-**Two things inside CNPG write the owner's password**, and the cluster's own
-bootstrap secret is the second one: the instance manager re-applies the
-application secret (default `landing-app`) to the owner whenever its in-memory
-cache is empty, which is after every instance-manager start and every failover.
-With the managed role alone, each restart would put the old random password
-back until the role synchronizer next ran (its next pass is event-driven; nothing
-read in the source bounds how soon, so the window is unmeasured). So the landing Cluster also
-sets `bootstrap.initdb.secret: landing-mon-user`: CNPG's `GetApplicationSecretName()`
-honours it after bootstrap (it has no bootstrap-phase check, and neither the
-webhook nor the CRD makes `bootstrap` immutable), and both writers then apply
-one password. This has been verified in the CNPG source and the CRD; it has
-**not** been exercised on a live cluster. If it misbehaves, removing the
-`secret:` lines in `templates/landing-db.yaml` leaves the managed role working
-with the restart window described above.
-
-Consequences to know:
-
-- **`landing-app` goes stale for `mon_user`.** The operator stops generating it;
-  an existing one stays, with the old password, matching nothing. Anything that
-  builds a connection string from `landing-app` (the `PG_URL` recipe in
-  `ingestion-pipeline.md` §2 and `bootstrap-cyfronet.md` §3a) must use the
-  password of `landing-mon-user` instead. The remote Secret `ingest-env` holds it
-  inside `PG_URL`: change both together, or the nightly cannot log in.
-- The managed role also pins `mon_user`'s attributes: a manual `ALTER ROLE
-  mon_user NOLOGIN` is reverted.
-- Anything that connects as `mon_user` with the old password stops working at the
-  moment the password changes (first sync after switch-on). Nothing in this repo
-  does outside kind, where the gate is off.
-- Docker Hub serves the collector image (a few hundred MB) to anonymous clients; a
-  rate-limited pull shows as `ImagePullBackOff`. The pin is by digest, so
-  `IfNotPresent` keeps later restarts off the registry.
-- The JDBC driver in the image is PostgreSQL 42.4.0: SCRAM-SHA-256 (CNPG's
-  default) is supported.
-- The landing cluster allows 100 connections (`landingDb.maxConnections`), and gen-1's own scaling attempts
-  with several clients overloaded PostgreSQL once (design E6). Keep the
-  Deployment at one replica.
-
-## 8. Operating it
-
-```bash
-kubectl -n datalake-orchestration rollout restart deployment/mlclient   # restart now (new cert, new password)
-kubectl -n datalake-orchestration create job --from=cronjob/mlclient-restarter restart-now   # same, via the CronJob's RBAC
-kubectl -n datalake-orchestration logs deploy/mlclient -f
-```
-
-**Switch off:** set both `mlclient.enabled` back to `false` and merge. The
-collector, restarter, expiry watch and both orchestration ExternalSecrets are
-pruned (the Secrets go with them: `creationPolicy: Owner`), and so is the
-storage-side `landing-mon-user` ExternalSecret. In the storage chart the managed
-`mon_user` entry and `bootstrap.initdb.secret` disappear, so CNPG's application
-secret is `landing-app` again. What happens to `mon_user`'s password then depends
-on the instance manager's in-memory record of which secret versions it has already
-applied: after its next restart it applies `landing-app`'s password (the original
-random one), but a primary that has applied that exact `landing-app` version in
-this process keeps the last password it set until it restarts. Do not rely on
-either: if anything still uses the password from `landing-mon-user`, rotate it
-first. The tables the collector created stay.
+What is switched off is removed, the two Secrets with it (`creationPolicy: Owner`). The tables stay.

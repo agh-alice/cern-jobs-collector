@@ -39,7 +39,7 @@ flowchart LR
 | [`docs/architecture.md`](docs/architecture.md) | how it works, and the rules the programs keep to |
 | [`docs/decisions/`](docs/decisions/) | why it is built this way |
 | [`docs/metrics.md`](docs/metrics.md) | what shows that it does a good job |
-| [`docs/operations/`](docs/operations/) | how to run it, and what to do when something breaks |
+| [`docs/operations/`](docs/operations/README.md) | how to run it, and what to do when something breaks |
 
 ## Working on it
 
@@ -51,6 +51,17 @@ make build && make test test-acceptance # 25 minutes, Linux and Docker
 `make` fetches what it needs into `build/`, in fixed versions with known checksums; you need Python 3.14, and Docker for the image. GitHub runs the same targets for every pull request. The tests start the image's own Java against a stub of CERN's server and a real PostgreSQL, in a network namespace that has nothing but its own 127.0.0.1. Without that they refuse to run.
 
 What changes something outside your directory, such as `make push`, says what it would do and does it only with `CONFIRM=yes`.
+
+## Running it
+
+[Install the chart](charts/cern-jobs-collector/README.md), then:
+
+```bash
+make status NAMESPACE=... CONTEXT=...   # do the programs work?
+make verify NAMESPACE=... CONTEXT=...   # are the jobs complete?
+```
+
+Every other step in operation is a target, too: [docs/operations](docs/operations/README.md).
 
 ## Be kind to CERN
 

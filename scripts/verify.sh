@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Whether the jobs are complete, by what is in the database. Fails if less than MINIMUM percent of those that fell silent in
+# the last hour have what they should have, or if a submit time cannot be right.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+. "$(dirname "$0")/cluster.sh"
+minimum=${MINIMUM:-95}
+which_cluster
+echo "Asks the database, for at most ${DB_TIMEOUT:-120s} a question"
+answer=$(ask "$(dirname "$0")/sql/complete.sql")
+IFS='|' read -r jobs jdl status submitted running trace <<<"$answer"
+[ -n "$jobs" ] || die "the database gave no answer"
+echo
+echo "Of $jobs jobs whose last report is 7 to 60 minutes old:"
+if [ "$jobs" = 0 ]; then
+  problem "no job has fallen silent in the last hour: nobody writes reports"
+else
+  line() {
+    printf '  %6s %%  %s\n' "${1:--}" "$2"
+    if [ -n "$1" ] && above "$minimum" "$1"; then problem "only $1% $2, less than $minimum%"; fi
+  }
+  line "$jdl" "have their description"
+  line "$status" "have a status"
+  line "$submitted" "have the time when they were submitted"
+  printf '  %6s %%  %s\n' "$running" "still run, and have no trace yet"
+  line "$trace" "of those that ended have their trace"
+fi
+wrong=$(ask "$(dirname "$0")/sql/submitted.sql")
+echo "Submit times that cannot be, in the last hour: ${wrong:-?}"
+[ "$wrong" = 0 ] || problem "${wrong:-?} jobs were submitted after they started, or months before: has CERN changed the unit?"
+echo
+verdict
