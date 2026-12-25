@@ -200,7 +200,7 @@ final class Brake {
         boolean failing = failures >= ENOUGH && failures > TOO_MANY_FAILURES * (answers + failures);
         double before = speed;
         // of what it really sends, which with the allowance used up is less than `speed` of the limit
-        if (slow || failing) speed = Math.max(LOWEST_SPEED, speed / 2);
+        if (slow || failing) speed = Math.max(LOWEST_SPEED, (allowance == null ? speed : Math.min(speed, ceiling() / limit)) / 2);
         else if (answers > 0) speed = Math.min(1, speed * 1.5);
         if (speed < before) {
             Log.line("slowing down to %.1f requests a second: %d answers, %d failures, %s", limit * speed, answers, failures,
