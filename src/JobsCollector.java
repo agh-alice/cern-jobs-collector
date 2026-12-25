@@ -1,3 +1,5 @@
+import lia.Monitor.monitor.DataReceiver;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,7 +13,8 @@ import java.util.logging.Logger;
 
 /**
  * The collector: every change of status of every ALICE job, as CERN's central service reports it to MonALISA, becomes a
- * row of job_status_changes. It may be killed at any moment, run twice at the same time, and lose its database for hours:
+ * row of job_status_changes. CERN's own counts of jobs by site, every two minutes, become rows of job_counts, unless they
+ * are switched off. It may be killed at any moment, run twice at the same time, and lose its database for hours:
  * docs/architecture.md.
  *
  * The threads: the source's own (which call StatusStream), one that writes (JobsWriter), and this one, which watches that
@@ -24,6 +27,8 @@ final class JobsCollector {
     private static final double DEAF = 60;
     /** So long SIGTERM waits for what is not in the database yet. */
     private static final double LAST_WORDS = 20;
+    /** Rows of counts that may wait for the database: two days of all sites. */
+    private static final int MOST_COUNTS = Integer.getInteger("collector.mostCounts", 100_000);
 
     /** From the environment. A wrong or missing one ends the program, saying which. */
     static final class Settings {
@@ -39,6 +44,8 @@ final class JobsCollector {
         final int silence;
         final int keepDays;
         final int mostChanges;
+        final boolean counts;
+        final int countsHistory;
 
         Settings(Map<String, String> env) {
             this.env = env;
@@ -56,6 +63,10 @@ final class JobsCollector {
             silence = number("SILENCE_SECONDS", "30", 1, 86_400);
             keepDays = number("KEEP_DAYS", "7", 0, 36_500);
             mostChanges = number("MAX_CHANGES_IN_MEMORY", "2000000", 1, 100_000_000);
+            String onOrOff = env.getOrDefault("COUNTS", "on");
+            if (!onOrOff.equals("on") && !onOrOff.equals("off")) throw new IllegalArgumentException("COUNTS is neither 'on' nor 'off': '" + onOrOff + "'");
+            counts = onOrOff.equals("on");
+            countsHistory = number("COUNTS_HISTORY_SECONDS", "3600", 0, 86_400);
         }
 
         private String need(String name) {
@@ -78,6 +89,7 @@ final class JobsCollector {
     private final Changes changes;
     private final CollectorMetrics metrics;
     private final StatusStream stream;
+    private final DataReceiver receiver; // of everything that MonALISA sends
     private final JobsWriter writer;
     private final Set<Thread> ours = ConcurrentHashMap.newKeySet(); // a death among these ends the program
     /** Two that run side by side are not to act in the same second. `-Dcollector.seed` fixes it for a test. */
@@ -89,9 +101,11 @@ final class JobsCollector {
         this.settings = settings;
         this.source = source;
         changes = new Changes(settings.mostChanges);
-        metrics = new CollectorMetrics(changes);
-        writer = new JobsWriter(changes, new JobStatusTable(settings.url, settings.user, settings.secret), metrics, settings.keepDays);
+        metrics = new CollectorMetrics(changes, settings.counts);
+        JobCounts counts = settings.counts ? new JobCounts(metrics, MOST_COUNTS) : null;
+        writer = new JobsWriter(changes, new JobStatusTable(settings.url, settings.user, settings.secret), metrics, settings.keepDays, counts);
         stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable, writer::lookFor);
+        receiver = counts == null ? stream : counts.before(stream);
     }
 
     public static void main(String[] args) throws IOException, InterruptedException {
@@ -105,7 +119,7 @@ final class JobsCollector {
     private static Source nobody() {
         return new Source() {
             @Override
-            public void start(lia.Monitor.monitor.DataReceiver receiver) {
+            public void start(DataReceiver receiver) {
                 Log.line("MONALISA_LOOKUP is 'none': subscribed to nothing, so it never becomes ready");
             }
 
@@ -143,7 +157,7 @@ final class JobsCollector {
         Runtime.getRuntime().addShutdownHook(new Thread(this::stop, "stop"));
         start("source", () -> {
             try {
-                source.start(stream);
+                source.start(receiver);
                 subscribed = true;
             } catch (Exception e) {
                 throw new IllegalStateException("the subscription has failed", e);

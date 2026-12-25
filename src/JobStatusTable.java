@@ -23,8 +23,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The table job_status_changes, over one connection, used by one thread and opened again whenever it breaks. A row is
- * added and never changed. There is one partition for each day (UTC), so that an old day is dropped whole, not deleted
+ * The table job_status_changes, over one connection, used by one thread and opened again whenever it breaks; what else
+ * that thread writes goes over it, too. A row is added and never changed. There is one partition for each day (UTC), so that an old day is dropped whole, not deleted
  * row by row: https://www.postgresql.org/docs/current/ddl-partitioning.html
  */
 final class JobStatusTable implements Closeable {
@@ -115,7 +115,7 @@ final class JobStatusTable implements Closeable {
      * A look into the catalog itself. `to_regclass` answers from the session's cache, which an advisory lock does not
      * refresh: after waiting for the other one, it still said that there is no table.
      */
-    private static boolean exists(Statement s, String table) throws SQLException {
+    static boolean exists(Statement s, String table) throws SQLException {
         return yes(s, "SELECT EXISTS (SELECT FROM pg_class WHERE relname = '" + table + "' AND relnamespace = current_schema()::regnamespace)");
     }
 
@@ -271,6 +271,40 @@ final class JobStatusTable implements Closeable {
             }
         } finally {
             busy = false;
+        }
+    }
+
+    /** What else the thread that writes the changes has to say over this connection. */
+    interface Work<T> {
+        T with(Connection db) throws SQLException;
+    }
+
+    <T> T use(Work<T> work) throws SQLException {
+        busy();
+        try {
+            open();
+            return work.with(db);
+        } finally {
+            if (db != null) asFound();
+            busy = false;
+        }
+    }
+
+    /**
+     * Back as the changes expect it, or broken for their next call to see. Never a new connection behind their back: the
+     * writer would not learn of a failover, and not write again what a replica may not have had.
+     */
+    private void asFound() {
+        try {
+            if (db.isClosed() || db.getAutoCommit()) return;
+            db.rollback();
+            db.setAutoCommit(true);
+        } catch (SQLException e) {
+            try {
+                db.close();
+            } catch (SQLException also) {
+                // it is gone either way
+            }
         }
     }
 
