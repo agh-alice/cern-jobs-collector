@@ -96,6 +96,8 @@ final class JobsWriter {
      * others are written, and that one is counted.
      */
     private void write(List<Changes.Change> batch, boolean first) throws SQLException {
+        // Many batches follow one another after a break, or in the search for a refused row: none of that is hanging.
+        Pulse.beat();
         table.prepare(batch);
         long began = System.nanoTime();
         try {

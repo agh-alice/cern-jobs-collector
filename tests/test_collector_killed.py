@@ -27,9 +27,10 @@ def test_collector_killed_in_the_middle_and_started_again_gives_the_same_table(i
 
     # While it was away, more happened. The history has the last 5,000, job and status apart; then what is new comes whole.
     second = collector_rig.Collector(image, empty, tmp_path, "second")
-    past = changes[9000:14000]
+    past = changes[8000:13000]  # 1,000 of them were written before
     second.send(half for c in past for half in c.halves())
-    second.tell(changes[14000:])
+    second.tell(changes[13000:])
     collector_rig.wait_rows(empty, changes, 30)
+    rig.wait_for(lambda: second.metrics()["rows_repeated_total"] == 1000, 10)
     assert second.total("changes_refused_total") == 0
     second.kill()
