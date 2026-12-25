@@ -5,7 +5,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 /**
  * Turns CERN's answers into the rows the collector would have written, to the last character: the
@@ -17,24 +19,37 @@ import java.util.Locale;
  * tests/test_rows.py compares the result with what the collector's own code writes.
  */
 final class Rows {
-    // Rows and flags in one statement. Jobs whose flag is set already, or that are gone, are left out. The first parameter
-    // has all the jobs, the others the columns of those that have a row.
+    // Rows and flags in one statement. Jobs that are gone are left out, and those whose JDL flag is set already. The first
+    // parameter has all the jobs, the others the columns of those that have a row.
     static final String JDL_FLAGS = "UPDATE job_info SET jdl_set = true WHERE job_id = ANY(?) AND jdl_set IS FALSE";
-    static final String TRACE_FLAGS = "UPDATE job_info SET trace_set = true WHERE job_id = ANY(?) AND trace_set IS FALSE";
+    /**
+     * A trace can be read again, so here the first two parameters are all the jobs and, for each, when the question was sent:
+     * the flag, and the note of that moment, unless a later question's answer is there already.
+     */
+    static final String TRACE_FLAGS = "UPDATE job_info j SET trace_set = true, trace_read_at = v.sent FROM unnest(?::bigint[], ?::timestamptz[]) v (job_id, sent) "
+            + "WHERE j.job_id = v.job_id AND (j.trace_read_at IS NULL OR j.trace_read_at < v.sent)";
     static final String JDLS = "WITH flagged AS (" + JDL_FLAGS + " RETURNING job_id) INSERT INTO mon_jdls (job_id, LPMJobTypeID, full_jdl) "
             + "SELECT v.* FROM unnest(?::bigint[], ?::text[], ?::text[]) v (job_id, type, jdl) JOIN flagged USING (job_id)";
     private static final String TRACE_COLUMNS = "job_id, aliEnCpuEfficiency, cpuTime, host, maxRSS, cpuEfficiency, finalTimestamp, masterJobID, pid, "
             + "requestedCPUs, requestedTTL, runningTimestamp, savingTimestamp, startedTimestamp, wallTime, maxVirt, site, lastStatusChangeTimestamp";
-    static final String TRACES = "WITH flagged AS (" + TRACE_FLAGS + " RETURNING job_id) INSERT INTO trace (" + TRACE_COLUMNS + ") "
+    /**
+     * A job that has run again has a row already. It is replaced, every column of it, by a trace whose last change of status
+     * is later; else it stays, and only the flags' note says that it was asked. Counts the rows written.
+     */
+    static final String TRACES = "WITH flagged AS (" + TRACE_FLAGS + " RETURNING j.job_id) INSERT INTO trace AS t (" + TRACE_COLUMNS + ") "
             + "SELECT v.* FROM unnest(?::bigint[], ?::numeric[], ?::numeric[], ?::text[], ?::bigint[], ?::text[], ?::bigint[], ?::bigint[], ?::bigint[], "
             + "?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::text[], ?::bigint[]) v (" + TRACE_COLUMNS + ") "
-            + "JOIN flagged USING (job_id) ON CONFLICT (job_id) DO NOTHING";
+            + "JOIN flagged USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
+            + Arrays.stream(TRACE_COLUMNS.split(", ")).skip(1).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
+            + " WHERE t.lastStatusChangeTimestamp IS NULL OR t.lastStatusChangeTimestamp < excluded.lastStatusChangeTimestamp";
     /**
      * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.
+     * The last parameter is when the question was sent: an answer to an earlier one replaces nothing.
      */
-    static final String STATUSES = "UPDATE job_info j SET status = v.status, job_submit_timestamp = coalesce(v.received, j.job_submit_timestamp, 0) "
-            + "FROM unnest(?::bigint[], ?::text[], ?::bigint[]) v (job_id, status, received) WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' "
+    static final String STATUSES = "UPDATE job_info j SET status = v.status, job_submit_timestamp = coalesce(v.received, j.job_submit_timestamp, 0), "
+            + "status_read_at = v.sent FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[]) v (job_id, status, received, sent) "
+            + "WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' AND (j.status_read_at IS NULL OR j.status_read_at < v.sent) "
             + "AND (j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0))";
 
     private final Path traces;

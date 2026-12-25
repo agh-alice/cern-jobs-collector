@@ -33,6 +33,9 @@ final class Work {
         final boolean backlog;
         final long since;
         final boolean wantsTrace;
+        final boolean reread; // has a trace, which is asked for once more, see Missing
+        private final boolean old; // one of those from before trace_read_at
+        private final long rank; // in its group of Best, the highest first: the number, or of the old ones the seconds without a report
         // volatile: read without the lock, when all jobs are passed
         volatile Kind next;
         volatile long due;
@@ -46,10 +49,13 @@ final class Work {
         volatile int goesOn;
         long usefulThen;
 
-        Job(long id, Missing missing, boolean backlog, long since, long due) {
+        Job(long id, Missing missing, boolean backlog, long since, long due, int seconds) {
             this.id = id;
             this.next = missing.first;
             this.wantsTrace = missing.wantsTrace;
+            this.reread = missing.reread;
+            this.old = missing.old();
+            this.rank = old ? seconds : id;
             this.backlog = backlog;
             this.since = since;
             this.due = due;
@@ -71,19 +77,39 @@ final class Work {
      * checked, because JAliEn lets anybody start any job again, whatever its state (TaskQueueUtils.resubmitJob). That is rare,
      * and shows: the job reports again. So they are asked about an hour after their last report, then after 2, 4, 8 hours
      * more; and from the beginning when they have reported again. 1% did, of 50,000 on 2026-12-23.
+     *
+     * Some have their trace, and it is read once more (reread): of those that have reported since it was asked for
+     * (trace_read_at), and have run again or reported late, first the status and then the trace, as of a job without one. And
+     * the rows from before that column was there, whose last report is long after their trace's end: these begin with the
+     * trace, and come behind all others, the longest silent first, because CERN keeps a trace for five days only.
      */
     static final class Missing {
         private final Kind first;
         private final boolean wantsTrace;
         private final long freshFor;
+        private final boolean reread;
         private final Map<Long, Job> jobs = new HashMap<>();
         private boolean known;
 
         /** @param freshFor seconds after which a job counts as backlog; 0: whatever the first look finds is backlog */
         Missing(Kind first, boolean wantsTrace, double freshFor) {
+            this(first, wantsTrace, freshFor, false);
+        }
+
+        private Missing(Kind first, boolean wantsTrace, double freshFor, boolean reread) {
             this.first = first;
             this.wantsTrace = wantsTrace;
             this.freshFor = Time.nanos(freshFor);
+            this.reread = reread;
+        }
+
+        /** Jobs that have their trace, which is asked for once more. */
+        static Missing reread(Kind first, double freshFor) {
+            return new Missing(first, true, freshFor, true);
+        }
+
+        boolean old() {
+            return reread && first == Kind.TRACE;
         }
 
         boolean onlyChecks() {
@@ -91,7 +117,10 @@ final class Work {
         }
     }
 
-    /** Of all jobs offered the first LINE: those that have just ended first, then new ones, then the rest; always the newest first. */
+    /**
+     * Of all jobs offered the first LINE: those that have just ended first, then new ones, then the rest, always the newest first;
+     * and last the old ones whose trace is read once more, the longest silent first.
+     */
     private static final class Best {
         private static final class Place {
             final long number; // of its own, because what it is made from can change meanwhile
@@ -107,8 +136,8 @@ final class Work {
 
         /** @param before what comes before all that: smaller first */
         void offer(Job job, Kind next, int before) {
-            long number = before * 3L + (job.backlog ? 2 : next == Kind.TRACE ? 0 : 1);
-            number = (number << 48) - job.id;
+            long number = before * 4L + (job.old ? 3 : job.backlog ? 2 : next == Kind.TRACE ? 0 : 1);
+            number = (number << 48) - job.rank;
             if (places.size() == LINE) {
                 if (number >= places.peek().number) return;
                 places.poll();
@@ -138,12 +167,14 @@ final class Work {
     /** A look at the database, begun at `began`, names this job, which has been waiting for so many seconds. */
     void found(Missing missing, long began, long id, int seconds) {
         Job job = missing.jobs.get(id);
-        long waited = Math.min(seconds, 86_400) * 1_000_000_000L;
+        long waited = Math.min(seconds, 5 * 86_400) * 1_000_000_000L; // no look goes further back
         long since = began - waited;
-        // Looks find a job only when it has been silent for five minutes: a later report is at least that much later.
-        boolean again = missing.onlyChecks() && job != null && since - job.since > Time.nanos(150);
+        // Looks find a job only when it has been silent for five minutes: a later report is at least that much later. (The
+        // seconds are whole ones, hence one more than half of that.) Then a check, or a second read of a trace, begins anew.
+        boolean again = (missing.onlyChecks() || missing.reread) && job != null && since - job.since > Time.nanos(150) + 1_000_000_000L;
         if (job == null || again || job.over && lost(job, began)) {
-            job = new Job(id, missing, missing.freshFor > 0 ? waited > missing.freshFor : !missing.known, since, missing.onlyChecks() ? since + Time.nanos(3600) : began);
+            boolean backlog = missing.old() || (missing.freshFor > 0 ? waited > missing.freshFor : !missing.known);
+            job = new Job(id, missing, backlog, since, missing.onlyChecks() ? since + Time.nanos(3600) : began, seconds);
             missing.jobs.put(id, job);
         }
         job.seen = began;
@@ -233,6 +264,13 @@ final class Work {
             dropped++;
         }
         return dropped;
+    }
+
+    /** Nothing more is asked about it, until it reports again or the next start. */
+    synchronized void giveUp(Job job) {
+        job.asked = false;
+        job.over = true;
+        job.tries = TRIES;
     }
 
     /** Its row is written. */
