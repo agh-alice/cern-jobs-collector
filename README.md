@@ -1,10 +1,11 @@
 # cern-jobs-collector
 
-Collects data about the jobs of the ALICE experiment at CERN, as they run on the Grid, into a PostgreSQL database. Two programs, one Helm chart, and two images: the fetcher's and the inherited collector's, and a small one for the new collector.
+Collects data about the jobs of the ALICE experiment at CERN, as they run on the Grid, into a PostgreSQL database. Three programs, one Helm chart, and two images: the fetcher's and the inherited collector's, and a small one for the new collector.
 
 | Program | Listens to or asks | Writes |
 |---|---|---|
-| **collector** | MonALISA, ALICE's monitoring system: events of the running jobs of all sites | one row per job: `job_info` |
+| **MLClient**, the inherited collector | MonALISA, ALICE's monitoring system: reports of the running jobs of all sites | one row per job: `job_info` |
+| **jobs-collector**, the new one | MonALISA: every change of status of every job | one row per change: `job_status_changes` |
 | **job details fetcher** | JAliEn, ALICE's Grid middleware: description (JDL), status and trace of each job | `mon_jdls`, `trace`, and the status in `job_info` |
 
 ```mermaid
@@ -19,7 +20,13 @@ flowchart LR
 
 ## Status
 
-**Being moved here from [datalake-v2](https://github.com/agh-alice/datalake-v2) since 2026-12-25.** The programs in operation are still built and deployed from there. The fetcher, its tests and the chart are complete; nothing has been released yet. The collector in operation is an older program, whose source is not here; a new one takes its place once it has shown that it misses nothing the old one sees ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)).
+Released, see the [tags](https://github.com/agh-alice/cern-jobs-collector/tags). It has come out of [datalake-v2](https://github.com/agh-alice/datalake-v2), which runs it.
+
+| | |
+|---|---|
+| job details fetcher | in operation since 2026-12-23 |
+| MLClient, the inherited collector | in operation; its source is not here, only its image |
+| `jobs-collector`, the new one | on trial beside it since 2026-12-25. It takes its place once it has shown that it misses nothing that matters ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)) |
 
 ## What you need
 
