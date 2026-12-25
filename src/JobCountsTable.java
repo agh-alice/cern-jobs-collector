@@ -56,7 +56,11 @@ final class JobCountsTable {
             if (!JobStatusTable.exists(s, TABLE)) {
                 db.setAutoCommit(false);
                 s.execute("SELECT pg_advisory_xact_lock(" + CREATING + ")");
-                if (!JobStatusTable.exists(s, TABLE)) for (String statement : statements()) s.execute(statement);
+                if (!JobStatusTable.exists(s, TABLE)) {
+                    // In one round trip: there are many, and this thread writes the changes, too.
+                    for (String statement : statements()) s.addBatch(statement);
+                    s.executeBatch();
+                }
                 db.commit();
                 db.setAutoCommit(true);
             }

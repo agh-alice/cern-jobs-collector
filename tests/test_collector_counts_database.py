@@ -198,7 +198,9 @@ def kubectl_that_asks(directory, db):
     program.chmod(0o755)
 
     def make(*arguments):
-        env = {"PATH": f"{directory}:{os.environ['PATH']}", "HOME": str(directory), "TMPDIR": str(directory)}
+        # nothing of our own environment that could name a cluster; PostgreSQL's programs may need the libraries' path
+        env = {name: os.environ[name] for name in ("LD_LIBRARY_PATH",) if name in os.environ}
+        env |= {"PATH": f"{directory}:{os.environ['PATH']}", "HOME": str(directory), "TMPDIR": str(directory)}
         command = ["make", "--no-print-directory", "counts", "NAMESPACE=jobs", "CONTEXT=ours", "DB_POD=db", *arguments]
         return subprocess.run(command, cwd=rig.REPO, env=env, capture_output=True, text=True, timeout=60)
 
