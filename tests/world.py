@@ -92,7 +92,7 @@ def _trace(rng: random.Random, job: Job, faster_start: int) -> str:
     t = faster_start
     host = "o'neill\\x" if job.trouble == "odd trace" else f"node{rng.randrange(500)}.site.example"
     lines = [
-        f"{t} [state     ]: Job {job.id} inserted from db.example [Master Job is {job.id - 5}]",
+        f"{t} [trace     ]: Job inserted by db.example [Masterjob is {job.id - 5}]",
         f"{t + 5} [state     ]: Job state transition from WAITING to ASSIGNED |=| procinfotime: {t + 5} site: ALICE::Made-Up::ARC",
         f"{t + 9} [trace     ]: Running JAliEn JobAgent /1.6.1-1 on {host}",
         f"{t + 9} [trace     ]: Job requested {rng.choice([1, 8])} CPU cores to run",
@@ -135,12 +135,13 @@ class Run:
     cpu: float = 400.0
     rss: int = 1000  # MB
     seen: bool = True  # False: it was never seen running: no host, no site, nothing it has used
+    ttl: int | None = 72000  # None: its trace does not say
 
 
 def trace_of(job_id: int, *runs: Run) -> str:
     """The trace of a job that has run these times, started again after every one but the last. CERN keeps one log for a job,
     and says between two runs that it was resubmitted (JAliEn, TaskQueueUtils.resubmitJob): the parser begins anew there."""
-    lines = [f"{runs[0].end - runs[0].wall - 100} [state     ]: Job {job_id} inserted from db.example [Master Job is {FIRST_ID - 5}]"]
+    lines = [f"{runs[0].end - runs[0].wall - 100} [trace     ]: Job inserted by db.example [Masterjob is {FIRST_ID - 5}]"]
     for i, run in enumerate(runs):
         t, end = run.end - run.wall - 60, run.end
         if i:
@@ -148,8 +149,9 @@ def trace_of(job_id: int, *runs: Run) -> str:
         lines += [
             f"{t} [state     ]: Job state transition from WAITING to ASSIGNED |=| procinfotime: {t} site: {run.site}",
             f"{t + 1} [trace     ]: Job requested 8 CPU cores to run",
-            f"{t + 1} [trace     ]: Job asks for a TTL of 72000 seconds",
         ]
+        if run.ttl:
+            lines.append(f"{t + 1} [trace     ]: Job asks for a TTL of {run.ttl} seconds")
         if run.seen:
             lines += [
                 f"{t + 1} [trace     ]: Running JAliEn JobAgent /1.6.1-1 on {run.host}",

@@ -33,7 +33,9 @@ connection, and go up in steps, each decided by what the one before has shown (s
   not count, and the next comes after 80 seconds, and later up to 10 minutes. A restart forgets who was given up. If one job spoils the answer about the status of 500, the others are
   asked about again at once, in parts, and that does not count either.
 - Rows are MLClient's to the last character, backslashes included: `tests/test_rows.py`
-  compares them with what MLClient's own code writes. Like MLClient, it sets the flag without
+  compares them with what MLClient's own code writes. Two columns of `trace` differ on purpose: MLClient leaves `requestedTTL`
+  and `masterJobID` at -1, and they are read from the log here. A row from before that is only confirmed keeps -1; the job's
+  description has both. Like MLClient, it sets the flag without
   a row when the database cannot take one (a job type longer than 255 characters). One difference, on
   purpose: a submit time of 0 replaces none that is there.
 

@@ -68,15 +68,18 @@ def fetching(image, key, stub, landing, tmp_path, faster=FASTER, name="fetcher")
 def test_a_job_that_has_run_again_gets_the_trace_of_its_last_run(image, key, landing, tmp_path):
     """Twice over. The last time with a run of which hardly anything is known: what the earlier ones used must not stay."""
     now = int(time.time())
-    first = world.Run(end=now - 7200, state="ERROR_E", host="first.example", site="ALICE::First::ARC", wall=1800, cpu=5000, rss=4000)
+    first = world.Run(end=now - 7200, state="ERROR_E", host="first.example", site="ALICE::First::ARC", wall=1800, cpu=5000, rss=4000, ttl=86400)
     second = world.Run(end=now - 3600, host="second.example", site="ALICE::Second::ARC", wall=600, cpu=1000, rss=2000)
-    third = world.Run(end=now - 1800, seen=False)
+    third = world.Run(end=now - 1800, seen=False, ttl=None)
     like_second, like_third = JOB + 1, JOB + 2  # jobs that have run like that only, and are read once
-    stub = rig.Stub(image, key, [world.ran(JOB, first), world.ran(like_second, second), world.ran(like_third, third)], tmp_path)
+    old_words = world.ran(like_second, second)  # about its master job: both spellings are read
+    old_words = dataclasses.replace(old_words, trace=old_words.trace.replace("Masterjob is", "Master Job is"))
+    stub = rig.Stub(image, key, [world.ran(JOB, first), old_words, world.ran(like_third, third)], tmp_path)
     record(landing, JOB, like_second, like_third)
     fetcher = fetching(image, key, stub, landing, tmp_path)
     rig.wait_for(lambda: all(trace(landing, job) for job in (JOB, like_second, like_third)), 60)
-    assert [trace(landing, JOB)[c] for c in ("host", "walltime", "maxrss")] == ["first.example", 1800, 4000 << 20]
+    assert [trace(landing, JOB)[c] for c in ("host", "walltime", "maxrss", "requestedttl")] == ["first.example", 1800, 4000 << 20, 86400]
+    assert trace(landing, JOB)["masterjobid"] == world.FIRST_ID - 5
     rig.wait_for(lambda: noted(landing, JOB) == (True, True, "ERROR_E"), 10)
 
     def all_but_its_number(job) -> dict:
@@ -86,13 +89,13 @@ def test_a_job_that_has_run_again_gets_the_trace_of_its_last_run(image, key, lan
     runs_again(stub, landing, world.ran(JOB, first, second))
     rig.wait_for(lambda: trace(landing, JOB)["host"] == "second.example", 60)
     assert all_but_its_number(JOB) == all_but_its_number(like_second)
-    assert [trace(landing, JOB)[c] for c in ("walltime", "maxrss", "cputime", "site")] == [600, 2000 << 20, 1000, "ALICE::Second::ARC"]
+    assert [trace(landing, JOB)[c] for c in ("walltime", "maxrss", "cputime", "site", "requestedttl")] == [600, 2000 << 20, 1000, "ALICE::Second::ARC", 72000]
     rig.wait_for(lambda: noted(landing, JOB) == (True, True, "DONE"), 10)
 
     runs_again(stub, landing, world.ran(JOB, first, second, third))
     rig.wait_for(lambda: trace(landing, JOB)["host"] is None, 60)
     assert all_but_its_number(JOB) == all_but_its_number(like_third)
-    assert [trace(landing, JOB)[c] for c in ("walltime", "maxrss", "site", "cpuefficiency")] == [-1, -1, None, None]
+    assert [trace(landing, JOB)[c] for c in ("walltime", "maxrss", "site", "cpuefficiency", "requestedttl")] == [-1, -1, None, None, -1]
     rig.wait_for(lambda: noted(landing, JOB) == (True, True, "DONE"), 10)
 
     time.sleep(3 * 600 / FASTER)

@@ -71,6 +71,8 @@ def test_the_two_columns_are_added_once_and_wait_for_nobody_for_long(server):
         assert landing.rows("SELECT status_read_at, trace_read_at FROM job_info") == [(None, None)]
         comments = "SELECT col_description('job_info'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname LIKE '%%_read_at' ORDER BY attnum"
         assert [bool(comment) for (comment,) in landing.rows(comments)] == [True, True]
+        of_trace = "SELECT col_description('trace'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attname IN ('requestedttl', 'masterjobid')"
+        assert [comment.endswith("-1: not known here; the job's description has it") for (comment,) in landing.rows(of_trace)] == [True, True]
         # they are there: nothing to add, and nothing to wait for
         reader = server.connect(landing.name)
         reader.autocommit = False

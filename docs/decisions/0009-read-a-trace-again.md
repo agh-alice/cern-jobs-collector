@@ -13,7 +13,7 @@
 | widen a look that runs every 5 seconds | no index may name `last_update`, which MLClient changes some 500 times a second: the look would read the whole table each time |
 | **note when the trace was read, and look for later reports** | |
 
-**Decision.** `job_info` gets `trace_read_at` and `status_read_at`, when the question was sent whose answer is in the row. A job with `trace_read_at` before `last_update` is, once silent again, asked about as one without a trace. A look of its own finds them every 10 minutes; it reads the whole table, as the measurement of completeness does. The row in `trace` is replaced as a whole by a trace whose last change of status is later, in the statement that moves `trace_read_at`. `trace_read_at` moves only when CERN has answered with a trace, so that it always says how old the row is.
+**Decision.** `job_info` gets `trace_read_at` and `status_read_at`, when the question was sent whose answer is in the row. A job with `trace_read_at` before `last_update` is, once silent again, asked about as one without a trace. A look of its own finds them every 10 minutes; it reads the whole table, as the measurement of completeness does. The row in `trace` is replaced as a whole by a trace whose last change of status is later, in the statement that moves `trace_read_at`. `trace_read_at` moves only when CERN has answered with a trace, so that it always says how old the row is. The JDL is not asked for again: it does not change when a job is started again (`origJdl` is written once, at submission).
 
 **Consequences**
 

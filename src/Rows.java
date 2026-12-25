@@ -7,11 +7,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Turns CERN's answers into the rows the collector would have written, to the last character: the
- * nightly ingest and the retention, which deletes, were built and tested on those. So the parsing is
+ * Turns CERN's answers into the rows the collector would have written, to the last character, but for two columns it leaves
+ * at -1 (UNREAD): the nightly ingest and the retention, which deletes, were built and tested on those. So the parsing is
  * the collector's (the library's JDL, the image's Trace). It then glues the values into the SQL, with an escaping
  * that leaves backslashes in the stored text; that is known and expected, and stored() does the same to a text. Here
  * they are parameters: any ALICE user writes these texts.
@@ -51,6 +53,16 @@ final class Rows {
             + "status_read_at = v.sent FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[]) v (job_id, status, received, sent) "
             + "WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' AND (j.status_read_at IS NULL OR j.status_read_at < v.sent) "
             + "AND (j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0))";
+
+    /**
+     * What the image's parser never finds: it throws the [trace ] lines away before it looks for the TTL, and looks for the
+     * master job in other words than CERN's. Read from the text, each line with the time it begins with, as they do not
+     * always arrive in order.
+     */
+    private static final Pattern UNREAD = Pattern.compile("(?m)^\\s*(\\d{1,12}) \\[(?:trace|state)\\s*\\]: (?:"
+            + ".*(The job has been resubmited|Job resubmitted \\(back to WAITING\\))"
+            + "|Job asks for a TTL of (\\d{1,18}) seconds"
+            + "|Job (?:\\d+ )?inserted .*\\[Master ?[Jj]ob is (\\d{1,18})\\])");
 
     private final Path traces;
 
@@ -120,9 +132,30 @@ final class Rows {
         if (t.getFinalTimestamp() <= 0) throw new Nothing("the trace has no end yet");
         // The collector's INSERT fails on a number like Infinity.
         if (!Float.isFinite(t.getAliEnCpuEfficiency()) || !Float.isFinite(t.getCpuTime())) return null;
+        long[] unread = unread(text);
+        long master = t.getMasterJobID() < 0 ? unread[1] : t.getMasterJobID();
+        long ttl = t.getRequestedTTL() < 0 ? unread[0] : t.getRequestedTTL();
         return new Object[] {job, number(t.getAliEnCpuEfficiency()), number(t.getCpuTime()), stored(t.getHost()), t.getMaxRSS(), stored(t.getCpuEfficiency()),
-            t.getFinalTimestamp(), t.getMasterJobID(), t.getPID(), (long) t.getNumCores(), t.getRequestedTTL(), t.getRunningTimestamp(),
+            t.getFinalTimestamp(), master, t.getPID(), (long) t.getNumCores(), ttl, t.getRunningTimestamp(),
             t.getSavingTimestamp(), t.getStartedTimestamp(), (long) t.getWallTime(), t.getMaxVirt(), stored(t.getSite()), t.getLastStatusChangeTimestamp()};
+    }
+
+    /** @return {the TTL that the last run asked for, the master job}, -1 for what the text does not say */
+    private static long[] unread(String text) {
+        long resubmitted = 0, asked = -1, ttl = -1, inserted = Long.MAX_VALUE, master = -1;
+        for (Matcher m = UNREAD.matcher(text); m.find();) {
+            long at = Long.parseLong(m.group(1));
+            if (m.group(2) != null) {
+                resubmitted = Math.max(resubmitted, at);
+            } else if (m.group(3) != null && at >= asked) {
+                asked = at;
+                ttl = Long.parseLong(m.group(3));
+            } else if (m.group(4) != null && at < inserted) {
+                inserted = at;
+                master = Long.parseLong(m.group(4));
+            }
+        }
+        return new long[] {asked >= resubmitted ? ttl : -1, master};
     }
 
     private static String number(float value) {

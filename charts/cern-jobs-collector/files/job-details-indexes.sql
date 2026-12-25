@@ -28,6 +28,11 @@ DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname = 'trace_read_at' AND NOT attisdropped) THEN
     SET LOCAL lock_timeout = '2s';
+    -- first those of trace, so that nothing waits for them while job_info is locked
+    COMMENT ON COLUMN trace.requestedTTL IS
+      'The time to live, in seconds, that the job asked for, in its last run. -1: not known here; the job''s description has it';
+    COMMENT ON COLUMN trace.masterJobID IS 'The job that this one is a part of. -1: not known here; the job''s description has it';
+    COMMENT ON COLUMN trace.wallTime IS 'Core-seconds, not elapsed time';
     ALTER TABLE job_info ADD COLUMN status_read_at timestamptz, ADD COLUMN trace_read_at timestamptz;
     COMMENT ON COLUMN job_info.status_read_at IS
       'When the job details fetcher sent the question whose answer gave status and job_submit_timestamp. A status that is confirmed is not written again. NULL: from before';

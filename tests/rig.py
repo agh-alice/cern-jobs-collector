@@ -267,6 +267,13 @@ def rows(landing) -> dict[str, dict[int, tuple]]:
     return found
 
 
+def but_for_what_we_read(ours: tuple, theirs: tuple) -> tuple:
+    """The collector's row of trace, as `rows` gives it, with our masterJobID and requestedTTL. Those two differ on purpose: its
+    parser never finds them in what CERN writes and leaves -1, ours reads them from the text (src/Rows.java)."""
+    assert (theirs[6], theirs[9]) == (-1, -1), theirs
+    return (*theirs[:6], ours[6], *theirs[7:9], ours[9], *theirs[10:])
+
+
 def collectors_own_rows(image: Image, key: Key, db: PostgresServer, jobs, work: Path) -> dict[str, dict[int, tuple]]:
     """The same jobs, given to the collector's own code, in a database of its own."""
     calm = [j for j in jobs if j.trouble != "hangup"]  # its client would try each of them six times, for 21 seconds
