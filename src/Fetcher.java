@@ -104,7 +104,7 @@ final class Fetcher {
         new Look(new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'" + silent),
     };
     private final Work work = new Work(looks[0].missing, looks[1].missing, looks[2].missing);
-    private final Brake brake = new Brake(number("MAX_REQUESTS_PER_SECOND"), Paths.get(need("STATE_DIR"), "stop"));
+    private final Brake brake = new Brake(number("MAX_REQUESTS_PER_SECOND"), mean(), Paths.get(need("STATE_DIR"), "stop"));
     private final Metrics metrics = new Metrics(brake);
     private final Writer writer;
     private final Rows rows = new Rows(Paths.get(need("STATE_DIR"), "traces"));
@@ -128,6 +128,12 @@ final class Fetcher {
     private double number(String name) {
         if (!need(name).matches("\\d+(\\.\\d+)?")) throw new IllegalArgumentException(name + " is not a number: '" + need(name) + "'");
         return Double.parseDouble(need(name));
+    }
+
+    /** The most requests a second on average over a day. Unset: as many as may be, or the most in a second if that is less. */
+    private double mean() {
+        String name = "MEAN_REQUESTS_PER_SECOND"; // the one setting that may be left out
+        return env.getOrDefault(name, "").isEmpty() ? Math.min(number("MAX_REQUESTS_PER_SECOND"), Brake.MOST_ON_AVERAGE) : number(name);
     }
 
     public static void main(String[] args) throws Exception {

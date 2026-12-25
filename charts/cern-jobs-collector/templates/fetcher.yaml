@@ -77,8 +77,9 @@ spec:
             - -c
             - |
               set -e; umask 077
-              # What a crash has left would still be there, and could fill it for good. A stop stays a stop.
-              find "$STATE_DIR" -mindepth 1 ! -name stop -delete
+              # What a crash has left would still be there, and could fill it for good. A stop stays a stop, and what is left of
+              # the allowance stays what it was: else every crash would begin with a full one.
+              find "$STATE_DIR" -mindepth 1 ! -name stop ! -name allowance -delete
               cp /grid/usercert.pem /grid/userkey.pem "$STATE_DIR/"
               printf '%s\n' "$PEM_PASSPHRASE" | java -Xmx2g \
                 -Dfile.encoding=UTF-8 \
@@ -90,10 +91,13 @@ spec:
                 Fetcher
           env:
             - {name: MAX_REQUESTS_PER_SECOND, value: {{ $f.maxRequestsPerSecond | quote }}}
+            {{- if hasKey $f "meanRequestsPerSecond" }}
+            - {name: MEAN_REQUESTS_PER_SECOND, value: {{ $f.meanRequestsPerSecond | quote }}}
+            {{- end }}
             - {name: MAX_CONNECTIONS, value: {{ $f.maxConnections | quote }}}
             - {name: JALIEN_SERVER, value: {{ $f.server | quote }}}
             - {name: METRICS_PORT, value: "9404"}
-            # Traces on their way to the parser; and the brake: a file named `stop`.
+            # Traces on their way to the parser; the brake, a file named `stop`; and what is left of the allowance.
             - {name: STATE_DIR, value: /run/fetcher}
             - {name: X509_USER_CERT, value: /run/fetcher/usercert.pem}
             - {name: X509_USER_KEY, value: /run/fetcher/userkey.pem}
@@ -198,19 +202,40 @@ spec:
               has ended. Jobs that are silent and still run do not count. So more jobs arrive or
               end than the fetcher may ask about: compare
               job_details_allowed_requests_per_second, the limit in force, with twice the number
-              of new jobs a second. If the brake has lowered it, JobDetailsSlowedDown says so.
+              of new jobs a second. If the brake has lowered it, JobDetailsSlowedDown says so; if
+              what was saved up for peaks is used, JobDetailsAllowanceSpent.
               After a day the details are lost.
             runbook_url: {{ $runbook }}
+        # Against the ceiling, not the limit: with the allowance used up it is meant to be slower than the limit.
         - alert: JobDetailsSlowedDown
-          expr: job_details_allowed_requests_per_second{{ $sel }} < 0.5 * job_details_limit_requests_per_second{{ $sel }}
+          expr: >-
+            job_details_allowed_requests_per_second{{ $sel }}
+            < 0.5 * (job_details_ceiling_requests_per_second{{ $sel }} or job_details_limit_requests_per_second{{ $sel }})
           for: 30m
           labels: {severity: warning}
           annotations:
             summary: The job details fetcher has run at less than half its speed for half an hour
             description: >-
               CERN answers slowly or with errors, or somebody has stopped it (a file
-              `stop`), or it has no database. Its log says which. Do not raise the
+              `stop`), or it has no database, or it cannot write what is left of its
+              allowance. Its log says which. Do not raise the
               limit; if CERN is the reason, ask there.
+            runbook_url: {{ $runbook }}
+        # Empty is: less than a minute of the mean. Without an allowance the metric says NaN, which is below nothing.
+        - alert: JobDetailsAllowanceSpent
+          expr: >-
+            job_details_allowance_requests{{ $sel }} < 60 * job_details_mean_limit_requests_per_second{{ $sel }}
+            and on (namespace, job) sum by (namespace, job) (job_details_jobs_waiting{{ $sel }}) > 1000
+          for: 2h
+          labels: {severity: warning}
+          annotations:
+            summary: The job details fetcher cannot keep up within what it is allowed
+            description: >-
+              For two hours jobs have waited and nothing has been left of what may be asked above the
+              mean over a day, so it asks only what fills that again. More jobs arrive or end than the
+              mean allows, or it is still working off an outage. Jobs that have just ended go first;
+              after a day the details of those still waiting are lost. The limits do not go up without
+              a word with CERN.
             runbook_url: {{ $runbook }}
         - alert: JobDetailsWithoutStatus
           expr: increase(job_details_status_jobs_total{{ $sel | replace "}" ", listed=\"false\"}" }}[1h]) > ignoring (listed) (100 + 0.2 * increase(job_details_status_jobs_total{{ $sel | replace "}" ", listed=\"true\"}" }}[1h]))

@@ -40,9 +40,28 @@ tests:
   - it: takes the most CERN has been told of
     set: {fetcher.maxRequestsPerSecond: 120, fetcher.maxConnections: 8}
     asserts: [{notFailedTemplate: {}}]
-  - it: refuses more requests than CERN has been told of
-    set: {fetcher.maxRequestsPerSecond: 121}
+  - it: refuses more requests in a second than the program may make
+    set: {fetcher.maxRequestsPerSecond: 201}
     asserts: [{failedTemplate: {errorPattern: "maxRequestsPerSecond.*maximum"}}]
+  - it: takes the most in a second, with the most on average
+    set: {fetcher.maxRequestsPerSecond: 200, fetcher.meanRequestsPerSecond: 120, fetcher.maxConnections: 8}
+    asserts: [{notFailedTemplate: {}}]
+  - it: refuses a higher mean than CERN has been told of
+    set: {fetcher.maxRequestsPerSecond: 200, fetcher.meanRequestsPerSecond: 121}
+    asserts: [{failedTemplate: {errorPattern: "meanRequestsPerSecond.*maximum"}}]
+  - it: refuses a mean above the most in a second
+    set: {fetcher.maxRequestsPerSecond: 50, fetcher.meanRequestsPerSecond: 60}
+    asserts: [{failedTemplate: {errorPattern: meanRequestsPerSecond is above}}]
+  - it: refuses a mean that Helm and Java read differently
+    set: {fetcher.meanRequestsPerSecond: "100 "}
+    asserts: [{failedTemplate: {errorPattern: "meanRequestsPerSecond.*want number"}}]
+  - it: counts a mean of 0 as nobody asking
+    set: {fetcher.meanRequestsPerSecond: 0}
+    asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]
+  # the way back to the loops, and to nobody asking, must not stumble over a mean that is left in the values
+  - it: lets the most be 0 beside a mean
+    set: {mlclient.detailLoops: true, fetcher.maxRequestsPerSecond: 0, fetcher.meanRequestsPerSecond: 120}
+    asserts: [{notFailedTemplate: {}}]
   - it: refuses more connections than CERN has been told of
     set: {fetcher.maxConnections: 9}
     asserts: [{failedTemplate: {errorPattern: "maxConnections.*maximum"}}]

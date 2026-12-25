@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "A name nobody knows is a mistake, not a setting. Helm templates read the text \"500 \" as 0, and \"false\" as true: hence the types. The maxima are what CERN has been told of: ask first, then change them here, in src/Brake.java and in Jalien.java.",
+  "description": "A name nobody knows is a mistake, not a setting. Helm templates read the text \"500 \" as 0, and \"false\" as true: hence the types. The maxima rest on what CERN has been told of, 8 connections and 120 requests a second, which we read as a mean over a day with peaks of up to 200 (docs/decisions/0008). Ask before raising them, then change them here, in src/Brake.java and in Jalien.java. That the mean is not above the most in a second, templates/guards.yaml checks: a schema cannot.",
   "type": "object",
   "additionalProperties": false,
   "definitions": {
@@ -100,7 +100,8 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "fullnameOverride": {"type": "string"},
-        "maxRequestsPerSecond": {"type": "number", "minimum": 0, "maximum": 120},
+        "maxRequestsPerSecond": {"type": "number", "minimum": 0, "maximum": 200},
+        "meanRequestsPerSecond": {"type": "number", "minimum": 0, "maximum": 120},
         "maxConnections": {"type": "integer", "minimum": 0, "maximum": 8},
         "nobodyAsks": {"type": "boolean"},
         "server": {"type": "string", "pattern": "^[^:\\s]+:[0-9]+$"},

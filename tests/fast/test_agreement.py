@@ -58,11 +58,11 @@ def test_the_tables_were_read_from_the_image_ours_is_made_of():
 
 
 def test_the_program_and_the_schema_have_the_same_ceilings():
-    """The most CERN has been told of."""
+    """The most the programs may ask: in a second, on average over a day, and over how many connections."""
     source = "".join((REPO / "src" / f).read_text() for f in ("Brake.java", "Jalien.java"))
-    assert re.findall(r"int MOST_\w+ = (\d+);", source) == ["120", "8"]
+    assert re.findall(r"int MOST_\w+ = (\d+);", source) == ["200", "120", "8"]
     fetcher = json.loads((CHART / "values.schema.json").read_text())["properties"]["fetcher"]["properties"]
-    assert [fetcher[k]["maximum"] for k in ("maxRequestsPerSecond", "maxConnections")] == [120, 8]
+    assert [fetcher[k]["maximum"] for k in ("maxRequestsPerSecond", "meanRequestsPerSecond", "maxConnections")] == [200, 120, 8]
 
 
 def test_the_tests_take_the_programs_that_the_repository_has():

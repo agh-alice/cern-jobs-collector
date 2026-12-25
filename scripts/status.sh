@@ -104,7 +104,11 @@ if [ -n "${deployments[fetcher]-}" ]; then
   page=$(metrics fetcher "deployment/${deployments[fetcher]}")
   limit=$(value job_details_limit_requests_per_second)
   allowed=$(value job_details_allowed_requests_per_second)
+  # A version that knows no mean over a day has neither: its ceiling is its limit.
+  mean=$(value job_details_mean_limit_requests_per_second 2>/dev/null) || mean=$limit
+  ceiling=$(value job_details_ceiling_requests_per_second 2>/dev/null) || ceiling=$limit
   echo "${deployments[fetcher]}: may ask $allowed times a second of at most $limit"
+  if above "$limit" "$mean"; then echo "  on average over a day at most $mean: $(value job_details_allowance_requests) left of what may go above that"; fi
   for kind in jdl status trace; do
     waiting=$(value "job_details_jobs_waiting{kind=\"$kind\",backlog=\"false\"}")
     backlog=$(value "job_details_jobs_waiting{kind=\"$kind\",backlog=\"true\"}")
@@ -116,7 +120,7 @@ if [ -n "${deployments[fetcher]-}" ]; then
   brake=$(kube exec "deployment/${deployments[fetcher]}" --container=fetcher -- sh -c 'if [ -e "$STATE_DIR/stop" ]; then echo stopped; else echo free; fi')
   if [ "$brake" = stopped ]; then
     problem "somebody has stopped the fetcher: make fetcher-go"
-  elif above "$limit" 0 && above "$(awk -v l="$limit" 'BEGIN {print l / 2}')" "$allowed"; then
+  elif above "$limit" 0 && above "$(awk -v c="$ceiling" 'BEGIN {print c / 2}')" "$allowed"; then
     problem "the fetcher runs at less than half its speed. It has started a minute ago, or CERN is slow or failing, or the database is away: its log says which"
   fi
 fi

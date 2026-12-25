@@ -174,6 +174,27 @@ def test_status_fails_when_something_is_not_well(tmp_path, trouble, says):
     assert result.returncode == 2 and "NOT WELL" in result.stdout and says in result.stdout, result.stdout + result.stderr
 
 
+def with_an_allowance(tmp_path, allowed, ceiling, left) -> Cluster:
+    """200 in a second and 60 on average: with the allowance used up it asks 50."""
+    cluster = Cluster(tmp_path)
+    page = PAGE.format(allowed=allowed, trace=300).replace("limit_requests_per_second 120", "limit_requests_per_second 200")
+    (tmp_path / "page").write_text(
+        f"{page}job_details_mean_limit_requests_per_second 60\njob_details_ceiling_requests_per_second {ceiling}\njob_details_allowance_requests {left}\n"
+    )
+    return cluster
+
+
+def test_status_does_not_take_a_spent_allowance_for_a_slow_down(tmp_path):
+    result = with_an_allowance(tmp_path, allowed=50, ceiling=50, left=0).make("status", *HERE)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "may ask 50 times a second of at most 200" in result.stdout and "on average over a day at most 60: 0 left" in result.stdout, result.stdout
+
+
+def test_status_sees_a_slow_down_below_what_a_spent_allowance_leaves(tmp_path):
+    result = with_an_allowance(tmp_path, allowed=20, ceiling=50, left=0).make("status", *HERE)
+    assert result.returncode == 2 and "less than half its speed" in result.stdout, result.stdout + result.stderr
+
+
 def test_status_does_not_take_a_missing_number_for_a_good_one(tmp_path):
     lines = PAGE.format(allowed=120, trace=300).splitlines()
     for missing in lines:

@@ -172,3 +172,62 @@ tests:
         alertname: JobDetailsNotMeasured
         exp_alerts:
           - exp_labels: {severity: warning, namespace: jobs}
+  # 200 in a second and 60 on average: with the allowance used up it asks 50, and that is as it should be
+  - name: an-empty-allowance-is-no-slow-down
+    interval: 1m
+    input_series:
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x200'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '50x200'}
+      - {series: 'job_details_allowed_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '50x200'}
+    alert_rule_test:
+      - {eval_time: 100m, alertname: JobDetailsSlowedDown, exp_alerts: []}
+  - name: slowed-down-with-an-empty-allowance-still-counts
+    interval: 1m
+    input_series:
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x120'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '50x120'}
+      - {series: 'job_details_allowed_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '50x10 20x110'}
+    alert_rule_test:
+      - {eval_time: 35m, alertname: JobDetailsSlowedDown, exp_alerts: []}
+      - eval_time: 60m
+        alertname: JobDetailsSlowedDown
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: jobs, job: job-details-fetcher}
+  - name: the-allowance-is-spent-for-hours-and-jobs-wait
+    interval: 1m
+    input_series:
+      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: '1000000x20 0x200'}
+      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '50000x220'}
+    alert_rule_test:
+      - {eval_time: 2h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
+      - eval_time: 3h
+        alertname: JobDetailsAllowanceSpent
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: jobs, job: job-details-fetcher}
+  - name: spent-for-an-hour-is-nothing
+    interval: 1m
+    input_series:
+      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: '0x60 500000x60 0x60'}
+      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x180'}
+      - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '50000x180'}
+    alert_rule_test:
+      - {eval_time: 1h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
+      - {eval_time: 150m, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
+      - {eval_time: 3h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
+  - name: spent-and-hardly-anything-waits
+    interval: 1m
+    input_series:
+      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: '0x220'}
+      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '800x220'}
+    alert_rule_test:
+      - {eval_time: 3h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
+  - name: without-an-allowance-jobs-may-wait
+    interval: 1m
+    input_series:
+      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: 'NaN+0x220'}
+      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '50000x220'}
+    alert_rule_test:
+      - {eval_time: 3h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
