@@ -266,5 +266,32 @@ spec:
               form of the answers has changed, or details appear later than an hour
               after a job has ended. A restart of the fetcher tries them all again.
             runbook_url: {{ $runbook }}
+        # How complete its work is, by the rows. Too few jobs say little, and a share that is not a number says nothing.
+        - alert: JobDetailsIncomplete
+          expr: >-
+            min by (what) (job_details_recent_share{{ $sel }}) < 0.95
+            and on () max(job_details_recent_jobs{{ $sel }}) > 100
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: More than 5% of the jobs of the last hour lack a detail, {{`{{ $labels.what }}`}}
+            description: >-
+              Of the jobs whose last report is 7 to 60 minutes old, fewer than 95 in 100 have it: jdl (their
+              description), status, submitted (their submit time) or trace_of_ended (their trace, of those that have
+              ended). A job is asked about for a day after its last report, then the detail is lost. The fetcher's log
+              says which questions fail; JobDetailsLate fires if there are more jobs than it may ask about.
+            runbook_url: {{ $runbook }}
+        # A fetcher that has just started has not measured yet, and says 0: that takes it a minute, not 15.
+        - alert: JobDetailsNotMeasured
+          expr: max by (namespace) (time() - job_details_recent_timestamp_seconds{{ $sel }}) > 3600
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: Nobody knows how complete the job details are
+            description: >-
+              The fetcher has not measured it for an hour, or not once since it started: the measurement takes more than
+              30 seconds or fails, or another fetcher is the one at work. Its log says which. JobDetailsIncomplete goes by
+              the last numbers, however old they are.
+            runbook_url: {{ $runbook }}
 {{- end }}
 {{- end }}
