@@ -32,12 +32,8 @@ The metrics are `jobs_collector_*`, on port 9405, with `/healthz` (its threads t
 
 ## In datalake-v2
 
-**On trial since 2026-12-25, beside MLClient.** Since about 07:00 UTC of that day it runs from the released chart, version 0.2.0 with the image `0.2.0-collector`, still applied by hand and not by Argo CD: the label `trial-of` says so. What was measured is in [metrics.md](../metrics.md) and in [architecture.md](../architecture.md).
+**On trial since 2026-12-25, beside MLClient,** and since 11:36 UTC of that day from the chart like the other two programs: Argo CD owns it, Prometheus scrapes it, and the alerts above are on. It was applied by hand before; taking it over restarted nothing. What was measured is in [metrics.md](../metrics.md) and in [architecture.md](../architecture.md).
 
-**The takeover** is a change in datalake-v2: `cern-jobs-collector.collector.enabled` in `envs/prod/orchestration/values.yaml`, with its twin `collector.enabled` in `envs/prod/storage/values.yaml`, which lets it into the database.
-
-- **Nothing should restart.** The trial has the names, the selector and the pod template that the chart renders there. Argo CD finds the objects and makes them its own.
-- What changes: Argo CD puts back what is changed by hand from then on, and the alerts above and the scraping by Prometheus begin. The trial has neither, because whoever applied it may not create them.
-- What is left of the trial and has to be removed by hand afterwards: the ConfigMap `jobs-collector-classes`, the label `trial-of`, and the network policy `landing-from-jobs-collector` in `datalake-storage`. The order and the commands: [its page there](https://github.com/agh-alice/datalake-v2/blob/main/docs/runbooks/mlclient.md).
+It has two switches, changed together: `cern-jobs-collector.collector.enabled` in `envs/prod/orchestration/values.yaml`, and `collector.enabled` in `envs/prod/storage/values.yaml`, which lets it into the database. Its image is named by its digest under `cern-jobs-collector.collector.image`, apart from the other two programs', so a new one does not restart them. Argo CD puts back what is changed by hand.
 
 MLClient stays on. The fetcher takes its work from `job_info`, which only MLClient writes.
