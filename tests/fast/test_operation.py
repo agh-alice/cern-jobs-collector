@@ -69,7 +69,7 @@ class Cluster:
             # name|when it is deleted|why it waits|ready|restarts, of the new collector; `states` for the ones that do not just run
             "*'get pods '*deletionTimestamp*": f"printf '%s\\n' {' '.join(shlex.quote(pod + '|' + (states or {}).get(pod, '||true|0')) for pod in pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
-            "*' psql '*": f'sql=$(cat); case "$sql" in *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
+            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
             "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
             "*' curl '*/metrics": f"cat {tmp_path}/page",
             # what the scripts let a pod do, with the directory of the test as its own
@@ -87,7 +87,7 @@ class Cluster:
         return [c for c in self.kubectl.calls if " rollout " in c or "touch" in c or "rm -f" in c or " patch " in c]
 
 
-READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher")]
+READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher"), ("counts",)]
 CHANGING = [("fetcher-stop",), ("fetcher-go",), ("fetcher-restart",), ("mlclient-restart",)]
 
 
@@ -301,6 +301,29 @@ def test_the_database_can_be_asked_in_its_own_pod(tmp_path):
     result = cluster.make("verify", *HERE, "DB_POD=db-1", "DB_NAMESPACE=databases", "DB_NAME=jobs")
     assert result.returncode == 0, result.stderr
     assert any("exec --stdin --namespace=databases db-1 --container=postgres -- " in c and "--dbname=jobs" in c for c in cluster.kubectl.calls)
+
+
+def test_counts_puts_nothing_but_the_csv_on_standard_output_and_hands_the_settings_to_psql_as_variables(tmp_path):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("counts", *HERE, "SINCE=2026-12-01 12:00", "SITE=*", "RESOLUTION=1h")
+    assert result.returncode == 0 and result.stdout == "at,site,running_jobs\n" and "Cluster https://cluster.example:6443" in result.stderr, result.stderr
+    (asked,) = [c for c in cluster.kubectl.calls if "psql" in c]
+    assert "default_transaction_read_only=on" in asked and "statement_timeout=120s" in asked
+    assert asked.endswith(" --set=counts=job_counts_hourly --set=back=7 days --set=since=2026-12-01 12:00 --set=until= --set=site=* --file=-"), asked
+
+
+@pytest.mark.parametrize("resolution, relation", [((), "job_counts"), (("RESOLUTION=2m",), "job_counts"), (("RESOLUTION=1d",), "job_counts_daily")])
+def test_counts_are_those_of_all_jobs_unless_told_otherwise(tmp_path, resolution, relation):
+    cluster = Cluster(tmp_path)
+    assert cluster.make("counts", *HERE, *resolution, SITE="somebody's", SINCE="of the environment").returncode == 0
+    (asked,) = [c for c in cluster.kubectl.calls if "psql" in c]
+    assert f"--set=counts={relation} " in asked and asked.endswith("--set=since= --set=until= --set=site=(all jobs) --file=-"), asked
+
+
+def test_counts_refuses_another_resolution_before_it_asks_anything(tmp_path):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("counts", *HERE, "RESOLUTION=5m")
+    assert result.returncode == 2 and "RESOLUTION= is 2m, 1h or 1d" in result.stderr and cluster.kubectl.calls == []
 
 
 def test_verify_says_how_complete_the_jobs_are(tmp_path):
