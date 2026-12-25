@@ -64,9 +64,11 @@ memory and host. It shows by the job's reports.
   late, the row stays. This writes rows of jobs older than a day: if the database fails over or is restored before the next
   nightly has read them, run that one with `INGEST_REREAD_SINCE` six days back.
 
-The pod adds the two columns before the fetcher starts (`files/job-details-indexes.sql`). It waits 2 seconds for the lock on
-`job_info`; while somebody holds the table for longer, as the nightly may, that container fails and Kubernetes starts it
-again. **The image needs the chart of the same release:** without the columns the fetcher writes nothing.
+The pod adds the two columns before the fetcher starts (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole
+table, and everybody queues behind it while it waits, so it waits 2 seconds, at most five times, 10 seconds apart. Held for
+good, the container `indexes` fails and says who holds the table (`kubectl logs ... -c indexes`), and Kubernetes starts it
+again, after a growing pause. When the columns are there, no lock is taken. **The image needs the chart of the same
+release:** without the columns the fetcher writes nothing.
 
 ## 2. The limits
 
