@@ -34,6 +34,15 @@ final class Fetcher {
     private static final String LAST_DAY = "last_update > now() - '1 day'::interval";
     /** Running jobs mostly report every two minutes. */
     private static final double SILENT = 300;
+    /**
+     * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them, of 1, has each detail. `make verify`
+     * asks the same (scripts/sql/complete.sql), and tests/test_completeness.py holds the two together. A job without a status or a
+     * submit time lacks it: an avg would leave a NULL out, and say nearly 100% where most have none. Only a job that has its trace,
+     * or whose status says so, has ended.
+     */
+    private static final String RECENT = "SELECT count(*), avg(jdl_set::int), avg((status IS NOT NULL)::int), avg((coalesce(job_submit_timestamp, 0) > 0)::int), "
+            + "avg(trace_set::int) FILTER (WHERE trace_set OR status NOT IN ('WAITING', 'ASSIGNED', 'STARTED', 'RUNNING', 'SAVING')) "
+            + "FROM job_info WHERE last_update BETWEEN now() - interval '60 minutes' AND now() - interval '7 minutes'";
 
     /**
      * How long, in seconds, a confirmation that no other fetcher is at work counts. The one that has it stops by its own
@@ -142,6 +151,7 @@ final class Fetcher {
         metrics.serve(Integer.parseInt(need("METRICS_PORT")));
         start("hold", () -> hold(new Landing(url, login, 10)));
         start("look", () -> look(new Landing(url, login, 90)));
+        start("measure", () -> measure(new Landing(url, login, 40)));
         start("write", writer::run);
         start("watch", () -> Jalien.watch(brake));
         for (int i = 0; i < connections && brake.limit() > 0; i++) start("fetch-" + i, () -> fetch(new Jalien(server, brake, metrics)));
@@ -224,6 +234,26 @@ final class Fetcher {
             Log.line("a look at the database failed, %s: %s", look.query, e.getMessage());
         }
         look.done(began, well);
+    }
+
+    /**
+     * How complete the recent jobs are, by the rows and not by what this program remembers. last_update has no index, and is
+     * not to get one, so this reads the whole table: every ten minutes, at most 30 seconds, and in a thread and over a
+     * connection of its own, so that no look waits for it. One that fails is tried again ten minutes later, not sooner.
+     */
+    private void measure(Landing db) throws InterruptedException {
+        for (long next = System.nanoTime();; Pulse.sleep(Time.nanos(5))) {
+            if (!brake.leased() || System.nanoTime() - next < 0) continue;
+            next = System.nanoTime() + Time.nanos(600);
+            try {
+                metrics.measured(db.row(RECENT, 30));
+            } catch (SQLException e) {
+                metrics.lookFailed();
+                Log.line("a look at the database failed, %s: %s", RECENT, e.getMessage());
+            } finally {
+                db.close(); // ten minutes later it could be dead without anybody having noticed
+            }
+        }
     }
 
     /** One connection to CERN: take a question, ask it, hand the answer to the writer. */

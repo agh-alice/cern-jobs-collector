@@ -93,6 +93,26 @@ final class Landing implements Closeable {
         db.setAutoCommit(true);
     }
 
+    /** The one row of a query of numbers, which may take `seconds`; NaN where it says NULL. */
+    double[] row(String query, double seconds) throws SQLException {
+        double[] row;
+        open().setAutoCommit(false); // SET LOCAL holds until the end of a transaction
+        try (Statement s = db.createStatement()) {
+            s.execute("SET LOCAL statement_timeout = " + Time.steady(seconds) / 1_000_000);
+            try (ResultSet r = s.executeQuery(query)) {
+                r.next();
+                row = new double[r.getMetaData().getColumnCount()];
+                for (int i = 0; i < row.length; i++) {
+                    double value = r.getDouble(i + 1);
+                    row[i] = r.wasNull() ? Double.NaN : value;
+                }
+            }
+            db.commit();
+        }
+        db.setAutoCommit(true);
+        return row;
+    }
+
     /** @param allowed asked before every statement and every repetition; when it says no, that one is Dropped */
     void writeWhile(BooleanSupplier allowed) {
         this.allowed = allowed;
