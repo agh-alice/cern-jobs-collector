@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Releases the commit that is checked out: image and chart into the registry, then the tag on GitHub. The tag comes last:
-# if something fails on the way, the same command can simply be given again.
+# if something fails on the way, the same command can simply be given again. What is there already with the same content is
+# left as it is.
 #
 #   VERSION=1.2.3 IMAGE=... REPOSITORY=... CHART_REPOSITORY=oci://... CONFIRM=yes scripts/release.sh
 #
@@ -36,5 +37,6 @@ scripts/build.sh
 scripts/push.sh
 helm package "$chart" --destination build
 scripts/chart-push.sh "build/cern-jobs-collector-$VERSION.tgz"
-git tag --annotate --message "Release $VERSION" "v$VERSION"
+# There already when an earlier try could not push it. On another commit it is a mistake, and git says so.
+[ "$(git rev-parse --quiet --verify "refs/tags/v$VERSION^{commit}")" = "$commit" ] || git tag --annotate --message "Release $VERSION" "v$VERSION"
 git push origin "refs/tags/v$VERSION"
