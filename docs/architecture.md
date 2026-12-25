@@ -10,7 +10,7 @@ They share nothing but the database. Either can be stopped, restarted or replace
 
 ## The new collector
 
-It is to take the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)) and is not doing so yet: `collector.enabled` is off, and nothing reads its table.
+It is to take the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). It is on trial beside it since 2026-12-25; `collector.enabled` is off unless someone turns it on, and nothing loads its table further yet.
 
 **What it does.** CERN's central service reports every change of status of every ALICE job to MonALISA ([decision 6](decisions/0006-job-numbers-from-the-status-stream.md)). The program subscribes to that and adds each change as one row to `job_status_changes`. A row is never updated.
 
@@ -35,6 +35,8 @@ flowchart LR
 | **The library's settings file is written once, with the subscription in it** | the library watches the file, and when it changes it drops every subscription that is not in it |
 
 **The table.** One partition a day (UTC), made before it is needed and attached, so that nobody who reads or writes is held up; old days are dropped whole ([PostgreSQL on partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html)). `seq` is for whoever loads the rows further: it has gaps, and with two writers a smaller number can become visible after a larger one, so whoever reads by it looks back a minute.
+
+**What it takes.** Measured live on 2026-12-25: 40 to 60 changes a second in that night, so 4 to 5 million rows a day, at 170 bytes a row with both indexes; 130 to 220 MB of Java heap. Measured without a network, with the chart's heap (70% of 1 GiB): 2,000,000 changes that wait for the database take about 200 MiB of it and the whole process at most 605 MiB, or 661 MiB while it writes them, which took 107 s. So `MAX_CHANGES_IN_MEMORY` of 2,000,000 fits into the pod's 1 GiB.
 
 **In the program.** `JobsCollector` puts the parts together and watches for silence. `StatusStream` takes the library's results, `Changes` is what waits, `JobsWriter` writes it with `JobStatusTable`, `CollectorMetrics` reports. Only `MonalisaSource` touches the library's client, and no test starts it: the tests give results through the same interface, `Source`.
 

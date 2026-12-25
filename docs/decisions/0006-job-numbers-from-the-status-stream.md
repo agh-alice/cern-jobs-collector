@@ -1,6 +1,6 @@
 # 6. The source of job numbers is the status stream
 
-2026-12-25, proposed.
+2026-12-25, accepted, on trial since 2026-12-25.
 
 **Situation.** [Decision 4](0004-replace-the-inherited-collector.md) wants a program of our own and left open what it subscribes to. The inherited collector subscribes to one measurement, `instant_cpu_usage`: a job that never sends it does not exist for us. CERN's central service reports every change of status of every job to MonALISA (`TaskQueueUtils.sendJobStatusToML` in JAliEn 2.1.5): cluster `TaskQueue_Jobs_ALICE`, values `jobID` and `statusID`, node = host of the job or `NO_SITE`.
 
@@ -12,6 +12,13 @@
 - The history comes in halves, `jobID` and `statusID` in results of their own with the same time and node. In one history, 18 of 4,975 pairs of time and node held several jobs, so which status is whose cannot be told there.
 - The library drops, when its settings file changes, every subscription that is not listed in it (`Main.notifyAppConfigChanged`). When the connection to a proxy breaks, it takes another by itself (18 s in the one case seen).
 
+**The new collector live, 2026-12-25.**
+
+- Does the stream name every job? Of 4,354 jobs whose last change, by CERN's own trace fetched later over another way, fell into a recording of 15 minutes, the stream named 4,354; the times agree within 1 s for 99% of them.
+- The inherited collector, looked at half an hour later, has 99.92% of the jobs that ran (5,992 of 5,997).
+- The database was out of reach for 23 minutes from the program's first start. It kept 87,713 changes and had all of them written within ten seconds once the database was there. A second one, started later, had 27,020; every one was in the table already.
+- Both were killed at once (`--grace-period=0 --force`) and were ready again after 42 and 47 s. An independent listener heard 8,888 changes in the 190 s around it; the table has exactly the same 8,888.
+
 **Decision.** The new collector listens to the status stream and keeps every change. Two of it run side by side. Halves are joined only where nothing has to be guessed.
 
 **Consequences.**
@@ -19,4 +26,4 @@
 - A job exists for us from its first change of status, whether or not it ever runs.
 - What one collector misses while it is away, the other one has. A break of both, longer than the last 5,000 changes, loses changes for good.
 - The stream says nothing about what a job uses. CPU use stays with the fetcher's trace.
-- To find out before it replaces the old one ([decision 4](0004-replace-the-inherited-collector.md)): does the stream name every job the old collector sees, and does it lose messages under load?
+- The stream can take the old collector's place as the source of job numbers ([decision 4](0004-replace-the-inherited-collector.md)). Still open: whether it loses messages under load.
