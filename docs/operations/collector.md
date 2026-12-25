@@ -11,7 +11,7 @@ make metrics PART=collector NAMESPACE=... CONTEXT=...
 make collector-restart NAMESPACE=... CONTEXT=... CONFIRM=yes           # after a new database password
 ```
 
-`status` asks each pod by itself: the rows look well as long as one of them hears. One that has heard nothing for two minutes while the other hears should be deleted, so that it starts anew.
+`status` asks each pod by itself: the rows look well as long as one of them hears. One that has heard nothing for two minutes while the other hears should be deleted, so that it starts anew. One that is only starting or ending, as in every rollout, is no fault as long as another one hears; one that finds no node or no image is.
 
 A restart replaces one pod after the other, so nothing is missed. **Not while the database is away:** what waits in their memory would be gone.
 
@@ -29,3 +29,15 @@ A restart replaces one pod after the other, so nothing is missed. **Not while th
 | `JobsCollectorRestless` | one has changed its proxy more than six times in an hour, because it heard nothing | if the other one is well, delete this pod; if both do it, see `JobsCollectorDeaf` |
 
 The metrics are `jobs_collector_*`, on port 9405, with `/healthz` (its threads turn; neither the database nor CERN count) and `/readyz` (it has heard something and reached the database once, and stays so: a pod that says it is not ready may be taken away, with all that waits in its memory).
+
+## In datalake-v2
+
+**On trial since 2026-12-25, beside MLClient.** Since about 07:00 UTC of that day it runs from the released chart, version 0.2.0 with the image `0.2.0-collector`, still applied by hand and not by Argo CD: the label `trial-of` says so. What was measured is in [metrics.md](../metrics.md) and in [architecture.md](../architecture.md).
+
+**The takeover** is a change in datalake-v2: `cern-jobs-collector.collector.enabled` in `envs/prod/orchestration/values.yaml`, with its twin `collector.enabled` in `envs/prod/storage/values.yaml`, which lets it into the database.
+
+- **Nothing should restart.** The trial has the names, the selector and the pod template that the chart renders there. Argo CD finds the objects and makes them its own.
+- What changes: Argo CD puts back what is changed by hand from then on, and the alerts above and the scraping by Prometheus begin. The trial has neither, because whoever applied it may not create them.
+- What is left of the trial and has to be removed by hand afterwards: the ConfigMap `jobs-collector-classes`, the label `trial-of`, and the network policy `landing-from-jobs-collector` in `datalake-storage`. The order and the commands: [its page there](https://github.com/agh-alice/datalake-v2/blob/main/docs/runbooks/mlclient.md).
+
+MLClient stays on. The fetcher takes its work from `job_info`, which only MLClient writes.
