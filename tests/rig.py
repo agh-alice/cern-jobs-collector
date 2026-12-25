@@ -14,6 +14,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -226,8 +227,7 @@ class Fetcher:
         self.process.stdin.close()
 
     def page(self, name: str) -> str:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{self.metrics_port}/{name}", timeout=5) as r:
-            return r.read().decode()
+        return page(self.process, self.metrics_port, name)
 
     def metrics(self) -> dict[str, float]:
         return {k: float(v) for k, v in (line.rsplit(" ", 1) for line in self.page("metrics").splitlines() if not line.startswith("#"))}
@@ -301,10 +301,30 @@ def busiest(times: list[float], window: float = 1.0) -> int:
     return most
 
 
+class NotYet(ConnectionRefusedError):
+    """A program that lives does not serve its pages yet: wait_for goes on waiting."""
+
+
+def page(process: subprocess.Popen, port: int, name: str) -> str:
+    """One of a program's pages. Before it serves them, NotYet; once it has ended, a failure that says so."""
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{port}/{name}", timeout=5) as answer:
+            return answer.read().decode()
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ConnectionRefusedError):
+            raise
+        if process.poll() is not None:
+            raise AssertionError(f"the program has ended with {process.returncode}: it serves no /{name}") from e
+        raise NotYet(f"/{name} is not served yet") from e
+
+
 def wait_for(what, seconds: float, every: float = 0.2):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
-        value = what()
+        try:
+            value = what()
+        except NotYet:
+            value = None
         if value:
             return value
         time.sleep(every)

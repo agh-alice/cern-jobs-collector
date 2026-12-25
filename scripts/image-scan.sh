@@ -22,5 +22,9 @@ for result in report.get("Results", []):
         fixable[one["Severity"]] += bool(one.get("FixedVersion"))
 print(f"{image}: about {compressed / 1e6:.0f} MB compressed; known vulnerabilities: " + ", ".join(
     f"{severity} {found[severity]} ({fixable[severity]} with a fixed version)" for severity in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")))
+worst = [one for result in report.get("Results", []) for one in result.get("Vulnerabilities", []) if one["Severity"] == "CRITICAL"]
+if len(worst) <= 10:  # few enough to name
+    for one in worst:
+        print("  critical:", one["VulnerabilityID"], one.get("PkgPath") or one["PkgName"], one.get("InstalledVersion"), "fixed in", one.get("FixedVersion") or "none")
 ' "$image" "$compressed" "$work/report.json"
 done

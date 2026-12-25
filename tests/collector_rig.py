@@ -9,7 +9,6 @@ import signal
 import subprocess
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import NamedTuple
 
@@ -112,21 +111,18 @@ class Collector:
     def tell(self, changes) -> None:
         self.send(c.line() for c in changes)
 
-    def status(self, page: str) -> int:
+    def status(self, name: str) -> int:
+        """The page's status code; 0 if it does not answer yet. Fails at once if the program has ended."""
         try:
-            with self._open(page) as answer:
-                return answer.status
+            self.page(name)
+            return 200
         except urllib.error.HTTPError as e:
             return e.code
         except OSError:
             return 0
 
     def page(self, name: str) -> str:
-        with self._open(name) as answer:
-            return answer.read().decode()
-
-    def _open(self, name: str):
-        return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{self.metrics_port}/{name}", timeout=5)
+        return rig.page(self.process, self.metrics_port, name)
 
     def metrics(self) -> dict[str, float]:
         lines = (line.rsplit(" ", 1) for line in self.page("metrics").splitlines() if not line.startswith("#"))
