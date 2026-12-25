@@ -119,10 +119,10 @@ The newest report has to be seconds old. `job_info` grows first, because MonALIS
 
 ## 7. In datalake-v2
 
-Our installation. Until it runs from this chart, its files are in [datalake-v2](https://github.com/agh-alice/datalake-v2), and `make` needs the names, because the labels of the chart are missing:
+Our installation. It runs from this chart, a dependency of `envs/prod/orchestration` in [datalake-v2](https://github.com/agh-alice/datalake-v2). There are its version (`Chart.yaml`), its settings (`cern-jobs-collector` in `values.yaml`) and its Secrets; which repository holds what, for whoever is called at night: [its page](https://github.com/agh-alice/datalake-v2/blob/main/docs/runbooks/mlclient.md).
 
 ```bash
-make status NAMESPACE=datalake-orchestration MLCLIENT=mlclient FETCHER=job-details-fetcher CONTEXT=...
+make status NAMESPACE=datalake-orchestration CONTEXT=...
 ```
 
 | Object | Namespace | |
@@ -164,7 +164,7 @@ If one is missing there, the ExternalSecret says `SecretSyncedError`, and the po
 
 ### Switching it on
 
-Two switches belong together: `mlclient.enabled` in `envs/prod/orchestration/values.yaml` (the programs) and in `envs/prod/storage/values.yaml` (the database's user), changed in one commit, with the test that names the state (`hack/tests/test_mlclient.py`). `make lint` there has to pass; a merge to `main` is live within minutes. `values-mlclient.yaml` is only for tests, and kind keeps it off, because it has no certificate.
+Two switches belong together: `cern-jobs-collector.mlclient.enabled` in `envs/prod/orchestration/values.yaml` (the program) and `mlclient.enabled` in `envs/prod/storage/values.yaml` (the database's user), changed in one commit, with the test that names the state (`hack/tests/test_mlclient.py`). `make lint` there has to pass; a merge to `main` is live within minutes. `values-mlclient.yaml` is only for tests, and kind keeps it off, because it has no certificate.
 
 1. Both Secrets first. On the database that exists the order does not matter much: until `landing-mon-user` is there, CloudNativePG reports the role under `status.managedRolesStatus.cannotReconcile` and leaves it alone. On a **fresh** one it does: the job that creates it reads the user name from that Secret (`bootstrap.initdb.secret`) and cannot start without it.
 2. The commit.
@@ -174,7 +174,7 @@ Two switches belong together: `mlclient.enabled` in `envs/prod/orchestration/val
 kubectl -n datalake-storage get externalsecret landing-mon-user      # SecretSynced
 kubectl -n datalake-orchestration get externalsecret                 # mlclient-grid, landing-mon-user: SecretSynced
 kubectl -n datalake-storage get cluster landing -o jsonpath='{.status.managedRolesStatus}{"\n"}'   # mon_user under "reconciled"
-make status NAMESPACE=datalake-orchestration MLCLIENT=mlclient FETCHER=job-details-fetcher CONTEXT=...
+make status NAMESPACE=datalake-orchestration CONTEXT=...
 ```
 
 ### The database's user
@@ -195,6 +195,6 @@ What follows from it:
 
 ### Switching it off
 
-Set `mlclient.enabled: false` in `envs/prod/orchestration/values.yaml` **only**. Switched off in the storage chart as well, the user's password goes back to that of `landing-app`: at once or at the next restart of the instance manager, depending on what that remembers. Do not rely on either; if anything still uses the password of `landing-mon-user`, change that first.
+Set `cern-jobs-collector.mlclient.enabled: false`, and the fetcher's with it, in `envs/prod/orchestration/values.yaml` **only**. Switched off in the storage chart as well, the user's password goes back to that of `landing-app`: at once or at the next restart of the instance manager, depending on what that remembers. Do not rely on either; if anything still uses the password of `landing-mon-user`, change that first.
 
 What is switched off is removed, the two Secrets with it (`creationPolicy: Owner`). The tables stay.

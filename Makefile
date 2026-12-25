@@ -22,8 +22,6 @@ VERSION ?=
 CHART_REPOSITORY ?= oci://$(REGISTRY)/charts
 # for chart-template, and more arguments for `helm template`
 VALUES ?= $(CHART)/ci/production-values.yaml
-# a checkout of datalake-v2 for chart-compare; without one, the commit that runs in production is fetched
-DATALAKE ?=
 # more arguments for pytest
 ARGS ?=
 # Not `?=`: a CONFIRM=yes that is left over in the environment does not count, only one on the command line.
@@ -79,7 +77,7 @@ help: ## This list
 ##@ Development
 
 .PHONY: check
-check: lint secrets chart-lint chart-test chart-compare test-fast ## All that needs neither the image nor a database; under a minute. Run it before every commit
+check: lint secrets chart-lint chart-test test-fast ## All that needs neither the image nor a database; under a minute. Run it before every commit
 
 .PHONY: lint
 lint: $(CHECK) $(TOOLS)/shellcheck ## Shell and Python: mistakes and form
@@ -135,10 +133,6 @@ chart-template: $(TOOLS)/helm ## Print what the chart renders with VALUES=; ARGS
 .PHONY: chart-test
 chart-test: $(TOOLS)/helm-unittest ## The unit tests of the chart
 	helm-unittest --strict $(CHART)
-
-.PHONY: chart-compare
-chart-compare: $(CHECK) $(TOOLS)/helm ## Compare it with what runs in production from datalake-v2, or with a checkout DATALAKE=
-	scripts/chart-compare.sh $(DATALAKE)
 
 .PHONY: chart-package
 chart-package: $(TOOLS)/helm ## Pack the chart into build/

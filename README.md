@@ -19,7 +19,7 @@ flowchart LR
 
 ## Status
 
-**Being moved here from [datalake-v2](https://github.com/agh-alice/datalake-v2) since 2026-12-25.** The programs in operation are still built and deployed from there. The fetcher, its tests and the chart are complete; nothing has been released yet. The collector in operation is an older program, whose source is not here; a new one takes its place once it has shown that it misses nothing the old one sees ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)).
+**In operation** in [datalake-v2](https://github.com/agh-alice/datalake-v2), from which it came on 2026-12-25, with this chart. The image that runs there is still one that was built in that repository. The collector in operation is an older program, whose source is not here; a new one takes its place once it has shown that it misses nothing the old one sees ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)).
 
 ## What you need
 

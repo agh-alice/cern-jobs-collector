@@ -66,7 +66,7 @@ It exists beside the alerts of the programs because nothing renews the certifica
 
 ## In datalake-v2
 
-What the chart was part of until 2026-12-25, and what stays there:
+The chart is a dependency of its orchestration chart since 2026-12-25, and was a part of it before. What stays there:
 
 - The two Secrets, `mlclient-grid` and `landing-mon-user`, by External Secrets.
 - The database. `database.host` is `<name of its cluster>-rw.datalake-storage.svc`, a name that CloudNativePG makes; `database.user` has to be the owner given there.
@@ -74,4 +74,4 @@ What the chart was part of until 2026-12-25, and what stays there:
 - The alerts `LandingWritesStalled` and `LandingFetchesStalled`, which watch from the database.
 - A network policy that denies all incoming connections of the namespace. It covers MLClient's pod, for which the chart has none.
 
-`make chart-compare` shows that the chart renders the same objects as datalake-v2 does today, except for a list of differences on purpose, none of them in a pod or a selector. So moving to it restarts nothing.
+The move restarted nothing: in all environments the chart rendered the same objects as the copy before it, except for labels, the texts of alerts and comments, none of them in a pod or a selector. A script compared them, `tests/same_as_datalake.py`, until version 0.1.0; it is in the history.

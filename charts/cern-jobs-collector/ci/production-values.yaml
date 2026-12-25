@@ -1,5 +1,5 @@
 # Everything switched on, with the names of an installation that was there before the chart: this stands for production.
-# Every host is made up. tests/same_as_datalake.py compares what it renders with what runs today.
+# Every host is made up.
 image:
   repository: ghcr.io/agh-alice/datalake-v2-collector
   digest: sha256:f98eed682b2457155892ad5bc1565eadaa16fce19106b117cc9a5aa07d4bcdda
