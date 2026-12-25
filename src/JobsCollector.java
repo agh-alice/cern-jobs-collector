@@ -101,7 +101,7 @@ final class JobsCollector {
         return new Source() {
             @Override
             public void start(lia.Monitor.monitor.DataReceiver receiver) {
-                Log.line("MONALISA_LOOKUP is 'none': subscribed to nothing");
+                Log.line("MONALISA_LOOKUP is 'none': subscribed to nothing, so it never becomes ready");
             }
 
             @Override

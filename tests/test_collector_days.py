@@ -70,3 +70,16 @@ def test_collector_is_not_held_up_by_a_reader_of_an_old_day_and_drops_it_later(i
     rig.wait_for(lambda: name(now - 10 * DAY) not in days(empty), 30)
     assert not [line for line in (server.root / "log").read_text().splitlines() if "deadlock" in line]
     collector.kill()
+
+
+def test_collector_makes_a_partition_anew_that_someone_has_dropped(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    then = collector_rig.now_ms() - 3 * DAY
+    collector.tell([Change(7_000_001, 15, then)])
+    collector_rig.wait_rows(empty, [Change(7_000_001, 15, then)], 10)
+    empty.execute(f"DROP TABLE {name(then)}")
+    collector.tell([Change(7_000_002, 15, then)])  # alone in its batch: nothing to halve
+    collector_rig.wait_rows(empty, [Change(7_000_002, 15, then)], 10)
+    assert collector.metrics()['changes_refused_total{reason="by_database"}'] == 0
+    collector.kill()

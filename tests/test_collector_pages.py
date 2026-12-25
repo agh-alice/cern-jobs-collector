@@ -84,3 +84,14 @@ def test_collector_that_has_heard_nothing_is_not_ready(image, empty, tmp_path):
     time.sleep(1)
     assert collector.status("readyz") == 503 and collector.status("healthz") == 200
     collector.kill()
+
+
+def test_collector_that_subscribes_to_nothing_says_so_and_is_never_ready(image, empty, tmp_path):
+    # the program itself, as when the image is tried out; MonalisaSource is not made, or it would leave its settings behind
+    collector = collector_rig.Collector(image, empty, tmp_path, env={"MONALISA_LOOKUP": "none"}, main="JobsCollector")
+    collector.wait_up(empty)  # the database is reached
+    time.sleep(1)
+    assert collector.status("readyz") == 503
+    assert "subscribed to nothing, so it never becomes ready" in collector.log.read_text()
+    assert not (collector.state / "App.properties").exists()
+    collector.kill()

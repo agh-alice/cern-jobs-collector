@@ -96,6 +96,7 @@ final class JobsWriter {
      * others are written, and that one is counted.
      */
     private void write(List<Changes.Change> batch, boolean first) throws SQLException {
+        table.prepare(batch);
         long began = System.nanoTime();
         try {
             long[] added = table.write(batch);

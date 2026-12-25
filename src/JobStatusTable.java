@@ -152,18 +152,37 @@ final class JobStatusTable implements Closeable {
     }
 
     /**
-     * Writes all of them or none.
-     *
-     * @return for every row that is new, the time of its change in milliseconds
+     * Makes the table, and the partitions that this batch needs. Apart from writing it: what fails here is no row's fault,
+     * and no change may be given up for it.
      */
-    long[] write(List<Changes.Change> batch) throws SQLException {
+    void prepare(List<Changes.Change> batch) throws SQLException {
         open();
         Set<LocalDate> needed = new TreeSet<>();
         for (Changes.Change c : batch) needed.add(dayOf(c.time));
         partitions(needed);
+    }
+
+    /**
+     * Writes all of them or none, after prepare.
+     *
+     * @return for every row that is new, the time of its change in milliseconds
+     */
+    long[] write(List<Changes.Change> batch) throws SQLException {
         // In the order of the key, so that two writers cannot lock each other out.
         Changes.Change[] sorted = batch.toArray(new Changes.Change[0]);
         Arrays.sort(sorted, BY_KEY);
+        try {
+            return insert(sorted);
+        } catch (SQLException e) {
+            // "no partition of relation found for row" is a check violation: someone has dropped one. Look again, once.
+            if (!"23514".equals(e.getSQLState())) throw e;
+            days.clear();
+            prepare(batch);
+            return insert(sorted);
+        }
+    }
+
+    private long[] insert(Changes.Change[] sorted) throws SQLException {
         try (PreparedStatement s = db.prepareStatement(INSERT)) {
             s.setArray(1, db.createArrayOf("bigint", Arrays.stream(sorted).map(c -> c.job).toArray(Long[]::new)));
             s.setArray(2, db.createArrayOf("text", Arrays.stream(sorted).map(c -> c.status).toArray(String[]::new)));
@@ -175,10 +194,6 @@ final class JobStatusTable implements Closeable {
                 while (r.next()) added[n++] = r.getLong(1);
             }
             return Arrays.copyOf(added, n);
-        } catch (SQLException e) {
-            // "no partition of relation found for row" is a check violation too: someone has dropped one. Look again.
-            if ("23514".equals(e.getSQLState())) days.clear();
-            throw e;
         }
     }
 
