@@ -18,9 +18,9 @@ Six questions, the same for all programs. **"Missing" means: nobody can answer i
 | | `jobs_collector_counts_...` |
 |---|---|
 | How much gets through? | `rows_written_total`, `rows_repeated_total` |
-| How complete is it? | `refused_total{reason="incomplete"}`: sets of which only a part came (some hundred after a start: the old end of the past); against CERN: `sets` of `sets_expected` in `job_counts_hourly` |
-| How correct is it? | `refused_total` of the reasons `malformed`, `not_whole`, `by_database`; `user` must stay 0 |
-| How late is it? | `last_timestamp_seconds` |
+| How complete is it? | `refused_total{reason="incomplete"}`: sets of which only a part came (some after a start: the old end of the past); against CERN: `sets` of `sets_expected` in `job_counts_hourly` |
+| How correct is it? | `refused_total` of the reasons `malformed`, `not_whole`, `by_database`; `user` must stay 0; the alert `JobsCollectorCountsRefused` |
+| How late is it? | `last_timestamp_seconds{of="sites"}` and `{of="all_jobs"}` |
 | Is it healthy? | `writes_failed_total`; the alert `JobsCollectorCountsMissing` |
 
 And CERN's own numbers of all jobs, without a label, gone after 10 minutes without a newer one: `alice_jobs_running`, `alice_jobs_waiting`.
