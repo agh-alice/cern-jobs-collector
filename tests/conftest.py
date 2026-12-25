@@ -40,6 +40,13 @@ def server(tmp_path):
 
 
 @pytest.fixture()
+def empty(server):
+    """A database with no table yet: the new collector makes its own."""
+    with server.database(tables=False) as db:
+        yield db
+
+
+@pytest.fixture()
 def landing(server):
     """The collector's tables with our indexes."""
     with server.database() as db:

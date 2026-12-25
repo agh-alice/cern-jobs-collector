@@ -106,16 +106,22 @@ def test_the_alerts_ask_for_metrics_that_the_fetcher_has():
                 assert re.search(f'(family|one)\\(s, "{metric}"', metrics), metric
 
 
+def test_the_new_collector_reads_every_setting_the_chart_gives_it_and_no_other():
+    # a setting under a wrong name would be left to its default without a word
+    read = set(re.findall(r'(?:need|number|getOrDefault)\("([A-Z_]+)"', (REPO / "src/JobsCollector.java").read_text()))
+    given = {e["name"] for e in container(render(CHART, PRODUCTION, "collector.enabled=true"), "jobs-collector", "collector")["env"]}
+    assert given == read
+
+
 def test_the_new_collector_has_the_metrics_that_alerts_and_status_ask_for():
     source = REPO / "src/CollectorMetrics.java"
-    if not source.exists():
-        pytest.skip("the program is not here yet; from then on this counts by itself")
     asked = (REPO / "scripts/status.sh").read_text()
     docs = render(CHART, PRODUCTION, "collector.enabled=true")
     asked += "".join(rule["expr"] for group in docs["PrometheusRule", "jobs-collector"]["spec"]["groups"] for rule in group["rules"])
     names = set(re.findall(r"jobs_collector_(\w+)", asked))
     assert len(names) >= 6
-    assert {name for name in names if not re.search(f'(family|one)\\(s, "{name}"', source.read_text())} == set()
+    own, of_java = source.read_text(), (REPO / "src/Jvm.java").read_text()
+    assert {name for name in names if not re.search(f'(family|one)\\(s, "{name}"', own) and f'prefix + "{name}"' not in of_java} == set()
 
 
 def in_bytes(quantity: str) -> int:
