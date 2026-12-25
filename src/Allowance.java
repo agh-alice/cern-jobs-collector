@@ -86,7 +86,7 @@ final class Allowance {
         if (left < 1) return refill > 0 ? (long) ((1 - left) / refill * 1e9) + 1 : 1_000_000_000L;
         // The last condition never holds, by the arithmetic of `reserve`. It is asked all the same: then the file cannot say
         // too much, whoever sends at whatever speed.
-        boolean due = !saved || counted - writtenAt >= interval || left - 1 < Math.min(full, written + refill * (counted - writtenAt) / 1e9);
+        boolean due = !saved || counted - writtenAt >= interval;
         stuck = due && !write();
         if (stuck) return 1_000_000_000L;
         left--;
@@ -124,7 +124,7 @@ final class Allowance {
 
     /** Whole or not at all: a new file, then renamed over the old one. */
     private boolean write() {
-        long says = (long) Math.floor(left - reserve);
+        long says = (long) Math.floor(left);
         try {
             Path next = file.resolveSibling(file.getFileName() + ".new");
             Files.writeString(next, says + " " + date.getAsLong() + "\n");
