@@ -216,7 +216,7 @@ def test_status_takes_a_quiet_hour_after_a_slow_one_for_what_it_is(tmp_path):
     """Half speed or less and nothing to ask: only answers make it faster again, and there are none. As the alert."""
     cluster = Cluster(tmp_path)
     page = tmp_path / "page"
-    page.write_text(re.sub(r'(job_details_jobs_waiting\{[^}]*\}) \d+', r"\1 0", PAGE.format(allowed=30.0, trace=0)))
+    page.write_text(re.sub(r"(job_details_jobs_waiting\{[^}]*\}) \d+", r"\1 0", PAGE.format(allowed=30.0, trace=0)))
     result = cluster.make("status", *HERE)
     assert result.returncode == 0 and "All is well." in result.stdout, result.stdout + result.stderr
     page.write_text(page.read_text().replace('jobs_waiting{kind="trace",backlog="true"} 0', 'jobs_waiting{kind="trace",backlog="true"} 1'))
