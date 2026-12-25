@@ -5,11 +5,13 @@ It hears from MonALISA every change of status of every ALICE job and adds it to 
 ## Look, and restart it
 
 ```bash
-make status NAMESPACE=... CONTEXT=...                                  # pods, the newest change
+make status NAMESPACE=... CONTEXT=...                                  # the newest change, and what each pod hears and has waiting
 make logs PART=collector NAMESPACE=... CONTEXT=...
 make metrics PART=collector NAMESPACE=... CONTEXT=...
 make collector-restart NAMESPACE=... CONTEXT=... CONFIRM=yes           # after a new database password
 ```
+
+`status` asks each pod by itself: the rows look well as long as one of them hears. One that has heard nothing for two minutes while the other hears should be deleted, so that it starts anew.
 
 A restart replaces one pod after the other, so nothing is missed. **Not while the database is away:** what waits in their memory would be gone.
 
