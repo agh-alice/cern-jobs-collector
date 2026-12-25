@@ -161,8 +161,9 @@ def test_with_a_mean_of_0_it_only_looks_and_takes_no_job(image, key, landing, st
     time.sleep(2)
     metrics = fetcher.metrics()
     fetcher.kill()
-    # what a thread has taken waits no more: one question about the status takes all 60
-    assert metrics['job_details_jobs_waiting{kind="jdl",backlog="true"}'] == metrics['job_details_jobs_waiting{kind="status",backlog="true"}'] == 60
+    # what a thread has taken is no longer unasked, and one question about the status takes all 60: JobDetailsLate would not see them
+    assert metrics['job_details_jobs_waiting{kind="status",backlog="true"}'] == 60
+    assert metrics['job_details_oldest_unasked_seconds{kind="status",backlog="true"}'] > 1000
     assert not stub.requests()
 
 
