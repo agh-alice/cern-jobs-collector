@@ -25,6 +25,9 @@ else
   printf '  %6s %%  %s\n' "$running" "still run, and have no trace yet"
   line "$trace" "of those that ended have their trace"
 fi
+answer=$(ask "$(dirname "$0")/sql/earlier-run.sql")
+IFS='|' read -r finished earlier <<<"$answer"
+echo "Of ${finished:-?} DONE jobs of the last day with a trace, ${earlier:--} % have one that ended more than an hour before their last report"
 wrong=$(ask "$(dirname "$0")/sql/submitted.sql")
 echo "Submit times that cannot be, in the last hour: ${wrong:-?}"
 [ "$wrong" = 0 ] || problem "${wrong:-?} jobs were submitted after they started, or months before: has CERN changed the unit?"

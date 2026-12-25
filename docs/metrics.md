@@ -6,7 +6,7 @@ Six questions, the same for all programs. **"Missing" means: nobody can answer i
 |---|---|---|---|
 | How much gets through? | `changes_total`, `rows_written_total` | only in its log | `requests_total` |
 | How complete is it? | what is known to be lost: `gap_seconds_total`, `changes_unresolved_total`, `changes_dropped_total`; against CERN: by hand, below | by hand, below | `recent_share`, of `recent_jobs`; `jobs_waiting`, `jobs_given_up` |
-| How correct is it? | `changes_refused_total` says what it did not take; against CERN: by hand, below | **missing** | rows compared with MLClient's: in the tests only |
+| How correct is it? | `changes_refused_total` says what it did not take; against CERN: by hand, below | **missing** | rows compared with MLClient's: in the tests only; runs overtaken by a later one: `traces_read_again_total`, and the share `make verify` prints |
 | How late is it? | `change_to_row_seconds` | **missing**: it drops the time of what it hears | `oldest_unasked_seconds` |
 | How much room is left? | `changes_waiting`, `oldest_waiting_seconds`, `heap_used_bytes` | queue and busy threads: only in its log | `allowed_requests_per_second` against what is asked; `allowance_requests`, what is left for peaks |
 | Is it healthy? | `last_change_timestamp_seconds`, `writes_failed_total`, `reconnects_total`, `/healthz` | rows arriving; the rest **missing** | `/healthz`, `looks_failed_total`, `answer_seconds` |

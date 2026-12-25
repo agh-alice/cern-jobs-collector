@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -47,10 +48,16 @@ def test_rows_are_what_the_collector_writes(image, key, server, landing, tmp_pat
     # Two kinds of trouble were not made for the collector: its client would try a job where the server hangs up six times,
     # and it asks for one status at a time, in a way that has an answer here.
     skip = {j.id for j in jobs if j.trouble in ("hangup", "garbage")}
+    made = {j.id: j for j in jobs}
     for table in ours:
         a = {i: r for i, r in ours[table].items() if i not in skip}
         b = {i: r for i, r in collectors[table].items() if i not in skip}
         assert a.keys() == b.keys(), table
+        if table == "trace":  # two columns differ on purpose: the collector leaves -1 in masterJobID and requestedTTL
+            for i in a:
+                said = [re.search(pattern, made[i].trace) for pattern in (r"\[Masterjob is (\d+)\]", r"Job asks for a TTL of (\d+) seconds")]
+                assert [a[i][6], a[i][9]] == [int(found[1]) if found else -1 for found in said], made[i].trouble
+                b[i] = rig.but_for_what_we_read(a[i], b[i])
         different = {i: (a[i], b[i]) for i in a if a[i] != b[i]}
         assert not different, f"{table}: {len(different)} rows, such as {next(iter(different.items()))}"
     assert len(ours["mon_jdls"]) > 1980 and len(ours["trace"]) > 1980

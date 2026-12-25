@@ -29,6 +29,9 @@ final class Metrics {
     private long listed;
     private long notListed;
     private long looksFailed;
+    private long replaced;
+    private long theSame;
+    private long gone;
     private long lastLook;
     private int unwritten;
     private double[] recent = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}; // not measured yet
@@ -64,6 +67,13 @@ final class Metrics {
         notListed += no;
     }
 
+    /** Traces of jobs that had one: rows replaced; answers no later than the row; none to be had that could take its place. */
+    synchronized void readAgain(int replacedRows, int notLater, int none) {
+        replaced += replacedRows;
+        theSame += notLater;
+        gone += none;
+    }
+
     synchronized void lookFailed() {
         looksFailed++;
     }
@@ -96,6 +106,11 @@ final class Metrics {
         family(s, "status_jobs_total", "counter", "Jobs asked about for their status, and whether the answer names them");
         sample(s, "status_jobs_total", "{listed=\"true\"}", listed);
         sample(s, "status_jobs_total", "{listed=\"false\"}", notListed);
+        one(s, "traces_replaced_total", "counter", "Rows of trace that a later run of the job has replaced", replaced);
+        family(s, "traces_read_again_total", "counter", "Traces asked for once more, by what came of it");
+        sample(s, "traces_read_again_total", "{result=\"replaced\"}", replaced);
+        sample(s, "traces_read_again_total", "{result=\"the_same\"}", theSame);
+        sample(s, "traces_read_again_total", "{result=\"gone\"}", gone);
         family(s, "jobs_waiting", "gauge", "Jobs that lack something and whose turn has come, by what is asked for next");
         waiting(s, "jobs_waiting", Work.WAITING, 0);
         family(s, "jobs_later", "gauge", "Jobs that lack something and are not due yet: they still run, or the last answer was of no use");

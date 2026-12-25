@@ -1,5 +1,6 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -771,6 +772,62 @@ final class Units {
             work.inVain(q, true);
         }
         check(questions < 100, "questions in five minutes", questions);
+    }
+
+    /** A job can report while its question is under way: asked about again at once, the two answers could overtake each other. */
+    static void whoIsBeingAskedAboutIsNotAskedAboutAgain(Path dir) throws Exception {
+        Work.Missing reread = Work.Missing.reread(Kind.TRACE);
+        Work work = new Work(reread);
+        found(work, reread, System.nanoTime(), rows(1)); // silent for 400 s
+        work.lineUp();
+        Work.Job asked = one(work);
+        found(work, reread, System.nanoTime(), List.of(new long[] {1, 390})); // it has reported since, and is silent again
+        work.lineUp();
+        check(work.next() == null, "asked twice at once");
+        work.written(asked);
+        found(work, reread, System.nanoTime(), List.of(new long[] {1, 390}));
+        work.lineUp();
+        check(one(work).id == 1, "and again once the answer is written");
+    }
+
+    static void ofTwoAnswersAboutAJobTheOneToTheLaterQuestionCounts(Path dir) throws Exception {
+        Work.Missing reread = Work.Missing.reread(Kind.TRACE);
+        Work work = new Work(reread);
+        found(work, reread, System.nanoTime(), rows(1));
+        work.lineUp();
+        List<Work.Job> job = List.of(one(work));
+        Instant now = Instant.now();
+        Writer.Answer earlier = new Writer.Answer(1, now, Kind.TRACE, job, null, null);
+        Writer.Answer later = new Writer.Answer(1, now.plusSeconds(1), Kind.TRACE, job, null, null);
+        check(Writer.latest(List.of(earlier, later)).get(1L) == later, "in the order of the questions");
+        check(Writer.latest(List.of(later, earlier)).get(1L) == later, "the earlier question's answer came last");
+    }
+
+    // --- Rows
+
+    /** The master job and the TTL that the row of this log has. */
+    private static String read(Rows rows, String log) throws Exception {
+        Object[] row = rows.trace(1, log + "900 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: 900 \n");
+        return row[7] + " " + row[10];
+    }
+
+    /** Any user can write a [trace ] line, so only what reads like CERN's own, and came first, is believed. */
+    static void whatTheImagesParserNeverFindsIsReadFromTheText(Path dir) throws Exception {
+        Rows rows = new Rows(dir.resolve("traces"));
+        String log = "100 [trace     ]: Job inserted by central.example [Masterjob is 7]\n"
+                + "50 [trace     ]: Job inserted by me [Masterjob is 9], says my program\n" // not the whole message
+                + "150 [trace     ]: Job asks for a TTL of 8 seconds, says my program\n" // nor this
+                + "160 [trace     ]: x\r120 [trace     ]: Job asks for a TTL of 6 seconds\n" // only \n ends a line
+                + "200 [trace     ]: Job asks for a TTL of 72000 seconds\n" // the agent's, before the program starts
+                + "250 [trace     ]: Job resubmitted (back to WAITING)\n" // not the central services': those are [state ] lines
+                + "300 [trace     ]: Job asks for a TTL of 5 seconds\n";
+        check(read(rows, log).equals("7 72000"), "the first whole message", read(rows, log));
+        String again = log + "400 [state     ]: Job resubmitted (back to WAITING)\n";
+        check(read(rows, again).equals("7 -1"), "the last run says nothing", read(rows, again));
+        again += "600 [trace     ]: Job asks for a TTL of 1 seconds\n500 [trace     ]: Job asks for a TTL of 3600 seconds\n";
+        check(read(rows, again).equals("7 3600"), "the first of the last run, whatever the order of the lines", read(rows, again));
+        String old = "100 [trace     ]: Job 1 inserted from central.example [Master Job is 7]\n";
+        check(read(rows, old).equals("7 -1"), "the old words", read(rows, old));
     }
 
     // --- the off switch

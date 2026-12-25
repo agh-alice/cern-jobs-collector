@@ -1,4 +1,6 @@
 -- For the job details fetcher (docs/operations/job-details-fetcher.md), run by psql before it starts.
+-- First the indexes, then two columns of its own (the end of this file).
+--
 -- Which jobs have no JDL, which no trace, and which have one but may be started again: without these
 -- every look reads the whole table. CONCURRENTLY: the collector goes on writing.
 --
@@ -17,3 +19,63 @@ WHERE c.relname IN ('job_info_no_jdl_idx', 'job_info_no_trace_idx', 'job_info_no
 CREATE INDEX CONCURRENTLY IF NOT EXISTS job_info_no_jdl_idx ON job_info (job_id) WHERE jdl_set IS FALSE;
 CREATE INDEX CONCURRENTLY IF NOT EXISTS job_info_no_trace_idx ON job_info (job_id) WHERE trace_set IS FALSE;
 CREATE INDEX CONCURRENTLY IF NOT EXISTS job_info_not_done_idx ON job_info (job_id) WHERE trace_set IS TRUE AND status IS DISTINCT FROM 'DONE';
+
+-- When the fetcher sent the question whose answer is in the row, by its own clock; NULL for rows from before. Looked up
+-- first: ADD COLUMN IF NOT EXISTS locks the table before it looks, and a column that is there takes no lock here at all.
+--
+-- ALTER TABLE takes the whole table, and while it waits for that, everybody else waits behind it, MLClient's writes, 700 a
+-- second, too. So it waits 2 s and no longer, five times at most, 10 s apart, and then fails and says who holds the table:
+-- Kubernetes starts it again, after a growing pause. (More than deadlock_timeout, 1 s, or an autovacuum at work on the
+-- table would not be made to give way.)
+DO $$
+DECLARE
+  held text[];
+  holders text;
+BEGIN
+  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname IN ('status_read_at', 'trace_read_at') AND NOT attisdropped) = 2 THEN
+    RETURN;
+  END IF;
+  SET LOCAL lock_timeout = '2s';
+  FOR try IN 1..5 LOOP
+    BEGIN
+      ALTER TABLE job_info ADD COLUMN IF NOT EXISTS status_read_at timestamptz, ADD COLUMN IF NOT EXISTS trace_read_at timestamptz;
+      COMMENT ON COLUMN job_info.status_read_at IS
+        'When the job details fetcher sent the question whose answer gave status and job_submit_timestamp. A status that is confirmed is not written again. NULL: from before';
+      COMMENT ON COLUMN job_info.trace_read_at IS
+        'The row in trace is as of this moment: when the job details fetcher sent the last question that CERN answered with a trace. Earlier than last_update: the row may be out of date (the job may have run again). NULL: no answer since this column is there';
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      RAISE NOTICE 'job_info is held: try % of 5 to add the two columns', try;
+    END;
+    IF try < 5 THEN
+      PERFORM pg_sleep(10);
+    END IF;
+  END LOOP;
+  -- Who holds it: what is still there a second later, so not one of the collector's short writes. No query texts.
+  SELECT array_agg(virtualtransaction) INTO held FROM pg_locks WHERE relation = 'job_info'::regclass AND granted AND pid <> pg_backend_pid();
+  PERFORM pg_sleep(1);
+  SELECT string_agg(DISTINCT format('%s (%s, %s on %s)', coalesce(nullif(application_name, ''), 'a program without a name'),
+      coalesce(state, 'state not shown to this user'), mode, relation::regclass), ', ') INTO holders
+    FROM pg_locks LEFT JOIN pg_stat_activity USING (pid)
+    WHERE relation = 'job_info'::regclass AND granted AND virtualtransaction = ANY(held) AND pid <> pg_backend_pid();
+  RAISE EXCEPTION 'could not add the columns status_read_at and trace_read_at to job_info: five tries, each waited 2 s for the lock. Held by: %',
+      coalesce(holders, 'nobody any more')
+    USING HINT = 'Kubernetes starts this step again, after a growing pause, and the job details fetcher starts when it has worked. If it goes on like this, see why that program holds the table so long, and end its session if it should not.';
+END
+$$;
+
+-- The comments on trace, after the columns and by themselves: they are not worth waiting for, and whoever holds trace must
+-- keep neither the columns nor the fetcher away. What is not written now, the next start writes.
+DO $$
+BEGIN
+  IF col_description('trace'::regclass, (SELECT attnum FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attname = 'walltime')) IS NULL THEN
+    SET LOCAL lock_timeout = '2s';
+    COMMENT ON COLUMN trace.requestedTTL IS
+      'The time to live, in seconds, that the job asked for, in its last run. -1: not known here; the job''s description has it';
+    COMMENT ON COLUMN trace.masterJobID IS 'The job that this one is a part of. -1: not known here; the job''s description has it';
+    COMMENT ON COLUMN trace.wallTime IS 'Core-seconds, not elapsed time';
+  END IF;
+EXCEPTION WHEN lock_not_available THEN
+  RAISE NOTICE 'trace is held: its comments are not written now';
+END
+$$;

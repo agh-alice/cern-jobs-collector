@@ -92,7 +92,7 @@ def _trace(rng: random.Random, job: Job, faster_start: int) -> str:
     t = faster_start
     host = "o'neill\\x" if job.trouble == "odd trace" else f"node{rng.randrange(500)}.site.example"
     lines = [
-        f"{t} [state     ]: Job {job.id} inserted from db.example [Master Job is {job.id - 5}]",
+        f"{t} [trace     ]: Job inserted by db.example [Masterjob is {job.id - 5}]",
         f"{t + 5} [state     ]: Job state transition from WAITING to ASSIGNED |=| procinfotime: {t + 5} site: ALICE::Made-Up::ARC",
         f"{t + 9} [trace     ]: Running JAliEn JobAgent /1.6.1-1 on {host}",
         f"{t + 9} [trace     ]: Job requested {rng.choice([1, 8])} CPU cores to run",
@@ -121,6 +121,59 @@ def _trace(rng: random.Random, job: Job, faster_start: int) -> str:
     if rng.random() < 0.1:
         rng.shuffle(lines)  # they do not always arrive in order
     return "\n".join(lines) + "\n"
+
+
+@dataclasses.dataclass
+class Run:
+    """One run of a job, with what its trace says about it given, so that a test can tell the runs apart."""
+
+    end: int  # seconds
+    state: str = "DONE"
+    host: str = "one.example"
+    site: str = "ALICE::One::ARC"
+    wall: int = 600
+    cpu: float = 400.0
+    rss: int = 1000  # MB
+    seen: bool = True  # False: it was never seen running: no host, no site, nothing it has used
+    ttl: int | None = 72000  # None: its trace does not say
+    ends: bool = True  # False: it goes on: nothing about saving or an end yet
+    resubmitted: bool = True  # False: put back by its agent at CERN, which the log does not call a resubmission
+
+
+def trace_of(job_id: int, *runs: Run) -> str:
+    """The trace of a job that has run these times, started again after every one but the last. CERN keeps one log for a job,
+    and says between two runs that it was resubmitted (JAliEn, TaskQueueUtils.resubmitJob): the parser begins anew there."""
+    lines = [f"{runs[0].end - runs[0].wall - 100} [trace     ]: Job inserted by db.example [Masterjob is {FIRST_ID - 5}]"]
+    for i, run in enumerate(runs):
+        t, end = run.end - run.wall - 60, run.end
+        if i and run.resubmitted:
+            lines.append(f"{t - 5} [state     ]: Job resubmitted (back to WAITING)")
+        lines += [
+            f"{t} [state     ]: Job state transition from WAITING to ASSIGNED |=| procinfotime: {t} site: {run.site}",
+            f"{t + 1} [trace     ]: Job requested 8 CPU cores to run",
+        ]
+        if run.ttl:
+            lines.append(f"{t + 1} [trace     ]: Job asks for a TTL of {run.ttl} seconds")
+        if run.seen:
+            lines += [
+                f"{t + 1} [trace     ]: Running JAliEn JobAgent /1.6.1-1 on {run.host}",
+                f"{t + 2} [state     ]: Job state transition to STARTED |=| procinfotime: {t + 2} site: {run.site} started: {t + 2} node: {run.host} ",
+                f"{t + 3} [state     ]: Job state transition from STARTED to RUNNING |=| procinfotime: {t + 3} site: {run.site} started: {t + 3} spyurl: x node: {run.host} ",
+                f"{end - 30} [proc      ]: 00:01:00 {run.wall} 95.00 2.20 {run.cpu:.2f} {run.rss:.2f} {2 * run.rss:.2f} 16 6 2095 289.11",
+            ]
+        if run.ends:
+            lines += [
+                f"{end - 20} [state     ]: Job state transition from RUNNING to SAVING |=| procinfotime: {end - 20} site: {run.site} error: ",
+                f"{end} [state     ]: Job state transition from SAVING to {run.state} |=| procinfotime: {end} ",
+            ]
+    return "\n".join(lines) + "\n"
+
+
+def ran(job_id: int, *runs: Run) -> Job:
+    """What CERN says about a job after these runs."""
+    last = runs[-1]
+    jdl = _jdl(random.Random(job_id), 1, "")
+    return Job(job_id, last.end - last.wall - 60, last.end, "", last.state, runs[0].end - 10_000, jdl, trace_of(job_id, *runs))
 
 
 def make(n: int, start: float, per_second: float, run: tuple[float, float], again_after: float = 60, troubles: dict[int, str] = TROUBLES) -> list[Job]:

@@ -15,8 +15,9 @@ connection, and go up in steps, each decided by what the one before has shown (s
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
 | a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`; if it goes on, again after 1, 2, 4 ... minutes, then hourly |
-| its status is final | its trace | row in `trace`, `trace_set` |
-| it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status` |
+| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at` |
+| it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
+| it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
 - Jobs that have just ended come first, then new ones, then the backlog; the newest first.
 - **The database is the only work list.** It is read again every 5 seconds, so a restart or a failover
@@ -26,15 +27,54 @@ connection, and go up in steps, each decided by what the one before has shown (s
   (`tests/test_rate.py`). It keeps three database connections, and opens a fourth for as long as it
   measures how complete its work is (section 5).
 - Only jobs with a report in the last 24 hours, and `last_update` is never written: whoever loads the data further
-  can rely on both after a failover, as datalake-v2's nightly does.
+  can rely on both after a failover, as datalake-v2's nightly does. One exception: rows from before `trace_read_at`, below.
 - A question without a useful answer is repeated after 10 seconds, 80 seconds, 11 minutes and an hour,
   then the job is given up; or, if it was about its status, goes on to its trace. While CERN answers nobody, tries do
   not count, and the next comes after 80 seconds, and later up to 10 minutes. A restart forgets who was given up. If one job spoils the answer about the status of 500, the others are
   asked about again at once, in parts, and that does not count either.
 - Rows are MLClient's to the last character, backslashes included: `tests/test_rows.py`
-  compares them with what MLClient's own code writes. Like MLClient, it sets the flag without
+  compares them with what MLClient's own code writes. Two columns of `trace` differ on purpose: MLClient leaves `requestedTTL`
+  and `masterJobID` at -1, and they are read from the log here, from whole lines in CERN's words, the first of each, as any
+  user can write a line into their job's log. A row from before that is only confirmed keeps -1; the job's description has
+  both. Like MLClient, it sets the flag without
   a row when the database cannot take one (a job type longer than 255 characters). One difference, on
   purpose: a submit time of 0 replaces none that is there.
+
+### A job that has run again
+
+Anybody may start a job again under the same number. The trace read before is then of an earlier run: its run time, CPU,
+memory and host. It shows by the job's reports.
+
+- `job_info.trace_read_at` is when the question about the trace was sent that CERN last answered with one: the row in `trace`
+  is as of that moment. `status_read_at` is the same for the status; an answer to an earlier question replaces none. Both are
+  by this program's clock, and `last_update` by the database's: they have to agree to within 5 minutes.
+- A job with `trace_read_at` before `last_update` has run again, or its last report came late. Silent again, it is asked
+  about like a job without a trace, once for each time that it has reported again. A late report costs those two questions.
+  These are in no hurry: they count as backlog, behind the fresh work, and not in the ages that `JobDetailsLate` watches.
+  The same goes for a failed job that the hourly check finds DONE: it has run again, also if it never reported. The database
+  says so: DONE, with `status_read_at` after `trace_read_at`. A job is not asked about twice at once, and of two answers
+  about it the one to the later question counts.
+- The new trace replaces the row, every column of it, if its last change of status is later; else the row is not touched.
+  Either way `trace_read_at` moves. The JDL is not asked for again: JAliEn writes `origJdl`, which we ask for, only when a
+  job is submitted; a resubmission clears `resultsJdl` and the path (`TaskQueueUtils`: `getJDL`, `resubmitJob`).
+- **A later run that goes on** although the log says nothing of a resubmission shows by a last change of status after the
+  final state. Read again, such a trace counts as one without an end; a first reading keeps it, as better than none.
+- **If CERN has no trace to give** (any more), or no row can be made or written of it: the old row stays, `trace_read_at`
+  does not move, and after five tries the job is given up, for whatever reason, and counted as `gone`. A restart asks
+  again, within a day of the last report.
+- **Which rows may be out of date:** `make traces-out-of-date NAMESPACE=... CONTEXT=...` prints the numbers of the jobs, one
+  a line.
+- **Rows from before `trace_read_at`:** where the job's last report came more than 30 minutes after the trace ended, the
+  trace is asked for once, without the status: of the last five days, as CERN keeps a trace that long, the longest silent
+  first, and behind everything else. About 48,000 rows in our installation on 2026-12-25. Where the job had only reported
+  late, the row stays. This writes rows of jobs older than a day: if the database fails over or is restored before the next
+  nightly has read them, run that one with `INGEST_REREAD_SINCE` six days back.
+
+The pod adds the two columns before the fetcher starts (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole
+table, and everybody queues behind it while it waits, so it waits 2 seconds, at most five times, 10 seconds apart. Held for
+good, the container `indexes` fails and says who holds the table (`kubectl logs ... -c indexes`), and Kubernetes starts it
+again, after a growing pause. When the columns are there, no lock is taken. **The image needs the chart of the same
+release:** without the columns the fetcher writes nothing.
 
 ## 2. The limits
 
@@ -156,6 +196,10 @@ Ask the database, not the program: `make verify`. Of the jobs that fell silent i
 ones, most of them of one batch). They have no trace, and only the last line, about those that ended, says whether traces are
 late. The query: [`scripts/sql/complete.sql`](../../scripts/sql/complete.sql).
 
+It also says which share of the DONE jobs of the last day have a trace that ended more than an hour before their last report
+([`earlier-run.sql`](../../scripts/sql/earlier-run.sql)): traces of an earlier run, and reports that came very late. It does not
+fail on it.
+
 It also looks whether `GetPS` gives submit times in the same unit as the `GetJob` of MLClient's loops did: a job cannot be submitted
 after it was started, nor months before ([`submitted.sql`](../../scripts/sql/submitted.sql)).
 
@@ -174,6 +218,8 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `allowance_unwritable` | 1 while what is left cannot be written down, and so nothing is asked |
 | `answers_unwritten` | at 500 the database is too slow or away, and the questions wait for it |
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
+| `traces_read_again_total{result}` | jobs that had a trace and were asked about once more. `replaced`: the row is now of a later run. `the_same`: the answer was not later than the row: the report was only late, or we asked before CERN's log had the new run. `gone`: nothing that could take the row's place, the old one stays |
+| `traces_replaced_total` | rows in `trace` replaced by a later run's |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
 | `recent_jobs` | the jobs whose last report is 7 to 60 minutes old: those that `make verify` looks at |
 | `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |
@@ -209,8 +255,14 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 
 ## 7. Known limits
 
-- **A failed job that is started again keeps the trace of its first run**, as with MLClient. This
-  program asks minutes after a failure, not hours, so it will happen more often.
+- **A second run that is never reported is noticed only if a failed job ends DONE in it** (the hourly check). Else the
+  fetcher goes by `last_update`, which the collector writes when it hears of a job: MLClient only of jobs that report their
+  CPU use, and of those that ran under a minute only 58% (2026-12-25).
+- **A job that its agent at CERN puts back to WAITING** (`JobAgent`: it could not start it, or had to end it) has both runs in
+  one log without the line that says it was resubmitted, at which the parser begins anew. `wallTime`, `maxRSS` and `maxVirt` are
+  then the greater of both runs, and `cpuTime` can count both. As with MLClient.
+- **After a resubmission the image's `Trace` keeps the last CPU reading of the earlier run.** Where that was small (no more than
+  a minute above the new run's first), `cpuTime` of the last run is short by it, and `cpuEfficiency` with it.
 - Traces above 64 MB are given up.
 - What the lease cannot see: a virtual machine that is suspended from outside loses its sense of time. Its
   fetcher could go on for up to 15 seconds after it wakes up, until it notices that its lock is gone.

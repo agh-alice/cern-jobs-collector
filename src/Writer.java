@@ -2,10 +2,14 @@ import alien.taskQueue.Job;
 import alien.taskQueue.JobStatus;
 
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.stream.Collectors;
@@ -22,13 +26,15 @@ final class Writer {
 
     static final class Answer {
         final long lease; // see Brake.whichLease
+        final Instant sent; // when the question left
         final Kind kind;
         final List<Work.Job> jobs;
         final Object[] row; // of a JDL or a trace; null: only the flag
         final Map<Long, Job> known; // for a status
 
-        Answer(long lease, Kind kind, List<Work.Job> jobs, Object[] row, Map<Long, Job> known) {
+        Answer(long lease, Instant sent, Kind kind, List<Work.Job> jobs, Object[] row, Map<Long, Job> known) {
             this.lease = lease;
+            this.sent = sent;
             this.kind = kind;
             this.jobs = jobs;
             this.row = row;
@@ -40,11 +46,13 @@ final class Writer {
     private final Landing db;
     private final Work work;
     private final Brake brake;
+    private final Metrics metrics;
 
-    Writer(Landing db, Work work, Brake brake) {
+    Writer(Landing db, Work work, Brake brake, Metrics metrics) {
         this.db = db;
         this.work = work;
         this.brake = brake;
+        this.metrics = metrics;
     }
 
     void write(Answer answer) throws InterruptedException {
@@ -66,8 +74,9 @@ final class Writer {
                 some.removeAll(dropped);
                 try {
                     db.writeWhile(() -> lease != 0 && brake.whichLease() == lease);
-                    details(Kind.JDL, some);
-                    details(Kind.TRACE, some);
+                    details(Kind.JDL, false, some);
+                    details(Kind.TRACE, false, some);
+                    details(Kind.TRACE, true, some);
                     statuses(some);
                 } catch (Landing.Dropped e) {
                     dropped.addAll(some); // Work knows which of them are written
@@ -81,18 +90,37 @@ final class Writer {
         }
     }
 
-    private void details(Kind kind, List<Answer> some) throws SQLException, InterruptedException, Landing.Dropped {
+    /** Of two answers about one job, which can overtake each other, the one to the question that was sent later. */
+    static Map<Long, Answer> latest(List<Answer> answers) {
+        Map<Long, Answer> latest = new LinkedHashMap<>();
+        for (Answer a : answers) latest.merge(a.jobs.get(0).id, a, (one, other) -> other.sent.isBefore(one.sent) ? one : other);
+        return latest;
+    }
+
+    /** @param reread of jobs that have had a trace already: written by themselves, so that what came of them can be counted */
+    private void details(Kind kind, boolean reread, List<Answer> some) throws SQLException, InterruptedException, Landing.Dropped {
+        List<Answer> these = some.stream().filter(a -> a.kind == kind && a.jobs.get(0).reread == reread).collect(Collectors.toList());
+        if (these.isEmpty()) return;
         Map<Long, Object[]> rows = new LinkedHashMap<>();
-        for (Answer a : some) if (a.kind == kind) rows.put(a.jobs.get(0).id, a.row);
-        if (!rows.isEmpty()) db.writeDetails(kind, rows);
-        for (Answer a : some) if (a.kind == kind) work.written(a.jobs.get(0));
+        Map<Long, Instant> sent = new HashMap<>();
+        latest(these).forEach((job, a) -> {
+            rows.put(job, a.row);
+            sent.put(job, a.sent);
+        });
+        Set<Long> refused = new HashSet<>(); // of those read again: they keep their old row, and are not asked about any more
+        int written = db.writeDetails(kind, rows, sent, reread ? refused::add : null);
+        if (reread) metrics.readAgain(written, rows.size() - written - refused.size(), refused.size());
+        for (Answer a : these) {
+            if (refused.contains(a.jobs.get(0).id)) work.giveUp(a.jobs.get(0));
+            else work.written(a.jobs.get(0));
+        }
     }
 
     private void statuses(List<Answer> some) throws InterruptedException, Landing.Dropped {
         for (Answer a : some) {
             if (a.kind != Kind.STATUS) continue;
             try {
-                db.writeStatuses(a.known.values());
+                db.writeStatuses(a.known.values(), a.sent);
             } catch (SQLException e) {
                 Log.line("the database refuses the status of one of %d jobs, asking again in parts: %s", a.jobs.size(), e.getMessage());
                 work.inVain(a.jobs, true);

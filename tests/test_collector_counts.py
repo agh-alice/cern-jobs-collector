@@ -204,9 +204,9 @@ def test_collector_counts_names_a_value_without_a_column_once(image, empty, tmp_
     total = [all_jobs(then(i)) for i in range(3)]
     collector.send(s.line() + more for s in total)
     wait_counts(empty, total)
-    last = all_jobs(then(3))  # once: then() reads the clock, and a millisecond may pass between two calls
-    collector.send([last.line() + more])
-    wait_counts(empty, total + [last])
+    later = all_jobs(then(3))  # once: then() reads the clock, and the next call can be a millisecond later
+    collector.send([later.line() + more])
+    wait_counts(empty, total + [later])
     log = collector.log.read_text()
     for name in ("SAVED_jobs", "ASSIGNED_jobs_R", "A_NEW_STATE_jobs", "DONE_jobs"):
         assert log.count(f" {name}") == 1, name
