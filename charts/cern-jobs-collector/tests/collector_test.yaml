@@ -31,6 +31,15 @@ tests:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MONALISA_LOOKUP, value: monalisa.cern.ch}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MONALISA_GROUP, value: alice}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: STATE_DIR, value: /tmp}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: COUNTS, value: "on"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: COUNTS_HISTORY_SECONDS, value: "3600"}}
+  - it: can have its counts switched off
+    documentSelector: {path: kind, value: Deployment}
+    set: {collector.settings.COUNTS: "off"}
+    asserts: [{contains: {path: "spec.template.spec.containers[0].env", content: {name: COUNTS, value: "off"}}}]
+  - it: refuses a switch that YAML makes a boolean of
+    set: {collector.settings.COUNTS: false}
+    asserts: [{failedTemplate: {errorPattern: "COUNTS"}}]
   - it: refuses a setting that the program does not know
     set: {collector.settings.KEEP_DAY: 5}
     asserts: [{failedTemplate: {errorPattern: "settings.*KEEP_DAY.*not allowed"}}]

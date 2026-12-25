@@ -6,7 +6,8 @@ Two pods, always side by side. After a break MonALISA repeats only the last 5,00
 one program alone cannot close its own gap. Both write the same rows, and the table's key makes that harmless. Hence a new
 pod before an old one goes, two nodes where there are two, and a budget that keeps one of them while a node is emptied.
 
-It only listens: no Grid certificate, no passphrase, no question to JAliEn.
+It only listens: no Grid certificate, no passphrase, no question to JAliEn. Besides the changes it keeps CERN's own counts of
+jobs by site (job_counts), unless collector.settings.COUNTS is "off".
 */}}
 {{- $c := .Values.collector }}
 {{- if $c.enabled }}
@@ -262,6 +263,23 @@ spec:
               {{`{{ $labels.pod }}`}} did not write changes because of {{`{{ $labels.reason }}`}}. What to do: look into its
               log. by_database: the table takes a row no more; malformed: MonALISA sends what the program cannot read;
               too_old: changes older than KEEP_DAYS arrive, or a clock is wrong.
+            runbook_url: {{ $runbook }}
+        # Only while changes are heard: else JobsCollectorDeaf says it. One with COUNTS off has no such metric; one that
+        # has just started counts from its start.
+        - alert: JobsCollectorCountsMissing
+          expr: >-
+            time() - max by (namespace) (
+              jobs_collector_counts_last_timestamp_seconds{{ $sel }} > jobs_collector_start_timestamp_seconds{{ $sel }}
+              or jobs_collector_start_timestamp_seconds{{ $sel }} and jobs_collector_counts_last_timestamp_seconds{{ $sel }}) > 1800
+            and on (namespace) (time() - max by (namespace) (jobs_collector_last_change_timestamp_seconds{{ $sel }}) < 300)
+          labels: {severity: warning}
+          annotations:
+            summary: No counts of jobs have reached the table for half an hour
+            description: >-
+              CERN's counts of jobs by site, one set every two minutes, are not in job_counts, although the changes of status
+              are heard. What to do: look into the logs. "takes no counts" names what the database answers; "only a part" that
+              MonALISA's summaries come incomplete; if there is neither, none come: then CERN's service that makes them is
+              silent. They are kept there for some hours only.
             runbook_url: {{ $runbook }}
         - alert: JobsCollectorDrops
           expr: increase(jobs_collector_changes_dropped_total{{ $sel }}[10m]) > 0
