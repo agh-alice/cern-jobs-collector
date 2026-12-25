@@ -23,15 +23,19 @@ tests:
     asserts: [{notFailedTemplate: {}}]
   - it: has no fetcher when nobody records the jobs
     set: {mlclient.enabled: false}
-    asserts: [{failedTemplate: {errorPattern: needs mlclient.enabled or collector.enabled}}]
+    asserts: [{failedTemplate: {errorPattern: needs mlclient.enabled}}]
+  # it writes job_status_changes, and the fetcher takes its work from job_info: it would find nothing, without a word
+  - it: has no fetcher beside the new collector alone
+    set: {mlclient.enabled: false, collector.enabled: true}
+    asserts: [{failedTemplate: {errorPattern: "needs mlclient.enabled.*job_info"}}]
   - it: lets the new collector run beside MLClient
     set: {collector.enabled: true}
     asserts: [{notFailedTemplate: {}}]
-  - it: lets the new collector run in place of MLClient
-    set: {collector.enabled: true, mlclient.enabled: false}
+  - it: lets the new collector run alone, without the details that nobody could fetch
+    set: {collector.enabled: true, mlclient.enabled: false, fetcher.enabled: false}
     asserts: [{notFailedTemplate: {}}]
-  - it: wants somebody to ask, when there is only the new collector
-    set: {collector.enabled: true, mlclient: {enabled: false, detailLoops: true}, fetcher.enabled: false}
+  - it: wants somebody to ask also when the new collector runs beside MLClient
+    set: {collector.enabled: true, fetcher.enabled: false}
     asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]
   - it: takes the most CERN has been told of
     set: {fetcher.maxRequestsPerSecond: 120, fetcher.maxConnections: 8}

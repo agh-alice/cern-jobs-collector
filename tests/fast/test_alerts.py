@@ -14,7 +14,7 @@ TESTS = sorted((REPO / "tests/alerts").glob("*.test.yaml"))
 
 @pytest.fixture(scope="module")
 def groups():
-    return [group for (kind, _), rule in render(CHART, PRODUCTION).items() if kind == "PrometheusRule" for group in rule["spec"]["groups"]]
+    return [group for (kind, _), rule in render(CHART, PRODUCTION, "collector.enabled=true").items() if kind == "PrometheusRule" for group in rule["spec"]["groups"]]
 
 
 def promtool(directory, *arguments):

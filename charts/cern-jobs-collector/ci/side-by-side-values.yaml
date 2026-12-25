@@ -11,7 +11,7 @@ certificate:
 collector:
   enabled: true
   settings:
-    ANY_SETTING: "1000000"
+    KEEP_DAYS: 14
 
 monitoring:
   serviceMonitor:

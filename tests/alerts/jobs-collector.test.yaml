@@ -1,0 +1,91 @@
+# promtool unit tests for the alerts of the new collector (run by tests/fast/test_alerts.py against the chart with
+# ci/production-values.yaml and collector.enabled).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: a-good-day-is-quiet
+    interval: 1m
+    input_series:
+      - {series: 'up{namespace="jobs",job="jobs-collector",pod="a"}', values: '1x120'}
+      - {series: 'up{namespace="jobs",job="jobs-collector",pod="b"}', values: '1x120'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x120'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="b"}', values: '0+60x120'}
+      # the database fails over: four minutes
+      - {series: 'jobs_collector_oldest_waiting_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '1x30 60 120 180 240 1x86'}
+      - {series: 'jobs_collector_changes_dropped_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x120'}
+      # another proxy now and then, and a start that found a deaf one
+      - {series: 'jobs_collector_reconnects_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x20 1x20 2x20 5x60'}
+    alert_rule_test:
+      - {eval_time: 100m, alertname: JobsCollectorGone, exp_alerts: []}
+      - {eval_time: 100m, alertname: JobsCollectorDeaf, exp_alerts: []}
+      - {eval_time: 100m, alertname: JobsCollectorAlone, exp_alerts: []}
+      - {eval_time: 34m, alertname: JobsCollectorBehind, exp_alerts: []}
+      - {eval_time: 100m, alertname: JobsCollectorBehind, exp_alerts: []}
+      - {eval_time: 100m, alertname: JobsCollectorDrops, exp_alerts: []}
+      - {eval_time: 70m, alertname: JobsCollectorRestless, exp_alerts: []}
+
+  - name: none-was-ever-there
+    interval: 1m
+    input_series: [{series: 'up{namespace="jobs",job="something-else"}', values: '1x20'}]
+    alert_rule_test:
+      - {eval_time: 4m, alertname: JobsCollectorGone, exp_alerts: []}
+      - {eval_time: 6m, alertname: JobsCollectorGone, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs}}]}
+
+  - name: both-are-there-and-down
+    interval: 1m
+    input_series:
+      - {series: 'up{namespace="jobs",job="jobs-collector",pod="a"}', values: '1x10 0x20'}
+      - {series: 'up{namespace="jobs",job="jobs-collector",pod="b"}', values: '1x10 0x20'}
+    alert_rule_test:
+      - {eval_time: 14m, alertname: JobsCollectorGone, exp_alerts: []}
+      - {eval_time: 17m, alertname: JobsCollectorGone, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs}}]}
+      # that one is for when there is one
+      - {eval_time: 29m, alertname: JobsCollectorAlone, exp_alerts: []}
+
+  - name: one-is-left-the-other-is-down-and-then-gone
+    interval: 1m
+    input_series:
+      - {series: 'up{namespace="jobs",job="jobs-collector",pod="a"}', values: '1x60'}
+      - {series: 'up{namespace="jobs",job="jobs-collector",pod="b"}', values: '1x10 0x10 _x40'}
+    alert_rule_test:
+      - {eval_time: 24m, alertname: JobsCollectorAlone, exp_alerts: []}
+      - {eval_time: 28m, alertname: JobsCollectorAlone, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs}}]}
+      - {eval_time: 50m, alertname: JobsCollectorGone, exp_alerts: []}
+
+  - name: one-is-deaf-the-other-hears
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x60'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="b"}', values: '0+60x60'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: JobsCollectorDeaf, exp_alerts: []}
+
+  - name: both-are-deaf
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x10 600x20'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="b"}', values: '0+60x10 600x20'}
+    alert_rule_test:
+      - {eval_time: 16m, alertname: JobsCollectorDeaf, exp_alerts: []}
+      - {eval_time: 18m, alertname: JobsCollectorDeaf, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs}}]}
+
+  - name: the-database-does-not-take-the-writes-until-there-is-no-room
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_oldest_waiting_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x60'}
+      - {series: 'jobs_collector_oldest_waiting_seconds{namespace="jobs",job="jobs-collector",pod="b"}', values: '0x60'}
+      - {series: 'jobs_collector_changes_dropped_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x40 0+100x5 500x20'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: JobsCollectorBehind, exp_alerts: []}
+      - {eval_time: 12m, alertname: JobsCollectorBehind, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs}}]}
+      - {eval_time: 40m, alertname: JobsCollectorDrops, exp_alerts: []}
+      - {eval_time: 43m, alertname: JobsCollectorDrops, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs, job: jobs-collector, pod: a}}]}
+
+  - name: one-changes-its-proxy-again-and-again
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_reconnects_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x30 0+1x20'}
+      - {series: 'jobs_collector_reconnects_total{namespace="jobs",job="jobs-collector",pod="b"}', values: '3x50'}
+    alert_rule_test:
+      - {eval_time: 34m, alertname: JobsCollectorRestless, exp_alerts: []}
+      - {eval_time: 45m, alertname: JobsCollectorRestless, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, job: jobs-collector, pod: a}}]}
