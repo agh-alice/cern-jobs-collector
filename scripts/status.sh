@@ -34,13 +34,41 @@ if [ -n "${deployments[collector]-}" ]; then
   echo "job_status_changes: newest change ${answer:-never} s ago"
   if [ -z "$answer" ] || above "$answer" 120; then problem "nobody has written a change into job_status_changes for ${answer:-a long time} s: docs/operations/collector.md"; fi
 
-  # Each by itself: the rows look well as long as one of them hears.
-  pods=$(kube get pods --selector="app=${deployments[collector]}" --output=name)
+  # Each by itself: the rows look well as long as one of them hears. One that is only being created or taken away, as in every
+  # rollout, is no fault then; one whose image cannot be fetched or that ends again and again is.
+  pods=$(kube get pods --selector="app=${deployments[collector]}" --output='jsonpath={range .items[*]}{.metadata.name}|{.metadata.deletionTimestamp}|{.status.containerStatuses[*].state.waiting.reason}|{.status.containerStatuses[*].ready}|{.status.containerStatuses[*].restartCount}{"\n"}{end}')
   hears=0
   deaf=()
-  for pod in $pods; do
-    if ! page=$(metrics collector "$pod"); then
-      problem "${pod#pod/} does not answer"
+  starting=()
+  while IFS='|' read -r pod ending reason ready restarts; do
+    [ -n "$pod" ] || continue
+    if [ -n "$ending" ]; then
+      echo "  $pod: is ending"
+      continue
+    fi
+    case $reason in
+      ContainerCreating | PodInitializing)
+        starting+=("$pod")
+        echo "  $pod: is starting"
+        continue
+        ;;
+      ?*)
+        problem "$pod does not run: $reason"
+        continue
+        ;;
+    esac
+    if [ -z "$ready" ]; then
+      problem "$pod has found no node yet"
+      continue
+    fi
+    # </dev/null: or it could read the rest of the list of pods
+    if ! page=$(metrics collector "pod/$pod" </dev/null); then
+      if [ "$ready" = false ] && [ "$restarts" = 0 ]; then
+        starting+=("$pod")
+        echo "  $pod: is starting, and does not answer yet"
+      else
+        problem "$pod does not answer"
+      fi
       continue
     fi
     now=$(awk '/^# now / {print $3; exit}' <<<"$page")
@@ -53,10 +81,19 @@ if [ -n "${deployments[collector]-}" ]; then
     # one that has just started and heard nothing yet is silent since its start, not since 1970
     silent=$(awk -v now="$now" -v heard="$heard" -v started="$started" 'BEGIN {printf "%d", now - (heard > started ? heard : started)}')
     if above "$heard" 0; then last="last change heard $silent s ago"; else last="no change heard since its start $silent s ago"; fi
-    echo "  ${pod#pod/}: $last; $waiting wait, the oldest for ${oldest%.*} s; $dropped dropped and $reconnects other proxies since its start"
-    if above "$silent" 120; then deaf+=("${pod#pod/} has heard nothing for $silent s"); else hears=$((hears + 1)); fi
-    if above "$oldest" 300; then problem "${pod#pod/} cannot write: changes have waited for ${oldest%.*} s. Look after the database, and do not restart the pod"; fi
-  done
+    echo "  $pod: $last; $waiting wait, the oldest for ${oldest%.*} s; $dropped dropped and $reconnects other proxies since its start"
+    if above "$silent" 120; then
+      deaf+=("$pod has heard nothing for $silent s")
+    elif above "$heard" 0; then
+      hears=$((hears + 1))
+    else
+      starting+=("$pod")
+    fi
+    if above "$oldest" 300; then problem "$pod cannot write: changes have waited for ${oldest%.*} s. Look after the database, and do not restart the pod"; fi
+  done <<<"$pods"
+  if [ "$hears" = 0 ]; then
+    for one in "${starting[@]}"; do problem "$one is only starting, and no other one hears"; done
+  fi
   for one in "${deaf[@]}"; do
     if [ "$hears" -gt 0 ]; then problem "$one, while another one hears: delete that pod"; else problem "$one, and no other one hears: MonALISA is silent, or the way to it is closed"; fi
   done

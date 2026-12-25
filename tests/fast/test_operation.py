@@ -46,7 +46,7 @@ class Cluster:
     """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
 
     def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
-                 wrong="0", allowed=120.0, trace=300, stopped=False, pods=None):  # fmt: skip
+                 wrong="0", allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
         self.bin, self.state = tmp_path / "bin", tmp_path / "state"
         self.state.mkdir(exist_ok=True)
         if stopped:
@@ -66,7 +66,8 @@ class Cluster:
                 answers[f"*'get deployment {name} '*readyReplicas*"] = f"echo '1|{ready}'"
         answers |= {
             "*'get deployment '*": 'echo "Error from server (NotFound)" >&2; exit 1',
-            "*'get pods '*--output=name": f"printf 'pod/%s\\n' {' '.join(pods)}",
+            # name|when it is deleted|why it waits|ready|restarts, of the new collector; `states` for the ones that do not just run
+            "*'get pods '*deletionTimestamp*": f"printf '%s\\n' {' '.join(shlex.quote(pod + '|' + (states or {}).get(pod, '||true|0')) for pod in pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
             "*' psql '*": f'sql=$(cat); case "$sql" in *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
             "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
@@ -203,6 +204,43 @@ def test_status_shows_each_pod_of_the_new_collector(tmp_path):
 def test_status_judges_each_pod_of_the_new_collector(tmp_path, pods, says):
     result = Cluster(tmp_path, collector="jobs-collector", pods=pods).make("status", *HERE)
     assert result.returncode == 2 and re.search(says, result.stdout), result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "state, says",
+    [
+        ("|ContainerCreating|false|0", "two: is starting"),
+        ("||false|0", "two: is starting, and does not answer yet"),
+        ("2026-12-25T07:00:00Z||true|0", "two: is ending"),
+    ],
+    ids=["created", "just up", "taken away"],
+)
+def test_status_takes_a_rollout_for_no_fault(tmp_path, state, says):
+    result = Cluster(tmp_path, collector="jobs-collector", pods={"one": {}, "two": None}, states={"two": state}).make("status", *HERE)
+    assert result.returncode == 0 and says in result.stdout and "All is well." in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "state, says",
+    [
+        ("|ImagePullBackOff|false|0", "two does not run: ImagePullBackOff"),
+        ("|CrashLoopBackOff|false|3", "two does not run: CrashLoopBackOff"),
+        ("||false|2", "two does not answer"),
+        ("||true|0", "two does not answer"),
+        ("|||", "two has found no node yet"),
+    ],
+    ids=["no image", "ends again and again", "up after restarts", "was ready", "no node"],
+)
+def test_status_takes_a_pod_that_does_not_come_up_for_a_fault(tmp_path, state, says):
+    result = Cluster(tmp_path, collector="jobs-collector", pods={"one": {}, "two": None}, states={"two": state}).make("status", *HERE)
+    assert result.returncode == 2 and says in result.stdout, result.stdout + result.stderr
+
+
+def test_status_wants_somebody_to_hear_while_one_is_starting(tmp_path):
+    creating = {"two": "|ContainerCreating|false|0"}
+    for one in ({"heard": 500}, {"heard": None, "started": 20}):
+        result = Cluster(tmp_path, collector="jobs-collector", pods={"one": one, "two": None}, states=creating).make("status", *HERE)
+        assert result.returncode == 2 and "two is only starting, and no other one hears" in result.stdout, result.stdout
 
 
 def test_status_gives_a_pod_that_has_just_started_time_to_hear(tmp_path):
