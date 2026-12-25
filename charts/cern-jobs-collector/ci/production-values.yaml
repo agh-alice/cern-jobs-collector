@@ -1,0 +1,42 @@
+# Everything switched on, with the names of an installation that was there before the chart: this stands for production.
+# Every host is made up. tests/same_as_datalake.py compares what it renders with what runs today.
+image:
+  repository: ghcr.io/agh-alice/datalake-v2-collector
+  digest: sha256:f98eed682b2457155892ad5bc1565eadaa16fce19106b117cc9a5aa07d4bcdda
+
+database:
+  host: postgresql.example.org
+  name: mon_data
+  user: mon_user
+  existingSecret: landing-mon-user
+
+certificate:
+  existingSecret: mlclient-grid
+
+mlclient:
+  fullnameOverride: mlclient
+  apmonConfig: apmon.example.org
+  restart:
+    fullnameOverride: mlclient-restarter
+
+fetcher:
+  fullnameOverride: job-details-fetcher
+  maxRequestsPerSecond: 120
+  maxConnections: 8
+
+certificateWatch:
+  fullnameOverride: mlclient-cert-exporter
+  renewalNote: >-
+    The Secret is filled from another one by External Secrets: replace it there. The same certificate is in use
+    elsewhere, too.
+
+monitoring:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+  labels:
+    release: monitoring
+
+networkPolicy:
+  enabled: true

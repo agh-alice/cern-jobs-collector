@@ -1,0 +1,43 @@
+suite: names, labels, namespace
+release: {name: ours, namespace: somewhere}
+values: [../ci/minimal-values.yaml]
+set:
+  monitoring: {serviceMonitor: {enabled: true}, prometheusRule: {enabled: true}}
+  networkPolicy.enabled: true
+  collector.enabled: true
+tests:
+  - it: puts everything into the namespace of the release
+    templates: [mlclient.yaml, mlclient-restart.yaml, collector.yaml, fetcher.yaml, certificate-watch.yaml, network-policy.yaml]
+    asserts:
+      - equal: {path: metadata.namespace, value: somewhere}
+      - equal: {path: 'metadata.labels["app.kubernetes.io/instance"]', value: ours}
+      - equal: {path: 'metadata.labels["app.kubernetes.io/name"]', value: cern-jobs-collector}
+      - matchRegex: {path: 'metadata.labels["helm.sh/chart"]', pattern: ^cern-jobs-collector-\d}
+  - it: names each part after the release
+    template: mlclient.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: metadata.name, value: ours-cern-jobs-collector-mlclient}
+      - equal: {path: spec.selector.matchLabels, value: {app: ours-cern-jobs-collector-mlclient}}
+  - it: keeps the names and the selector of an installation that was there before
+    template: mlclient.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set: {mlclient.fullnameOverride: mlclient}
+    asserts:
+      - equal: {path: metadata.name, value: mlclient}
+      - equal: {path: spec.selector.matchLabels, value: {app: mlclient}}
+      - equal: {path: spec.template.metadata.labels, value: {app: mlclient}}
+      - contains: {path: spec.template.spec.volumes, content: {name: watch-script, configMap: {name: mlclient-watch}}}
+  - it: leaves the recommended labels out of the pods, which every new version of the chart would restart
+    templates: [mlclient.yaml, collector.yaml, fetcher.yaml, certificate-watch.yaml]
+    documentSelector: {path: kind, value: Deployment, matchMany: true}
+    asserts:
+      - notExists: {path: 'spec.template.metadata.labels["helm.sh/chart"]'}
+      - notExists: {path: 'spec.template.metadata.labels["app.kubernetes.io/version"]'}
+      - notExists: {path: 'spec.selector.matchLabels["app.kubernetes.io/name"]'}
+      - isNotEmpty: {path: 'metadata.labels["app.kubernetes.io/component"]'}
+  - it: keeps the name of the CronJob within the 52 characters it may have
+    template: mlclient-restart.yaml
+    documentSelector: {path: kind, value: CronJob}
+    release: {name: a-release-with-a-name-of-fifty-three-characters-12345}
+    asserts: [{matchRegex: {path: metadata.name, pattern: "^.{1,52}$"}}]

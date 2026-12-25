@@ -1,0 +1,20 @@
+{{- if .Values.mlclient.enabled }}
+MLClient writes into {{ .Values.database.name }} on {{ .Values.database.host }}. Judge it by the rows, not by its own word: a few minutes
+after its start the newest last_update in job_info has to be seconds old.
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "cern-jobs-collector.name" (list . "mlclient") }} -c client
+{{- end }}
+{{- if .Values.collector.enabled }}
+
+The new collector:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "cern-jobs-collector.name" (list . "collector") }}
+{{- end }}
+{{- if .Values.fetcher.enabled }}
+
+The fetcher asks {{ .Values.fetcher.server }} at most {{ .Values.fetcher.maxRequestsPerSecond }} times a second over {{ .Values.fetcher.maxConnections }} connection(s). To stop it at once:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "cern-jobs-collector.name" (list . "fetcher") }} -c fetcher -- touch /run/fetcher/stop
+{{- end }}
+
+Runbooks: {{ include "cern-jobs-collector.runbooks" . }}

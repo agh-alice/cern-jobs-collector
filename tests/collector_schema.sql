@@ -9,7 +9,7 @@
 -- Used by the tests here, and by datalake-v2, which has a copy (ingest/tests/fixtures).
 -- tests/fast/test_agreement.py fails when any of these drift apart: this file, the
 -- chart's own CREATE TABLE for mon_jdls (templates/mlclient.yaml), or the collector
--- image in the Dockerfile and in the chart's values.yaml. After an image bump, read the
+-- image in the Dockerfile. After an image bump, read the
 -- statements out of the new image, update this file, then the digest above.
 CREATE TABLE IF NOT EXISTS mon_jdls (
   job_id bigint NOT NULL,

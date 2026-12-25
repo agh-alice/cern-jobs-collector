@@ -1,0 +1,47 @@
+suite: the job details fetcher
+templates: [templates/fetcher.yaml]
+values: [../ci/minimal-values.yaml]
+tests:
+  - it: is one pod at a time, because the limit is per program
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy, value: {type: Recreate}}
+  - it: begins with what the collector's own loops ask, over one connection
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_REQUESTS_PER_SECOND, value: "15"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_CONNECTIONS, value: "1"}}
+  - it: hands the limits to the program
+    documentSelector: {path: kind, value: Deployment}
+    set: {fetcher.maxRequestsPerSecond: 120, fetcher.maxConnections: 8}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_REQUESTS_PER_SECOND, value: "120"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_CONNECTIONS, value: "8"}}
+  - it: runs from the image of this version
+    documentSelector: {path: kind, value: Deployment}
+    chart: {appVersion: 7.8.9}
+    asserts: [{equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/agh-alice/cern-jobs-collector:7.8.9"}}]
+  - it: writes into the database of the collector
+    documentSelector: {path: kind, value: Deployment}
+    set: {database.port: 6432}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: POSTGRES_HOST, value: postgresql.example.org}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: POSTGRES_PORT, value: "6432"}}
+      - contains: {path: "spec.template.spec.initContainers[0].env", content: {name: PGHOST, value: postgresql.example.org}}
+      - contains: {path: "spec.template.spec.initContainers[0].env", content: {name: PGPORT, value: "6432"}}
+  - it: may do nothing but its work
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext", value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}}
+      - equal: {path: "spec.template.spec.initContainers[0].securityContext", value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}}
+  - it: makes its indexes without stopping the collector, and none on last_update
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["indexes.sql"]', pattern: '(CREATE INDEX CONCURRENTLY IF NOT EXISTS [^\n]+\n?){3}'}
+      - notMatchRegex: {path: 'data["indexes.sql"]', pattern: 'CREATE INDEX[^\n]*last_update'}
+  - it: is not there when it is switched off
+    set: {fetcher.enabled: false}
+    asserts: [{hasDocuments: {count: 0}}]

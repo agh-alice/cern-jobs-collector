@@ -1,22 +1,138 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "Only what must not be mistaken. Helm templates read the text \"500 \" as 0, and \"false\" as true. The maxima are what CERN has been told of: ask first, then change them here, in src/Brake.java and in Jalien.java.",
-  "properties": {
-    "mlclient": {
+  "description": "A name nobody knows is a mistake, not a setting. Helm templates read the text \"500 \" as 0, and \"false\" as true: hence the types. The maxima are what CERN has been told of: ask first, then change them here, in src/Brake.java and in Jalien.java.",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "detailLoops": {"type": "boolean"}
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"}
+      }
+    }
+  },
+  "properties": {
+    "global": {"type": "object", "description": "Helm hands this to a chart that is a dependency of another. Not read here."},
+    "nameOverride": {"type": "string"},
+    "fullnameOverride": {"type": "string"},
+    "image": {"$ref": "#/definitions/image"},
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {"type": "string"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "name": {"type": "string"},
+        "user": {"type": "string"},
+        "existingSecret": {"type": "string"},
+        "passwordKey": {"type": "string", "minLength": 1}
       }
     },
-    "fetcher": {
+    "certificate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {"type": "string"},
+        "certificateKey": {"type": "string", "minLength": 1},
+        "privateKeyKey": {"type": "string", "minLength": 1},
+        "passphraseKey": {"type": "string", "minLength": 1}
+      }
+    },
+    "mlclient": {
+      "type": "object",
       "additionalProperties": false,
       "properties": {
         "enabled": {"type": "boolean"},
-        "nobodyAsks": {"type": "boolean"},
+        "fullnameOverride": {"type": "string"},
+        "image": {"$ref": "#/definitions/image"},
+        "detailLoops": {"type": "boolean"},
+        "sites": {"type": "string", "minLength": 1},
+        "apmonConfig": {"type": "string"},
+        "sslMode": {"enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]},
+        "resources": {"type": "object"},
+        "restart": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "fullnameOverride": {"type": "string"},
+            "schedule": {"type": "string"},
+            "image": {"$ref": "#/definitions/image"},
+            "resources": {"type": "object"}
+          }
+        }
+      }
+    },
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "fullnameOverride": {"type": "string"},
+        "image": {"$ref": "#/definitions/image"},
+        "replicas": {"type": "integer", "minimum": 1},
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "MONALISA_LOOKUP": {"type": "string", "pattern": "^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$"},
+            "MONALISA_GROUP": {"type": "string", "pattern": "^[A-Za-z0-9_,-]+$"},
+            "HISTORY_SECONDS": {"type": "integer", "minimum": 0},
+            "SILENCE_SECONDS": {"type": "integer", "minimum": 15},
+            "KEEP_DAYS": {"type": "integer", "minimum": 0},
+            "MAX_CHANGES_IN_MEMORY": {"type": "integer", "minimum": 1}
+          }
+        },
+        "resources": {"type": "object"},
+        "affinity": {"type": "object"},
+        "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+        "tolerations": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "fetcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "fullnameOverride": {"type": "string"},
         "maxRequestsPerSecond": {"type": "number", "minimum": 0, "maximum": 120},
         "maxConnections": {"type": "integer", "minimum": 0, "maximum": 8},
-        "server": {"type": "string"},
+        "nobodyAsks": {"type": "boolean"},
+        "server": {"type": "string", "pattern": "^[^:\\s]+:[0-9]+$"},
         "resources": {"type": "object"}
       }
+    },
+    "certificateWatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "fullnameOverride": {"type": "string"},
+        "image": {"$ref": "#/definitions/image"},
+        "warnDays": {"type": "integer", "minimum": 1},
+        "criticalDays": {"type": "integer", "minimum": 1},
+        "renewalNote": {"type": "string"},
+        "scrapeInterval": {"type": "string"},
+        "resources": {"type": "object"}
+      }
+    },
+    "psql": {"type": "object", "additionalProperties": false, "properties": {"image": {"$ref": "#/definitions/image"}}},
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "serviceMonitor": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+        "prometheusRule": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "metricsFrom": {"type": "array", "items": {"type": "object"}, "minItems": 1}}
     }
   }
 }
