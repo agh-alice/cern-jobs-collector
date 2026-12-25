@@ -106,10 +106,10 @@ final class Fetcher {
         new Look(new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'" + silent),
         // Those that have reported since their trace was asked for: Work.Missing. No index can serve this, as none may name
         // last_update (job-details-indexes.sql): it reads the whole table, as measure() does.
-        new Look(Work.Missing.reread(Kind.STATUS, 900), 600, silentSince + "trace_set IS TRUE AND trace_read_at < last_update" + silent),
+        new Look(Work.Missing.reread(Kind.STATUS), 600, silentSince + "trace_set IS TRUE AND trace_read_at < last_update" + silent),
         // The rows from before trace_read_at whose job has reported long after their trace ended: each comes until it has its
         // note. CERN keeps a trace for five days, so this one, unlike all others, goes that far back.
-        new Look(Work.Missing.reread(Kind.TRACE, 0), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info JOIN trace USING (job_id) "
+        new Look(Work.Missing.reread(Kind.TRACE), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info JOIN trace USING (job_id) "
                 + "WHERE trace_set IS TRUE AND trace_read_at IS NULL AND finalTimestamp < 1000 * (extract(epoch FROM last_update::timestamptz) - 1800)"
                 + longSilent + " AND last_update > now() - '5 days'::interval"),
     };

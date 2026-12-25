@@ -81,7 +81,8 @@ final class Work {
      * Some have their trace, and it is read once more (reread): of those that have reported since it was asked for
      * (trace_read_at), and have run again or reported late, first the status and then the trace, as of a job without one. And
      * the rows from before that column was there, whose last report is long after their trace's end: these begin with the
-     * trace, and come behind all others, the longest silent first, because CERN keeps a trace for five days only.
+     * trace, and come behind all others, the longest silent first, because CERN keeps a trace for five days only. None of
+     * them is in a hurry, so all count as backlog.
      */
     static final class Missing {
         private final Kind first;
@@ -104,8 +105,8 @@ final class Work {
         }
 
         /** Jobs that have their trace, which is asked for once more. */
-        static Missing reread(Kind first, double freshFor) {
-            return new Missing(first, true, freshFor, true);
+        static Missing reread(Kind first) {
+            return new Missing(first, true, 0, true);
         }
 
         boolean old() {
@@ -173,7 +174,7 @@ final class Work {
         // seconds are whole ones, hence one more than half of that.) Then a check, or a second read of a trace, begins anew.
         boolean again = (missing.onlyChecks() || missing.reread) && job != null && since - job.since > Time.nanos(150) + 1_000_000_000L;
         if (job == null || again || job.over && lost(job, began)) {
-            boolean backlog = missing.old() || (missing.freshFor > 0 ? waited > missing.freshFor : !missing.known);
+            boolean backlog = missing.reread || (missing.freshFor > 0 ? waited > missing.freshFor : !missing.known);
             job = new Job(id, missing, backlog, since, missing.onlyChecks() ? since + Time.nanos(3600) : began, seconds);
             missing.jobs.put(id, job);
         }

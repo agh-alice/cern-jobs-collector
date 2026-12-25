@@ -49,6 +49,7 @@ memory and host. It shows by the job's reports.
   by this program's clock, and `last_update` by the database's: they have to agree to within 5 minutes.
 - A job with `trace_read_at` before `last_update` has run again, or its last report came late. Silent again, it is asked
   about like a job without a trace, once for each time that it has reported again. A late report costs those two questions.
+  These are in no hurry: they count as backlog, behind the fresh work, and not in the ages that `JobDetailsLate` watches.
 - The new trace replaces the row, every column of it, if its last change of status is later; else the row is not touched.
   Either way `trace_read_at` moves. The JDL is not asked for again: JAliEn writes `origJdl`, which we ask for, only when a
   job is submitted; a resubmission clears `resultsJdl` and the path (`TaskQueueUtils`: `getJDL`, `resubmitJob`).
