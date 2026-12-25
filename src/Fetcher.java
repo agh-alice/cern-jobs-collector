@@ -35,10 +35,11 @@ final class Fetcher {
     /** Running jobs mostly report every two minutes. */
     private static final double SILENT = 300;
     /**
-     * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them has each detail. It is the first
-     * query of section 5 of the runbook, with shares of 1; tests/test_completeness.py holds the two together.
+     * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them has each detail, as in the first
+     * query of section 5 of the runbook, with shares of 1. A job without a status or a submit time lacks it: an avg would leave a
+     * NULL out, and say nearly 100% where most have none. Only a job that has its trace, or whose status says so, has ended.
      */
-    private static final String RECENT = "SELECT count(*), avg(jdl_set::int), avg((status IS NOT NULL)::int), avg((job_submit_timestamp > 0)::int), "
+    private static final String RECENT = "SELECT count(*), avg(jdl_set::int), avg((status IS NOT NULL)::int), avg((coalesce(job_submit_timestamp, 0) > 0)::int), "
             + "avg(trace_set::int) FILTER (WHERE trace_set OR status NOT IN ('WAITING', 'ASSIGNED', 'STARTED', 'RUNNING', 'SAVING')) "
             + "FROM job_info WHERE last_update BETWEEN now() - interval '60 minutes' AND now() - interval '7 minutes'";
 

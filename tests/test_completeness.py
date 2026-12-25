@@ -1,5 +1,5 @@
-"""How complete its work is, the program says by the rows in the database, as the first query of section 5 of the runbook does,
-and measuring that holds up nothing else. And what its Java machine says about itself."""
+"""How complete its work is, the program says by the rows in the database, and measuring that holds up nothing else. And what
+its Java machine says about itself."""
 
 from __future__ import annotations
 
@@ -7,12 +7,10 @@ import contextlib
 import math
 import re
 import time
-from decimal import ROUND_HALF_UP, Decimal
 
 import rig
 from test_rows import check_metrics
 
-RUNBOOK = rig.REPO / "docs/operations/job-details-fetcher.md"
 FASTER = 30  # ten minutes are 20 seconds here, and the 30 seconds a measurement may take are 3
 WHAT = ("jdl", "status", "submitted", "trace_of_ended")
 
@@ -26,7 +24,8 @@ RECENT = [
     (1, 30, True, False, "ASSIGNED", 1000),
     (1, 30, True, False, "STARTED", 1000),
     (1, 30, True, False, "SAVING", 1000),
-    (1, 59, False, False, None, None),  # nothing yet
+    (1, 40, True, True, "DONE", None),  # no submit time at all: it lacks it, as much as with 0
+    (1, 59, False, False, None, None),  # nothing yet: no status, no submit time, and nothing says that it has ended
 ]
 # Not of the last hour, or too recent for it: each of them would change every share.
 OTHERS = [(5, minutes, *details) for minutes in (3, 6, 62, 2880) for details in ((False, False, None, None), (True, True, "DONE", 0))]
@@ -62,27 +61,19 @@ def share(m: dict[str, float], what: str) -> float:
     return m[f'job_details_recent_share{{what="{what}"}}']
 
 
-def percent(of_one: float) -> Decimal:
-    """Rounded as PostgreSQL rounds in the query."""
-    return Decimal(repr(100 * of_one)).quantize(Decimal("0.1"), ROUND_HALF_UP)
-
-
 def jobs_without_jdl(m: dict[str, float]) -> float:
     return sum(m.get(f'job_details_jobs_waiting{{kind="jdl",backlog="{backlog}"}}', 0) for backlog in ("true", "false"))
 
 
-def test_the_shares_are_those_of_the_query_in_the_runbook(image, key, landing, tmp_path):
+def test_the_shares_of_known_rows(image, key, landing, tmp_path):
     put(landing, RECENT + OTHERS)
-    section = RUNBOOK.read_text().split("\n## 5.")[1].split("\n## ")[0]
-    ((jobs, jdl, status, submitted, _still_running, trace_of_ended),) = landing.rows(re.search(r"```sql\n(.*?)```", section, re.DOTALL)[1])
-    by_hand = [Decimal(x) for x in ("84.6", "92.3", "91.7", "66.7")]  # 11 of 13, 12 of 13, 11 of 12, 4 of 6
-    assert [jobs, jdl, status, submitted, trace_of_ended] == [13, *by_hand], "the query says what the rows were made to say"
     began = time.time()
     fetcher = looking(image, key, landing, tmp_path)
     m = measured(fetcher)
     fetcher.kill()
-    assert m["job_details_recent_jobs"] == jobs
-    assert [percent(share(m, what)) for what in WHAT] == [jdl, status, submitted, trace_of_ended]
+    assert m["job_details_recent_jobs"] == 14
+    # of 14; of 14; of 14, those without a submit time among them; and of the 7 that have ended
+    assert [share(m, what) for what in WHAT] == [round(x, 6) for x in (12 / 14, 13 / 14, 11 / 14, 5 / 7)]
     assert began - 1 <= m["job_details_recent_timestamp_seconds"] <= time.time()
 
 
@@ -93,11 +84,11 @@ def test_without_such_jobs_the_shares_are_not_a_number(image, key, landing, tmp_
     assert m["job_details_recent_jobs"] == 0
     assert all(math.isnan(share(m, what)) for what in WHAT), m
     check_metrics(fetcher.page("metrics"))
-    # And where there are jobs, but none that a share is about: none has a submit time, none has ended.
+    # Jobs without a status or a submit time lack them: 0, not left out. But none has ended, so nothing to say about traces.
     put(landing, [(2, 10, False, False, None, None)], first=1000)
     m = measured(fetcher, after=m["job_details_recent_timestamp_seconds"])
-    assert [m["job_details_recent_jobs"], share(m, "jdl"), share(m, "status")] == [2, 0, 0]
-    assert math.isnan(share(m, "submitted")) and math.isnan(share(m, "trace_of_ended")), m
+    assert [m["job_details_recent_jobs"], share(m, "jdl"), share(m, "status"), share(m, "submitted")] == [2, 0, 0, 0]
+    assert math.isnan(share(m, "trace_of_ended")), m
     check_metrics(fetcher.page("metrics"))
     fetcher.kill()
 
@@ -139,7 +130,7 @@ def test_a_measurement_that_takes_too_long_holds_up_no_look(image, key, landing,
         m = metrics(fetcher)
         assert m["job_details_looks_failed_total"] == 1
         assert m["job_details_recent_timestamp_seconds"] == 0 and math.isnan(m["job_details_recent_jobs"])
-    assert measured(fetcher)["job_details_recent_jobs"] == 13, "the next one, ten minutes later"
+    assert measured(fetcher)["job_details_recent_jobs"] == 14, "the next one, ten minutes later"
     assert fetcher.page("healthz") == "true"
     fetcher.kill()
 
@@ -158,7 +149,7 @@ def test_a_locked_table_is_counted_and_the_old_values_stay(image, key, landing, 
         holder.rollback()
     put(landing, [(1, 10, False, False, None, None)], first=1000)
     rig.wait_for(lambda: jobs_without_jdl(metrics(fetcher)) > jobs_without_jdl(old), 5)  # the looks, at once
-    assert measured(fetcher, after=old["job_details_recent_timestamp_seconds"])["job_details_recent_jobs"] == 14
+    assert measured(fetcher, after=old["job_details_recent_timestamp_seconds"])["job_details_recent_jobs"] == 15
     fetcher.kill()
 
 

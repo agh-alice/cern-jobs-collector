@@ -187,7 +187,7 @@ kubectl -n datalake-orchestration port-forward svc/job-details-fetcher 9404 & cu
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
 | `recent_jobs` | the jobs whose last report is 7 to 60 minutes old |
-| `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended, their trace (`trace_of_ended`): the first query above. As there, `submitted` leaves out the jobs for which no submit time was ever written, so it is about those that have a status. NaN when there is no such job |
+| `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |
 | `recent_timestamp_seconds` | when the two above were last measured; 0: not yet, and they are NaN. The fetcher that holds the lease measures every 10 minutes. It reads the whole table, for 30 s at most. A measurement that fails counts in `looks_failed_total` and leaves the old values; no alert watches their age |
 | `heap_used_bytes`, `heap_max_bytes`, `gc_seconds_total`, `start_timestamp_seconds` | the Java machine |
 
