@@ -149,7 +149,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ include "cern-jobs-collector.certificate.secret" . }}
-                  key: {{ .Values.certificate.keys.passphrase }}
+                  key: {{ .Values.certificate.passphraseKey }}
             - name: SITES
               value: {{ .Values.mlclient.sites | quote }}
             {{- with .Values.mlclient.apmonConfig }}
@@ -225,8 +225,8 @@ spec:
           secret:
             secretName: {{ include "cern-jobs-collector.certificate.secret" . }}
             items:
-              - key: {{ .Values.certificate.keys.certificate }}
+              - key: {{ .Values.certificate.certificateKey }}
                 path: usercert.pem
-              - key: {{ .Values.certificate.keys.privateKey }}
+              - key: {{ .Values.certificate.privateKeyKey }}
                 path: userkey.pem
 {{- end }}

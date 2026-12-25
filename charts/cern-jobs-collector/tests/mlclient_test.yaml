@@ -33,7 +33,7 @@ tests:
       - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '-XX:\+DisableExplicitGC'}
   - it: gets password and passphrase from Secrets, by the names of their keys
     documentSelector: {path: kind, value: Deployment}
-    set: {database.keys.password: db-password, certificate.keys.passphrase: phrase}
+    set: {database.passwordKey: db-password, certificate.passphraseKey: phrase}
     asserts:
       - contains:
           path: "spec.template.spec.containers[0].env"
@@ -46,7 +46,7 @@ tests:
           content: {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: database, key: db-password}}}
   - it: sees the certificate and its key as files, and not the passphrase
     documentSelector: {path: kind, value: Deployment}
-    set: {certificate.keys.certificate: cert, certificate.keys.privateKey: private}
+    set: {certificate.certificateKey: cert, certificate.privateKeyKey: private}
     asserts:
       - contains:
           path: spec.template.spec.volumes

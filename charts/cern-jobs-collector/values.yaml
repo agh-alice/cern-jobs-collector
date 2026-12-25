@@ -29,18 +29,18 @@ database:
   # existingSecret holds the password. The chart never makes a Secret. MLClient passes the password through envsubst
   # into a Java .properties file, where \ # ! = : and spaces would corrupt it: hexadecimal digits are safe.
   existingSecret: ""
-  keys:
-    password: password
+  # passwordKey is the name of its key in there
+  passwordKey: password
 
 # certificate is the Grid identity that asks CERN: a certificate of the ALICE virtual organisation.
 certificate:
   # existingSecret holds the certificate and its key, both PEM, and the passphrase of the key without a newline at the end.
   # MLClient and the fetcher read them only when they start.
   existingSecret: ""
-  keys:
-    certificate: usercert.pem
-    privateKey: userkey.pem
-    passphrase: pem-passphrase
+  # certificateKey, privateKeyKey and passphraseKey are the names of the three in there
+  certificateKey: usercert.pem
+  privateKeyKey: userkey.pem
+  passphraseKey: pem-passphrase
 
 # mlclient is the inherited collector: it hears from MonALISA which jobs run, and writes one row for each into job_info.
 mlclient:

@@ -98,7 +98,7 @@ spec:
             - {name: X509_USER_CERT, value: /run/fetcher/usercert.pem}
             - {name: X509_USER_KEY, value: /run/fetcher/userkey.pem}
             - name: PEM_PASSPHRASE
-              valueFrom: {secretKeyRef: {name: {{ include "cern-jobs-collector.certificate.secret" . }}, key: {{ .Values.certificate.keys.passphrase }}}}
+              valueFrom: {secretKeyRef: {name: {{ include "cern-jobs-collector.certificate.secret" . }}, key: {{ .Values.certificate.passphraseKey }}}}
             - {name: POSTGRES_HOST, value: {{ include "cern-jobs-collector.database.host" . | quote }}}
             - {name: POSTGRES_PORT, value: {{ .Values.database.port | quote }}}
             - {name: POSTGRES_USER, value: {{ include "cern-jobs-collector.database.user" . | quote }}}
@@ -134,8 +134,8 @@ spec:
             secretName: {{ include "cern-jobs-collector.certificate.secret" . }}
             defaultMode: 0440
             items:
-              - {key: {{ .Values.certificate.keys.certificate }}, path: usercert.pem}
-              - {key: {{ .Values.certificate.keys.privateKey }}, path: userkey.pem}
+              - {key: {{ .Values.certificate.certificateKey }}, path: usercert.pem}
+              - {key: {{ .Values.certificate.privateKeyKey }}, path: userkey.pem}
 ---
 apiVersion: v1
 kind: Service

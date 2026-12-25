@@ -144,7 +144,7 @@ spec:
           secret:
             secretName: {{ $secret }}
             items:
-              - key: {{ .Values.certificate.keys.certificate }}
+              - key: {{ .Values.certificate.certificateKey }}
                 path: usercert.pem
 ---
 apiVersion: v1
@@ -245,7 +245,7 @@ spec:
               x509_source_errors_total{reason="{{`{{ $labels.reason }}`}}"} grew in the
               last hour for source grid-certificate. Typical reasons: not_found or
               permission_denied (the Secret volume is empty or unreadable), bad_pem or
-              no_certificate_found ({{ .Values.certificate.keys.certificate }} in {{ $secret }} is not a PEM
+              no_certificate_found ({{ .Values.certificate.certificateKey }} in {{ $secret }} is not a PEM
               certificate). Until it reads the file again the expiry alerts cannot
               fire. Check the exporter logs (kubectl -n {{ .Release.Namespace }} logs
               deploy/{{ $name }}) and the Secret; the runbook, section 4.

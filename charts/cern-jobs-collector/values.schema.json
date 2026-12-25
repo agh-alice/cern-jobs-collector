@@ -28,11 +28,7 @@
         "name": {"type": "string"},
         "user": {"type": "string"},
         "existingSecret": {"type": "string"},
-        "keys": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {"password": {"type": "string", "minLength": 1}}
-        }
+        "passwordKey": {"type": "string", "minLength": 1}
       }
     },
     "certificate": {
@@ -40,15 +36,9 @@
       "additionalProperties": false,
       "properties": {
         "existingSecret": {"type": "string"},
-        "keys": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "certificate": {"type": "string", "minLength": 1},
-            "privateKey": {"type": "string", "minLength": 1},
-            "passphrase": {"type": "string", "minLength": 1}
-          }
-        }
+        "certificateKey": {"type": "string", "minLength": 1},
+        "privateKeyKey": {"type": "string", "minLength": 1},
+        "passphraseKey": {"type": "string", "minLength": 1}
       }
     },
     "mlclient": {

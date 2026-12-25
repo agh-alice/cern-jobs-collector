@@ -66,7 +66,7 @@ An image as repository, repository:tag, repository@digest or repository:tag@dige
 {{- define "cern-jobs-collector.database.password" -}}
 secretKeyRef:
   name: {{ required "database.existingSecret is not set: the Secret with the database password" .Values.database.existingSecret }}
-  key: {{ .Values.database.keys.password }}
+  key: {{ .Values.database.passwordKey }}
 {{- end }}
 
 {{- define "cern-jobs-collector.certificate.secret" -}}
