@@ -40,7 +40,7 @@ final class Rows {
             + "SELECT v.* FROM unnest(?::bigint[], ?::numeric[], ?::numeric[], ?::text[], ?::bigint[], ?::text[], ?::bigint[], ?::bigint[], ?::bigint[], "
             + "?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::text[], ?::bigint[]) v (" + TRACE_COLUMNS + ") "
             + "JOIN flagged USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
-            + Arrays.stream(TRACE_COLUMNS.split(", ")).skip(1).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
+            + Arrays.stream(TRACE_COLUMNS.split(", ")).skip(1).map(c -> c + " = coalesce(excluded." + c + ", t." + c + ")").collect(Collectors.joining(", "))
             + " WHERE t.lastStatusChangeTimestamp IS NULL OR t.lastStatusChangeTimestamp < excluded.lastStatusChangeTimestamp";
     /**
      * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or

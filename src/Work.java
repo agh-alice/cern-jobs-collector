@@ -55,7 +55,7 @@ final class Work {
             this.wantsTrace = missing.wantsTrace;
             this.reread = missing.reread;
             this.old = missing.old();
-            this.rank = old ? seconds : id;
+            this.rank = id;
             this.backlog = backlog;
             this.since = since;
             this.due = due;
