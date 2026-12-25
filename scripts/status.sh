@@ -110,11 +110,13 @@ if [ -n "${deployments[fetcher]-}" ]; then
   echo "${deployments[fetcher]}: may ask $allowed times a second of at most $limit"
   unwritable=$(value job_details_allowance_unwritable 2>/dev/null) || unwritable=0
   if above "$mean" 0 && above "$limit" "$mean"; then echo "  on average over a day at most $mean: $(value job_details_allowance_requests) left of what may go above that"; fi
+  waits=0 # jobs, of all kinds
   for kind in jdl status trace; do
     waiting=$(value "job_details_jobs_waiting{kind=\"$kind\",backlog=\"false\"}")
     backlog=$(value "job_details_jobs_waiting{kind=\"$kind\",backlog=\"true\"}")
     oldest=$(value "job_details_oldest_unasked_seconds{kind=\"$kind\",backlog=\"false\"}")
     echo "  $kind: $waiting wait, $backlog more from before; the longest for $oldest s"
+    waits=$((waits + waiting + backlog))
     if above "$oldest" 1200; then problem "jobs wait for more than 20 minutes for the first question about their $kind"; fi
   done
   # shellcheck disable=SC2016 # expanded in the pod
@@ -123,7 +125,9 @@ if [ -n "${deployments[fetcher]-}" ]; then
     problem "somebody has stopped the fetcher: make fetcher-go"
   elif above "$unwritable" 0; then
     problem "the fetcher asks nothing: it cannot write down what is left of its allowance (its log says why, a full directory perhaps). The kubelet starts it anew after ten minutes of that"
-  elif above "$limit" 0 && above "$(awk -v c="$ceiling" 'BEGIN {print c / 2}')" "$allowed"; then
+  # Only while jobs wait, as the alert JobDetailsSlowedDown: it goes faster again by the answers it gets, and with nothing to
+  # ask there are none.
+  elif above "$waits" 0 && above "$limit" 0 && above "$(awk -v c="$ceiling" 'BEGIN {print c / 2}')" "$allowed"; then
     problem "the fetcher runs at less than half its speed. It has started a minute ago, or CERN is slow or failing, or the database is away: its log says which"
   fi
 fi

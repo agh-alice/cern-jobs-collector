@@ -107,7 +107,7 @@ build: ## Build the image IMAGE, and the collector's own, IMAGE-collector
 	scripts/build.sh
 
 .PHONY: test
-test: $(TEST) $(TOOLS)/promtool ## The fetcher's tests against IMAGE, without any network, all but the long ones; 16 minutes. Linux only
+test: $(TEST) $(TOOLS)/promtool ## The fetcher's tests against IMAGE, without any network, all but the long ones; half an hour. Linux only
 	tests/image_starts.sh "$(IMAGE)"
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not (test_collector_ or $(LONG))" $(ARGS)
 

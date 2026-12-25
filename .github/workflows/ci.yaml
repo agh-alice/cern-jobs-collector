@@ -28,7 +28,7 @@ jobs:
         target: [test, test-collector, test-acceptance]
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45  # test, the longest of the three, takes about half an hour
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
