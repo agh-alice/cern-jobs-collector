@@ -16,6 +16,10 @@ import java.util.function.BooleanSupplier;
 final class CollectorMetrics {
     private static final String PREFIX = "jobs_collector_";
     private static final String[] REASONS = {"malformed", "ambiguous", "other_cluster", "too_old", "by_database"};
+    private static final String[] COUNT_REASONS = {"malformed", "not_whole", "incomplete", "user", "full", "by_database"};
+    private static final String[] GAUGES = {"alice_jobs_running", "alice_jobs_waiting"}; // of all jobs, by CERN's own count
+    /** Older than this, by CERN's clock, they are not shown: ten minutes without a newer one is no number to act on. */
+    private static final long STALE = 600_000;
 
     private static final class Histogram {
         final double[] bounds;
@@ -36,6 +40,14 @@ final class CollectorMetrics {
     }
 
     private final Changes changes;
+    private final boolean counts; // whether CERN's counts are kept
+    private final Map<String, Long> countsRefused = new LinkedHashMap<>(); // by reason
+    private final long[] allJobsAt = new long[GAUGES.length]; // CERN's time of the number, milliseconds
+    private final int[] allJobs = new int[GAUGES.length];
+    private long countsWritten;
+    private long countsRepeated;
+    private long countsWritesFailed;
+    private final long[] countsLast = new long[2]; // CERN's time of the newest set in the table, of the sites and of all jobs, ms
     private final Map<String, Long> heard = new LinkedHashMap<>(); // by status
     private final Map<String, Long> refused = new LinkedHashMap<>(); // by reason
     private final Histogram write = new Histogram(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20);
@@ -52,11 +64,39 @@ final class CollectorMetrics {
     private long lastWrite;
     private boolean reached; // the table, ever
 
-    CollectorMetrics(Changes changes) {
+    CollectorMetrics(Changes changes, boolean counts) {
         this.changes = changes;
+        this.counts = counts;
+        for (String reason : COUNT_REASONS) countsRefused.put(reason, 0L);
         for (JobStatus status : JobStatus.values()) if (status != JobStatus.ANY) heard.put(status.name(), 0L);
         heard.put("UNKNOWN", 0L);
         for (String reason : REASONS) refused.put(reason, 0L);
+    }
+
+    synchronized void countsRefused(String reason, long n) {
+        countsRefused.merge(reason, n, Long::sum);
+    }
+
+    synchronized void countsWrote(int added, int there) {
+        countsWritten += added;
+        countsRepeated += there;
+    }
+
+    /** @param time CERN's, of a row of counts that is in the table now, new or there already */
+    synchronized void countsInTable(boolean ofAllJobs, long time) {
+        int of = ofAllJobs ? 1 : 0;
+        countsLast[of] = Math.max(countsLast[of], time);
+    }
+
+    synchronized void countsWriteFailed() {
+        countsWritesFailed++;
+    }
+
+    /** How many jobs CERN says are running (0) or waiting (1), of all jobs. An older number than the one shown is not taken. */
+    synchronized void allJobs(int gauge, long time, int number) {
+        if (time < allJobsAt[gauge]) return;
+        allJobsAt[gauge] = time;
+        allJobs[gauge] = number;
     }
 
     synchronized void change(String status) {
@@ -137,8 +177,26 @@ final class CollectorMetrics {
         one(s, "reconnects_total", "counter", "Other proxies taken because nothing came", reconnects);
         one(s, "last_write_timestamp_seconds", "gauge", "When the last batch was written", lastWrite / 1000.0);
         one(s, "partitions_dropped_total", "counter", "Days dropped because they were old", partitionsDropped);
+        if (counts) counts(s);
         Jvm.write(s, PREFIX);
         return s.toString();
+    }
+
+    private void counts(StringBuilder s) {
+        one(s, "counts_rows_written_total", "counter", "Rows added to the table of CERN's counts", countsWritten);
+        one(s, "counts_rows_repeated_total", "counter", "Rows of counts that were in the table already", countsRepeated);
+        one(s, "counts_writes_failed_total", "counter", "Tries to write counts that failed", countsWritesFailed);
+        family(s, "counts_refused_total", "counter", "Values, or sets of a place, of CERN's counts that are not written, by why");
+        countsRefused.forEach((reason, n) -> sample(s, "counts_refused_total", "{reason=\"" + reason + "\"}", n));
+        family(s, "counts_last_timestamp_seconds", "gauge", "CERN's time of the newest counts that are in the table, of the sites and of all jobs");
+        sample(s, "counts_last_timestamp_seconds", "{of=\"sites\"}", countsLast[0] / 1000.0);
+        sample(s, "counts_last_timestamp_seconds", "{of=\"all_jobs\"}", countsLast[1] / 1000.0);
+        for (int i = 0; i < GAUGES.length; i++) {
+            if (System.currentTimeMillis() - allJobsAt[i] >= STALE) continue;
+            String state = GAUGES[i].substring(GAUGES[i].lastIndexOf('_') + 1);
+            s.append("# HELP ").append(GAUGES[i]).append(" Jobs of ALICE that are ").append(state).append(", by CERN's own count.\n# TYPE ").append(GAUGES[i]).append(" gauge\n")
+                    .append(GAUGES[i]).append(' ').append(allJobs[i]).append('\n');
+        }
     }
 
     private static void histogram(StringBuilder s, String name, String help, Histogram h) {

@@ -2,7 +2,9 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Writes the changes into the table, in a thread of its own, oldest first. Whatever the database does, it tries again, for
@@ -10,6 +12,9 @@ import java.util.List;
  *
  * A change leaves the queue when it is committed. What was committed in the last five minutes is written once more after
  * the connection has broken: an asynchronous replica that takes over may not have had it yet. A repeat changes nothing.
+ *
+ * CERN's counts of jobs are written over the same connection, once a minute and only when no full batch of changes waits:
+ * whatever becomes of that, the changes go on.
  */
 final class JobsWriter {
     private static final int BATCH = 5000;
@@ -30,6 +35,7 @@ final class JobsWriter {
     private static final double SETTLED = 10;
     private static final int PORTION = 1000;
     private static final int MOST_LOOKED_FOR = 100_000;
+    private static final double COUNTS_EVERY = 60;
 
     /** A change that is known to have happened, by its job and time, but not what it was. */
     private static final class Unnamed {
@@ -56,6 +62,10 @@ final class JobsWriter {
     private final JobStatusTable table;
     private final CollectorMetrics metrics;
     private final int keepDays;
+    private final JobCounts counts; // null: switched off
+    private final JobCountsTable countsTable = new JobCountsTable();
+    private long countsAt = System.nanoTime();
+    private String countsSaid = "";
     private final ArrayDeque<Written> recent = new ArrayDeque<>();
     private final ArrayDeque<Unnamed> unnamed = new ArrayDeque<>(); // guarded by itself
     private int remembered; // changes in recent
@@ -67,11 +77,12 @@ final class JobsWriter {
     private volatile long confirmed = System.nanoTime(); // when everything was last found in order
     private volatile long committedAt = System.nanoTime() - Time.nanos(LATELY);
 
-    JobsWriter(Changes changes, JobStatusTable table, CollectorMetrics metrics, int keepDays) {
+    JobsWriter(Changes changes, JobStatusTable table, CollectorMetrics metrics, int keepDays, JobCounts counts) {
         this.changes = changes;
         this.table = table;
         this.metrics = metrics;
         this.keepDays = keepDays;
+        this.counts = counts;
     }
 
     /** Never returns. */
@@ -104,6 +115,8 @@ final class JobsWriter {
                 if (!said.isEmpty()) Log.line("the database takes rows again");
                 said = "";
                 wait = 1;
+                // The changes first, always: not while a full batch of them waits, nor on the way to the end.
+                if (batch.size() < BATCH && !finishing) writeCounts();
                 // A full batch means there is more: at once.
                 if (batch.size() < BATCH) changes.await(BATCH, Time.nanos(EVERY));
             } catch (SQLException e) {
@@ -119,6 +132,43 @@ final class JobsWriter {
                 wait = Math.min(LONGEST_WAIT, wait * 2);
             }
         }
+    }
+
+    /**
+     * At most one batch of counts, once a minute, or a second later if there are more. What fails here is the counts'
+     * alone: it is counted and said, and what is not written stays for the next time. A connection that has broken is left
+     * broken, for the changes to see.
+     */
+    private void writeCounts() {
+        if (counts == null || System.nanoTime() - countsAt < 0) return;
+        countsAt = System.nanoTime() + Time.nanos(COUNTS_EVERY);
+        Pulse.beat();
+        try {
+            table.use(countsTable::create); // also with nothing to write yet: whoever reads finds it
+            List<JobCounts.Row> batch = counts.head(BATCH);
+            if (!batch.isEmpty()) {
+                writeCounts(batch);
+                counts.done(batch.size());
+                if (!counts.head(1).isEmpty()) countsAt = System.nanoTime() + Time.nanos(EVERY);
+            }
+            if (!countsSaid.isEmpty()) Log.line("the database takes counts again");
+            countsSaid = "";
+        } catch (SQLException | RuntimeException e) {
+            countsTable.forget();
+            metrics.countsWriteFailed();
+            String why = e instanceof SQLException ? String.valueOf(e.getMessage()) : e.toString();
+            if (!why.equals(countsSaid)) Log.line("the database takes no counts, trying again in a minute: %s", why);
+            countsSaid = why;
+        }
+    }
+
+    private void writeCounts(List<JobCounts.Row> batch) throws SQLException {
+        Map<JobCounts.Row, String> refused = new LinkedHashMap<>();
+        int added = countsTable.write(table, batch, refused);
+        for (String row : refused.values()) Log.line("the database refuses the counts of %s", row);
+        metrics.countsRefused("by_database", refused.size());
+        metrics.countsWrote(added, batch.size() - added - refused.size());
+        for (JobCounts.Row row : batch) if (!refused.containsKey(row)) metrics.countsInTable(row.ofAllJobs, row.time);
     }
 
     /** The end wakes it: it does not sit out its wait then. */
@@ -297,7 +347,7 @@ final class JobsWriter {
     }
 
     /** Bad or too much data, or a constraint: another try would end the same way. */
-    private static boolean refusesTheRow(SQLException e) {
+    static boolean refusesTheRow(SQLException e) {
         String state = String.valueOf(e.getSQLState());
         return state.startsWith("22") || state.startsWith("23") || state.startsWith("54");
     }

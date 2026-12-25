@@ -15,6 +15,23 @@ make collector-restart NAMESPACE=... CONTEXT=... CONFIRM=yes           # after a
 
 A restart replaces one pod after the other, so nothing is missed. **Not while the database is away:** what waits in their memory would be gone.
 
+## CERN's counts of jobs
+
+Every two minutes CERN publishes how many jobs run and wait by site, and how many entered each state; the collector keeps that in `job_counts` ([decision 7](../decisions/0007-cerns-counts-of-jobs.md) says what a count means and what not; every column has a comment in the database). To get it as CSV:
+
+```bash
+make counts NAMESPACE=... CONTEXT=...                                        # all jobs, the last day, set by set
+make counts NAMESPACE=... CONTEXT=... SITE='*' RESOLUTION=1h SINCE=2026-12-25 UNTIL=2026-12-26
+```
+
+`RESOLUTION=2m` (the sets as they come), `1h` or `1d`; `SITE=` a site, `'*'` for every site and the total, without it `(all jobs)`; `SINCE=` and `UNTIL=` in any form PostgreSQL reads, UTC without a zone. Without `SINCE=`: a day, 7 days or 90 days. The CSV goes to standard output; which cluster is asked goes to the other one. It only reads.
+
+In an hour or day, `sets` below `sets_expected` means missing time, not few jobs. An empty value was not sent, which is not 0. For peaks there are `entered_started_max`, `entered_done_max` and `entered_any_error_max`: the greatest number in one set, which is two minutes.
+
+After a start what the past brings is written some minutes later: the first set of a site is waited for in case more of it comes.
+
+`COUNTS: "off"` in `collector.settings` turns them off, with a restart of the pods; the changes of status go on as before.
+
 ## When an alert fires
 
 | Alert | Means | What to do |
@@ -26,6 +43,8 @@ A restart replaces one pod after the other, so nothing is missed. **Not while th
 | `JobsCollectorRefuses` | changes were left out: refused by the database, unreadable, or too old | the log of the pod says which and why |
 | `JobsCollectorGap` | what happened in a break is lost: the past did not reach back over it, or has changes whose status it cannot tell | the log says from when to when. Nothing brings it back; tell whoever uses the table, and look why both were away |
 | `JobsCollectorDrops` | no room left in memory, changes are dropped | bring the database back at once. If only one drops them, the other one has them |
+| `JobsCollectorCountsMissing` | CERN's counts, of the sites or of all jobs, have not reached the table for 30 minutes, while changes are heard | the log says why: "takes no rows": the database is away; "takes no counts" names its answer for them; "only a part": MonALISA's summaries come incomplete; none of these: none come, CERN's service that makes them is silent. MonALISA keeps them for some hours, a new start asks for the last hour |
+| `JobsCollectorCountsRefused` | some of CERN's counts were not kept: refused by the database, not whole or unreadable, too many waiting, or about a user | the log of the pod says which and why. About a user: it is never asked for, so look at the subscription at once |
 | `JobsCollectorRestless` | one has changed its proxy more than six times in an hour, because it heard nothing | if the other one is well, delete this pod; if both do it, see `JobsCollectorDeaf` |
 
 The metrics are `jobs_collector_*`, on port 9405, with `/healthz` (its threads turn; neither the database nor CERN count) and `/readyz` (it has heard something and reached the database once, and stays so: a pod that says it is not ready may be taken away, with all that waits in its memory).

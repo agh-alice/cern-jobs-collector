@@ -6,20 +6,23 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * The only class that reaches CERN: MonALISA's client library, subscribed to the changes of status that CERN's central
- * service reports (JAliEn's TaskQueueUtils.sendJobStatusToML). No test starts it.
+ * service reports (JAliEn's TaskQueueUtils.sendJobStatusToML), and to its summaries of how many jobs there are by site.
+ * No test starts it.
  *
  * The library reads its settings from a file named by the property `lia.Monitor.ConfigURL`, at the first use of any of its
  * classes. So this object is made before anything else touches the library, writes the file once and leaves it alone:
- * the library watches it, and when it changes it drops every subscription that is not listed in it. So ours is listed
+ * the library watches it, and when it changes it drops every subscription that is not listed in it. So ours are listed
  * there, and only there; `registerPredicate` would not survive that.
  */
 final class MonalisaSource implements Source {
     static final String CLUSTER = "TaskQueue_Jobs_ALICE";
 
+    private final boolean counts;
     private volatile Main client;
 
     /**
@@ -27,15 +30,36 @@ final class MonalisaSource implements Source {
      * first, then what happens from now on. The library sends it again to every proxy it connects to.
      */
     static String subscription(int history) {
-        return "*/" + CLUSTER + "/*/" + (history > 0 ? -1000L * history : -1) + "/-1/jobID|statusID";
+        return "*/" + CLUSTER + "/*/" + from(history) + "/-1/jobID|statusID";
+    }
+
+    /**
+     * The counts of jobs. Of the sites in parts, because CERN gives each predicate 10,000 values of the past at most. Of
+     * all jobs: the node _TOTALS_ of the users' cluster, named here, so that nothing about a user is ever sent to us; its
+     * other nodes are users, by name. Every value it has, so that a new state is heard of.
+     */
+    static List<String> countSubscriptions(int history) {
+        String times = "/" + from(history) + "/-1/";
+        List<String> predicates = new ArrayList<>();
+        for (List<String> names : JobCounts.OF_SITES) predicates.add("*/" + JobCounts.SITES + "/*" + times + String.join("|", names));
+        predicates.add("*/" + JobCounts.USERS + "/" + JobCounts.TOTALS + times + "*");
+        return predicates;
+    }
+
+    private static long from(int history) {
+        return history > 0 ? -1000L * history : -1;
     }
 
     MonalisaSource(JobsCollector.Settings settings) throws IOException {
+        List<String> predicates = new ArrayList<>(List.of(subscription(settings.history)));
+        if (settings.counts) predicates.addAll(countSubscriptions(settings.countsHistory));
+        counts = settings.counts;
         Path file = settings.stateDir.resolve("App.properties");
         Files.write(file, List.of(
                 "lia.Monitor.LUSs = " + settings.lookup,
                 "lia.Monitor.group = " + settings.group,
-                "lia.Monitor.JiniClient.Store.predicates=" + subscription(settings.history),
+                // separated by commas, at which the library splits; the names in one by |
+                "lia.Monitor.JiniClient.Store.predicates=" + String.join(",", predicates),
                 "handlers= java.util.logging.ConsoleHandler",
                 ".level = WARNING",
                 "java.util.logging.ConsoleHandler.level = WARNING",
@@ -62,10 +86,10 @@ final class MonalisaSource implements Source {
 
     @Override
     public void start(DataReceiver receiver) {
-        Main main = new Main(); // reads the subscription from the settings
+        Main main = new Main(); // reads the subscriptions from the settings
         main.addDataReceiver(receiver);
         client = main;
-        Log.line("listening to %s", CLUSTER);
+        Log.line("listening to %s%s", CLUSTER, counts ? ", " + JobCounts.SITES + " and " + JobCounts.USERS + " (" + JobCounts.TOTALS + " only)" : "");
     }
 
     /** The library then keeps away from the proxy it had for 5 minutes, and subscribes again with another one. */

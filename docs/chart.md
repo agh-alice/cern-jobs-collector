@@ -37,7 +37,7 @@ It can have 43 connections to the database at once (10 as a rule), and changes a
 
 - **Two pods, always.** After a break MonALISA repeats only the last 5,000 changes, at high load some 20 seconds, so one program alone cannot close its own gap. Both write the same rows, and the key of the table makes that harmless. Hence a new pod before an old one goes, and rather not both on one node.
 - **A budget keeps one of them while a node is emptied, unless neither is ready** ([`unhealthyPodEvictionPolicy: AlwaysAllow`](https://kubernetes.io/docs/tasks/run-application/configure-pdb/)). A pod that has been ready stays so while the database is away, because what waits in its memory would be gone with it. A new one that has never reached the database is not ready, and the policy lets it go.
-- **The fetcher still needs MLClient.** It takes its work from `job_info`, and the new collector writes `job_status_changes`. With the new one alone the fetcher would run and find nothing, without a word, so the chart refuses it until the new one writes `job_info`, too.
+- **The fetcher still needs MLClient.** It takes its work from `job_info`, and the new collector writes `job_status_changes` (and CERN's counts into `job_counts`). With the new one alone the fetcher would run and find nothing, without a word, so the chart refuses it until the new one writes `job_info`, too.
 
 ## The images
 

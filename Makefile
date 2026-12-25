@@ -54,10 +54,14 @@ SECRET :=
 CERTIFICATE :=
 KEY :=
 PASSPHRASE_FILE :=
+SINCE :=
+UNTIL :=
+RESOLUTION :=
+SITE :=
 # yes, if the cluster was named on the command line and not only inherited from the environment
 CLUSTER_GIVEN := $(if $(or $(and $(filter command,$(origin KUBECONFIG)),$(KUBECONFIG)),$(and $(filter command,$(origin CONTEXT)),$(CONTEXT))),yes)
 export KUBECONFIG CONTEXT CLUSTER_GIVEN NAMESPACE RELEASE MLCLIENT COLLECTOR FETCHER DB_POD DB_NAMESPACE DB_CONTAINER DB_NAME DB_TIMEOUT
-export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE
+export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE SINCE UNTIL RESOLUTION SITE
 
 CHART := charts/cern-jobs-collector
 CHART_VERSION = $(shell sed -n 's/^version: //p' $(CHART)/Chart.yaml)
@@ -178,6 +182,10 @@ status: ## Do they work? Pods, the newest rows, the fetcher's speed; fails if so
 .PHONY: verify
 verify: ## Are the jobs complete? The last hour's, by the database; fails below MINIMUM=95 percent
 	@scripts/verify.sh
+
+.PHONY: counts
+counts: ## CERN's counts of jobs by site as CSV: SINCE=, UNTIL=, RESOLUTION=2m, 1h or 1d, SITE= ('*' for all)
+	@scripts/counts.sh
 
 .PHONY: logs
 logs: ## The log of PART=mlclient, collector or fetcher; TAIL=50, FOLLOW=yes

@@ -3,8 +3,8 @@ name: cern-jobs-collector
 description: Collects data about the Grid jobs of the ALICE experiment at CERN into a PostgreSQL database
 type: application
 # One version for the chart, the image and the Git tag: they are released together (make release).
-version: 0.2.0
-appVersion: "0.2.0"
+version: 0.3.0
+appVersion: "0.3.0"
 home: https://github.com/agh-alice/cern-jobs-collector
 sources:
   - https://github.com/agh-alice/cern-jobs-collector

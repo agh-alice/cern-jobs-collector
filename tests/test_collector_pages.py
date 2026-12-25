@@ -17,6 +17,7 @@ FAMILIES = {
     "changes_total", "changes_refused_total", "changes_waiting", "oldest_waiting_seconds", "changes_dropped_total", "rows_written_total", "rows_repeated_total",
     "writes_failed_total", "write_seconds", "change_to_row_seconds", "last_change_timestamp_seconds", "reconnects_total", "last_write_timestamp_seconds",
     "start_timestamp_seconds", "partitions_dropped_total", "heap_used_bytes", "heap_max_bytes", "gc_seconds_total", "gap_seconds_total", "library_errors_total", "changes_unresolved_total",
+    "counts_rows_written_total", "counts_rows_repeated_total", "counts_writes_failed_total", "counts_refused_total", "counts_last_timestamp_seconds",
 }  # fmt: skip
 
 
@@ -54,6 +55,11 @@ def test_collector_metrics_are_all_there_from_the_start_and_prometheus_takes_the
         f'changes_refused_total{{reason="{r}"}}' for r in ("malformed", "ambiguous", "other_cluster", "too_old", "by_database")
     }
     assert metrics['changes_total{status="DONE"}'] == 0
+    assert {name for name in metrics if name.startswith("counts_refused_total")} == {
+        f'counts_refused_total{{reason="{r}"}}' for r in ("malformed", "not_whole", "incomplete", "user", "full", "by_database")
+    }
+    assert metrics['counts_last_timestamp_seconds{of="sites"}'] == 0 == metrics['counts_last_timestamp_seconds{of="all_jobs"}']
+    assert "alice_jobs_running" not in metrics
     collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
     rig.wait_for(lambda: collector.metrics()["rows_written_total"] == 1, 10)
     after = collector.page("metrics")

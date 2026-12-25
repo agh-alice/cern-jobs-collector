@@ -84,8 +84,8 @@ mlclient:
       limits: {memory: 256Mi}
 
 # collector is the new collector, ours, which is to take mlclient's place (docs/decisions/0004). It only listens: it needs no
-# certificate. It writes a table of its own, job_status_changes; until it writes job_info, too, the fetcher needs mlclient.
-# Off until it stands; both may run side by side.
+# certificate. It writes tables of its own, job_status_changes and job_counts; until it writes job_info, too, the fetcher
+# needs mlclient. Off until it stands; both may run side by side.
 collector:
   enabled: false
   # fullnameOverride: a name of its own even beside others, so that nobody mistakes it for mlclient
@@ -109,6 +109,12 @@ collector:
     KEEP_DAYS: 7
     # MAX_CHANGES_IN_MEMORY while the database is away: 11 hours at 50 a second. More of them need more memory, below.
     MAX_CHANGES_IN_MEMORY: 2000000
+    # COUNTS: CERN's own counts of jobs by site, every two minutes, into job_counts and its views; "on" or "off", quoted
+    COUNTS: "on"
+    # COUNTS_HISTORY_SECONDS of them it asks for when it connects. For all jobs the hour comes whole. For the sites it is
+    # more than CERN delivers: 10,000 values for each predicate, so 10,000 / (68 sites x 6 names) sets of 2 minutes, some
+    # 49 minutes, for the widest one.
+    COUNTS_HISTORY_SECONDS: 3600
   # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit; the buffers of the MonALISA
   # library come on top of what 2,000,000 waiting changes take.
   resources:

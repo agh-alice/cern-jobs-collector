@@ -67,9 +67,10 @@ metrics() {
   kube exec "$2" --container="$(container "$1")" -- sh -c 'echo "# now $(date +%s)"; exec curl --silent --show-error --fail --max-time 10 "$1"' sh "http://127.0.0.1:$port/metrics"
 }
 
-# ask FILE: what the database answers to the SQL in it, fields separated by |. It is asked in the container `watch` of
-# MLClient, which has psql and the login; or, with DB_POD=, in a pod of the database. Read only, and not for ever: the
-# tables are large, and the collector writes all the time.
+# ask FILE [ARGUMENT...]: what the database answers to the SQL in it, fields separated by |; the arguments go to psql, as
+# --set=name=value for the SQL's variables. It is asked in the container `watch` of MLClient, which has psql and the login;
+# or, with DB_POD=, in a pod of the database. Read only, and not for ever: the tables are large, and the collector writes
+# all the time.
 ask() {
   local where=(--namespace="$NAMESPACE") mlclient
   if [ -n "${DB_POD-}" ]; then
@@ -80,7 +81,7 @@ ask() {
   fi
   kubectl ${CONTEXT:+--context="$CONTEXT"} exec --stdin "${where[@]}" -- \
     env "PGOPTIONS=-c statement_timeout=${DB_TIMEOUT:-120s} -c default_transaction_read_only=on" \
-    psql --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 ${DB_NAME:+--dbname="$DB_NAME"} --file=- <"$1"
+    psql --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 ${DB_NAME:+--dbname="$DB_NAME"} "${@:2}" --file=- <"$1"
 }
 
 # programs: finds out which of the three are here and fills `deployments`, by part. One that has neither a setting nor a Deployment

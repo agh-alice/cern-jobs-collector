@@ -149,3 +149,71 @@ tests:
     alert_rule_test:
       - {eval_time: 19m, alertname: JobsCollectorGap, exp_alerts: []}
       - {eval_time: 30m, alertname: JobsCollectorGap, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs, job: jobs-collector, pod: a}}]}
+
+  - name: counts-that-stop-while-the-changes-go-on
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_start_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x90'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x90'}
+      - {series: 'jobs_collector_start_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="b"}', values: '0x90'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="b"}', values: '0+60x90'}
+      # of the sites: one stops at the 10th minute, the other one at the 20th; of all jobs they go on
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a",of="sites"}', values: '0+60x10 600x80'}
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="b",of="sites"}', values: '0+60x20 1200x70'}
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a",of="all_jobs"}', values: '0+60x90'}
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="b",of="all_jobs"}', values: '0+60x90'}
+    alert_rule_test:
+      - {eval_time: 49m, alertname: JobsCollectorCountsMissing, exp_alerts: []}
+      - {eval_time: 52m, alertname: JobsCollectorCountsMissing, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, of: sites}}]}
+
+  - name: counts-of-all-jobs-that-stop-are-not-hidden-by-those-of-the-sites
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_start_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x90'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x90'}
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a",of="sites"}', values: '0+60x90'}
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a",of="all_jobs"}', values: '0+60x10 600x80'}
+    alert_rule_test:
+      - {eval_time: 39m, alertname: JobsCollectorCountsMissing, exp_alerts: []}
+      - {eval_time: 42m, alertname: JobsCollectorCountsMissing, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, of: all_jobs}}]}
+
+  - name: no-counts-and-no-changes-is-deafness
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_start_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x90'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x10 600x80'}
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a",of="sites"}', values: '0+60x10 600x80'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: JobsCollectorCountsMissing, exp_alerts: []}
+
+  - name: counts-switched-off-are-not-missed
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_start_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x90'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x90'}
+    alert_rule_test:
+      - {eval_time: 60m, alertname: JobsCollectorCountsMissing, exp_alerts: []}
+      - {eval_time: 60m, alertname: JobsCollectorCountsRefused, exp_alerts: []}
+
+  - name: one-that-has-just-started-has-half-an-hour-for-its-first-counts
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_start_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '600x90'}
+      - {series: 'jobs_collector_last_change_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+60x90'}
+      - {series: 'jobs_collector_counts_last_timestamp_seconds{namespace="jobs",job="jobs-collector",pod="a",of="sites"}', values: '0x90'}
+    alert_rule_test:
+      - {eval_time: 39m, alertname: JobsCollectorCountsMissing, exp_alerts: []}
+      - {eval_time: 42m, alertname: JobsCollectorCountsMissing, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, of: sites}}]}
+
+  - name: counts-are-left-out
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_counts_refused_total{namespace="jobs",job="jobs-collector",pod="a",reason="by_database"}', values: '0x20 3x40'}
+      - {series: 'jobs_collector_counts_refused_total{namespace="jobs",job="jobs-collector",pod="a",reason="user"}', values: '0x60'}
+      - {series: 'jobs_collector_counts_refused_total{namespace="jobs",job="jobs-collector",pod="a",reason="incomplete"}', values: '0+24x60'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: JobsCollectorCountsRefused, exp_alerts: []}
+      - eval_time: 25m
+        alertname: JobsCollectorCountsRefused
+        exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, job: jobs-collector, pod: a, reason: by_database}}]
+      - {eval_time: 40m, alertname: JobsCollectorCountsRefused, exp_alerts: []}
