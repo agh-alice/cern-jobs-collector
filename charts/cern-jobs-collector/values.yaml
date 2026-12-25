@@ -84,19 +84,38 @@ mlclient:
       limits: {memory: 256Mi}
 
 # collector is the new collector, ours, which is to take mlclient's place (docs/decisions/0004). It only listens: it needs no
-# certificate. Off until it stands; both may run side by side.
+# certificate. It writes a table of its own, job_status_changes; until it writes job_info, too, the fetcher needs mlclient.
+# Off until it stands; both may run side by side.
 collector:
   enabled: false
   # fullnameOverride: a name of its own even beside others, so that nobody mistakes it for mlclient
   fullnameOverride: jobs-collector
   # image, if it is to run from another one than `image` above, with the same fields
   image: {}
-  # settings are more environment variables for it, NAME: "text". Nothing secret: they stand in the Deployment.
-  settings: {}
-  # resources: a guess, until it has been measured. Its Java heap is 70% of the memory limit.
+  # replicas: two, always side by side. After a break MonALISA repeats only the last 5,000 changes, at high load some 20
+  # seconds, so one alone cannot close its own gap. Both write the same rows, and the table's key makes that harmless.
+  replicas: 2
+  # settings are its environment variables. The schema knows them all, and refuses others.
+  settings:
+    # MONALISA_LOOKUP and MONALISA_GROUP: where and for whom it looks for MonALISA's services
+    MONALISA_LOOKUP: monalisa.cern.ch
+    MONALISA_GROUP: alice
+    # HISTORY_SECONDS it asks for when it connects; MonALISA gives the last 5,000 changes at most
+    HISTORY_SECONDS: 960
+    # SILENCE_SECONDS after which it takes another proxy. The longest pause measured was 11.
+    SILENCE_SECONDS: 30
+    # KEEP_DAYS after which a day is dropped from its table; 0 is never
+    KEEP_DAYS: 7
+    # MAX_CHANGES_IN_MEMORY while the database is away: 11 hours at 50 a second. More of them need more memory, below.
+    MAX_CHANGES_IN_MEMORY: 2000000
+  # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit.
   resources:
-    requests: {cpu: 500m, memory: 1Gi}
-    limits: {memory: 2Gi}
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  # affinity, if it is to be another one than: rather not two on one node
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
 
 # fetcher asks CERN's JAliEn for the JDL, the status and the trace of each job, in place of mlclient's own loops.
 fetcher:

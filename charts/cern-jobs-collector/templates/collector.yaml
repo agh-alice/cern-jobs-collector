@@ -2,12 +2,17 @@
 The new collector, ours: it hears from MonALISA which jobs run, and takes MLClient's place once it has shown that it misses
 nothing that MLClient hears (docs/decisions/0004-replace-the-inherited-collector.md). Until then both run side by side.
 
-It only listens: no Grid certificate, no passphrase, no question to JAliEn. What it can be told beyond the database is
-collector.settings.
+Two pods, always side by side. After a break MonALISA repeats only the last 5,000 changes, at high load some 20 seconds:
+one program alone cannot close its own gap. Both write the same rows, and the table's key makes that harmless. Hence a new
+pod before an old one goes, two nodes where there are two, and a budget that keeps one of them while a node is emptied.
+
+It only listens: no Grid certificate, no passphrase, no question to JAliEn.
 */}}
 {{- $c := .Values.collector }}
 {{- if $c.enabled }}
 {{- $name := include "cern-jobs-collector.name" (list $ "collector") }}
+{{- $sel := printf "{namespace=\"%s\", job=\"%s\"}" .Release.Namespace $name }}
+{{- $runbook := printf "%s/collector.md" (include "cern-jobs-collector.runbooks" .) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,8 +22,10 @@ metadata:
     app: {{ $name }}
     {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
 spec:
-  replicas: 1
-  strategy: {type: Recreate}
+  replicas: {{ $c.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
   selector:
     matchLabels: {app: {{ $name }}}
   template:
@@ -26,7 +33,7 @@ spec:
       labels: {app: {{ $name }}}
     spec:
       automountServiceAccountToken: false
-      # Time to write what it has heard.
+      # It writes what it has heard, for 20 seconds at most.
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
@@ -34,6 +41,26 @@ spec:
         runAsGroup: 65534
         fsGroup: 65534
         seccompProfile: {type: RuntimeDefault}
+      affinity:
+        {{- if $c.affinity }}
+        {{- toYaml $c.affinity | nindent 8 }}
+        {{- else }}
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {app: {{ $name }}}
+        {{- end }}
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: collector
           image: {{ include "cern-jobs-collector.image" (dict "image" ($c.image | default .Values.image) "tag" .Chart.AppVersion) }}
@@ -49,10 +76,13 @@ spec:
                 -Djava.io.tmpdir=/tmp \
                 -Duser.home=/tmp \
                 -Djava.net.preferIPv4Stack=true \
+                -Djava.security.policy=conf/policy.all \
                 -classpath "fetcher:bin$(printf ':%s' lib/*.jar)" \
-                Collector
+                JobsCollector
           env:
             - {name: METRICS_PORT, value: "9405"}
+            # The only place it writes: the settings of the MonALISA library.
+            - {name: STATE_DIR, value: /tmp}
             - {name: POSTGRES_HOST, value: {{ include "cern-jobs-collector.database.host" . | quote }}}
             - {name: POSTGRES_PORT, value: {{ .Values.database.port | quote }}}
             - {name: POSTGRES_USER, value: {{ include "cern-jobs-collector.database.user" . | quote }}}
@@ -60,8 +90,9 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom:
                 {{- include "cern-jobs-collector.database.password" . | nindent 16 }}
+            {{- /* int64: Helm would write 2000000 as 2e+06 */}}
             {{- range $key, $value := $c.settings }}
-            - {name: {{ $key }}, value: {{ $value | quote }}}
+            - {name: {{ $key }}, value: {{ (kindIs "string" $value | ternary $value (int64 $value)) | quote }}}
             {{- end }}
           ports:
             - {name: metrics, containerPort: 9405}
@@ -98,6 +129,22 @@ spec:
   selector: {app: {{ $name }}}
   ports:
     - {name: metrics, port: 9405, targetPort: metrics}
+{{- if gt (int $c.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
+spec:
+  minAvailable: 1
+  # A pod is not ready while the database is away, and then both are not: that must not keep a node from being emptied.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels: {app: {{ $name }}}
+{{- end }}
 {{- if .Values.monitoring.serviceMonitor.enabled }}
 ---
 apiVersion: monitoring.coreos.com/v1
@@ -115,5 +162,89 @@ spec:
     matchLabels: {app: {{ $name }}}
   endpoints:
     - {port: metrics, interval: 30s}
+{{- end }}
+{{- if .Values.monitoring.prometheusRule.enabled }}
+---
+# Unit tests: tests/alerts/jobs-collector.test.yaml. `up` needs the ServiceMonitor above, or one like it.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: jobs-collector
+      rules:
+        # absent of what is up, and not of `up`: so it does not matter whether the pods are down or not there at all. But
+        # then absent knows no labels, and whoever sorts alerts by namespace would not get this one.
+        - alert: JobsCollectorGone
+          expr: absent(up{{ $sel }} == 1)
+          for: 5m
+          labels: {severity: critical, namespace: {{ .Release.Namespace }}}
+          annotations:
+            summary: No new collector is running
+            description: >-
+              No change of a job's status is recorded. What to do: look why the pods of {{ $name }} do not run
+              (kubectl -n {{ .Release.Namespace }} describe pods -l app={{ $name }}), and get one up soon: MonALISA repeats only the
+              last 5,000 changes, and what is older is lost.
+            runbook_url: {{ $runbook }}
+        - alert: JobsCollectorDeaf
+          expr: time() - max by (namespace) (jobs_collector_last_change_timestamp_seconds{{ $sel }}) > 300
+          for: 2m
+          labels: {severity: critical}
+          annotations:
+            summary: No new collector has heard of any job for more than five minutes
+            description: >-
+              There is no such silence at CERN: the longest pause measured was 11 seconds. Each program has tried other proxies of
+              MonALISA by itself. What to do: look into the logs whether they connect at all; if they do, MonALISA itself
+              is silent, which MLClient or ALICE's own monitoring pages show, too. Then ask there.
+            runbook_url: {{ $runbook }}
+        {{- if gt (int $c.replicas) 1 }}
+        - alert: JobsCollectorAlone
+          expr: count by (namespace) (up{{ $sel }} == 1) == 1
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: Only one new collector is left
+            description: >-
+              Nothing is lost yet, but the next restart would leave a gap that nobody closes. What to do: look why the other
+              pod of {{ $name }} does not run: mostly there is no room on another node, or it ends again and again.
+            runbook_url: {{ $runbook }}
+        {{- end }}
+        - alert: JobsCollectorBehind
+          expr: max by (namespace) (jobs_collector_oldest_waiting_seconds{{ $sel }}) > 300
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: Changes have waited for more than five minutes to be written
+            description: >-
+              The database is away, refuses the writes, or is too slow. The changes wait in the memory of the programs, for hours if
+              need be, and nothing is lost before JobsCollectorDrops. What to do: look after the database; the log names its
+              answer. Do not restart the programs meanwhile: what waits would be gone.
+            runbook_url: {{ $runbook }}
+        - alert: JobsCollectorDrops
+          expr: increase(jobs_collector_changes_dropped_total{{ $sel }}[10m]) > 0
+          labels: {severity: critical}
+          annotations:
+            summary: A new collector has no room left and drops changes
+            description: >-
+              {{`{{ $labels.pod }}`}} has more changes waiting than MAX_CHANGES_IN_MEMORY allows. If the other one drops them, too, they
+              are lost for good. What to do: bring the database back at once. JobsCollectorBehind has said for a while that it
+              does not take the writes.
+            runbook_url: {{ $runbook }}
+        - alert: JobsCollectorRestless
+          expr: increase(jobs_collector_reconnects_total{{ $sel }}[1h]) > 6
+          labels: {severity: warning}
+          annotations:
+            summary: A new collector changes its proxy again and again
+            description: >-
+              {{`{{ $labels.pod }}`}} has been connected to MonALISA without hearing anything more than six times in an hour. What to do:
+              if the other one is well, delete this pod, so that it starts elsewhere; if both do it, look at JobsCollectorDeaf.
+            runbook_url: {{ $runbook }}
 {{- end }}
 {{- end }}

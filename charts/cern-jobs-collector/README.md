@@ -51,7 +51,7 @@ Every setting, with its reason: `helm show values oci://ghcr.io/agh-alice/charts
 | MLClient's own loops (`mlclient.detailLoops`) together with a fetcher that asks | both would ask CERN for the same jobs |
 | neither of them asking | job details are lost after a day. If CERN wants it so: `fetcher.nobodyAsks` |
 | more than 120 requests a second or 8 connections | CERN has been told of no more. The program refuses it, too |
-| the fetcher when neither MLClient nor the new collector is on | it asks about the jobs that they have recorded |
+| the fetcher without MLClient | it takes its work from `job_info`, which only MLClient writes. The new collector has a table of its own, `job_status_changes` |
 | a setting it does not know, or a number or switch given as text | Helm reads `"500 "` as 0 and `"false"` as true |
 
 ## Moving a running installation to this chart

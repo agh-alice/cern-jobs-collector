@@ -33,7 +33,11 @@ It can have 43 connections to the database at once (10 as a rule), and changes a
 
 ## The new collector
 
-`collector` in the chart, off by default, is the program that is to take MLClient's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). Nothing keeps the two from running side by side: that is how it has to show that it misses nothing. It only listens, so it gets neither the certificate nor the passphrase. Its name is `jobs-collector` whatever the release is called, so that nobody mistakes one for the other. What it can be told beyond the database is in `collector.settings`, as text, because Helm would write 1000000 as `1e+06`.
+`collector` in the chart, off by default, is the program that is to take MLClient's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). Nothing keeps the two from running side by side: that is how it has to show that it misses nothing. It only listens, so it gets neither the certificate nor the passphrase. Its name is `jobs-collector` whatever the release is called, so that nobody mistakes one for the other.
+
+- **Two pods, always.** After a break MonALISA repeats only the last 5,000 changes, at high load some 20 seconds, so one program alone cannot close its own gap. Both write the same rows, and the key of the table makes that harmless. Hence a new pod before an old one goes, and rather not both on one node.
+- **A budget keeps one of them while a node is emptied, unless neither is ready** ([`unhealthyPodEvictionPolicy: AlwaysAllow`](https://kubernetes.io/docs/tasks/run-application/configure-pdb/)). A pod is not ready while the database is away, and then both are not: with the default policy the node could not be emptied before the database is back.
+- **The fetcher still needs MLClient.** It takes its work from `job_info`, and the new collector writes `job_status_changes`. With the new one alone the fetcher would run and find nothing, without a word, so the chart refuses it until the new one writes `job_info`, too.
 
 ## The images
 

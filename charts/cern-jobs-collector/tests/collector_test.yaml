@@ -16,22 +16,49 @@ tests:
     documentSelector: {path: kind, value: Deployment}
     asserts:
       - equal: {path: spec.template.spec.volumes, value: [{name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}]}
-      - lengthEqual: {path: "spec.template.spec.containers[0].env", count: 6}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: PEM_PASSPHRASE}, any: true}
       - contains:
           path: "spec.template.spec.containers[0].env"
           content: {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: database, key: password}}}
-  - it: takes its settings as environment variables
-    set: {collector.settings: {ONE: "1000000", OTHER: "true"}}
+  - it: gets its settings as whole numbers, not as Helm would write large ones
+    documentSelector: {path: kind, value: Deployment}
+    set: {collector.settings.KEEP_DAYS: 14}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_CHANGES_IN_MEMORY, value: "2000000"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: KEEP_DAYS, value: "14"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: HISTORY_SECONDS, value: "960"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SILENCE_SECONDS, value: "30"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MONALISA_LOOKUP, value: monalisa.cern.ch}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MONALISA_GROUP, value: alice}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: STATE_DIR, value: /tmp}}
+  - it: refuses a setting that the program does not know
+    set: {collector.settings.KEEP_DAY: 5}
+    asserts: [{failedTemplate: {errorPattern: "settings.*KEEP_DAY.*not allowed"}}]
+  - it: refuses to take a pause that is normal for silence
+    set: {collector.settings.SILENCE_SECONDS: 5}
+    asserts: [{failedTemplate: {errorPattern: "SILENCE_SECONDS.*minimum"}}]
+  - it: is always two, and a new one comes before an old one goes
     documentSelector: {path: kind, value: Deployment}
     asserts:
-      - contains: {path: "spec.template.spec.containers[0].env", content: {name: ONE, value: "1000000"}}
-      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTHER, value: "true"}}
-  - it: refuses a number as a setting, which Helm would write in its own way
-    set: {collector.settings: {ONE: 1000000}}
-    asserts: [{failedTemplate: {errorPattern: "settings/ONE.*want string"}}]
-  - it: refuses a setting that the chart makes itself
-    set: {collector.settings: {POSTGRES_HOST: elsewhere}}
-    asserts: [{failedTemplate: {errorPattern: "settings/POSTGRES_HOST"}}]
+      - equal: {path: spec.replicas, value: 2}
+      - equal: {path: spec.strategy, value: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}}
+      - equal: {path: "spec.template.spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm", value: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: jobs-collector}}}}
+  - it: keeps one while a node is emptied, unless neither is well
+    documentSelector: {path: kind, value: PodDisruptionBudget}
+    asserts: [{equal: {path: spec, value: {minAvailable: 1, unhealthyPodEvictionPolicy: AlwaysAllow, selector: {matchLabels: {app: jobs-collector}}}}}]
+  - it: has no budget and no alert for the other one, when there is only one on purpose
+    set: {collector.replicas: 1, monitoring.prometheusRule.enabled: true}
+    asserts:
+      - hasDocuments: {count: 3}
+      - notMatchRegexRaw: {pattern: "JobsCollectorAlone|PodDisruptionBudget"}
+  - it: goes where it is told
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      collector: {affinity: {nodeAffinity: {a: b}}, nodeSelector: {pool: workers}, tolerations: [{key: x, operator: Exists}]}
+    asserts:
+      - equal: {path: spec.template.spec.affinity, value: {nodeAffinity: {a: b}}}
+      - equal: {path: spec.template.spec.nodeSelector, value: {pool: workers}}
+      - equal: {path: spec.template.spec.tolerations, value: [{key: x, operator: Exists}]}
   - it: may do nothing but its work
     documentSelector: {path: kind, value: Deployment}
     asserts:
@@ -45,4 +72,4 @@ tests:
       - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet", value: {path: /healthz, port: metrics}}
       - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /readyz, port: metrics}}
       - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 30}
-      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: ^exec java }
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '^exec java (?s).*-Djava\.security\.policy=conf/policy\.all.* JobsCollector\n$'}

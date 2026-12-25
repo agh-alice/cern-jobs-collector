@@ -3,18 +3,18 @@ Renders nothing. Fails, before anything reaches a cluster, rather than let two p
 nobody ask at all. values.schema.json refuses limits above what CERN has been told, and so does the program.
 
 MLClient and the new collector may both be on: they only listen, and run side by side until the new one has shown that it
-misses nothing (docs/decisions/0004-replace-the-inherited-collector.md).
+misses nothing. Only MLClient counts here: the new one writes a table of its own, job_status_changes, and not job_info,
+from which the fetcher takes its work. That changes once the new one writes job_info, too
+(docs/decisions/0004-replace-the-inherited-collector.md).
 */}}
 {{- $f := .Values.fetcher }}
 {{- $asks := and $f.enabled (gt (float64 $f.maxRequestsPerSecond) 0.0) (gt (int $f.maxConnections) 0) }}
-{{- $listens := or .Values.mlclient.enabled .Values.collector.enabled }}
-{{- $loops := and .Values.mlclient.enabled .Values.mlclient.detailLoops }}
 {{- if and $asks .Values.mlclient.detailLoops }}
 {{- fail "the fetcher has limits above 0 and MLClient's own loops are on (mlclient.detailLoops): both would ask CERN for the same jobs" }}
 {{- end }}
-{{- if and $listens (not $loops) (not $asks) (not $f.nobodyAsks) }}
+{{- if and .Values.mlclient.enabled (not .Values.mlclient.detailLoops) (not $asks) (not $f.nobodyAsks) }}
 {{- fail "MLClient's own loops are off (mlclient.detailLoops) and the fetcher is off or has a limit of 0: nobody would fetch job details, and after a day they are lost. If that is meant, because CERN asks for it: fetcher.nobodyAsks" }}
 {{- end }}
-{{- if and $f.enabled (not $listens) }}
-{{- fail "fetcher.enabled needs mlclient.enabled or collector.enabled: one of them records the jobs that the fetcher asks about" }}
+{{- if and $f.enabled (not .Values.mlclient.enabled) }}
+{{- fail "fetcher.enabled needs mlclient.enabled: the fetcher takes its work from job_info, which only MLClient writes. The new collector writes job_status_changes; beside it alone the fetcher would find nothing to do, without a word (docs/decisions/0004)" }}
 {{- end }}

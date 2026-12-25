@@ -73,21 +73,23 @@
         "enabled": {"type": "boolean"},
         "fullnameOverride": {"type": "string"},
         "image": {"$ref": "#/definitions/image"},
+        "replicas": {"type": "integer", "minimum": 1},
         "settings": {
           "type": "object",
-          "description": "Text only: Helm writes 1000000 as 1e+06. The false ones the chart makes itself.",
           "additionalProperties": false,
           "properties": {
-            "METRICS_PORT": false,
-            "POSTGRES_HOST": false,
-            "POSTGRES_PORT": false,
-            "POSTGRES_USER": false,
-            "POSTGRES_DB": false,
-            "POSTGRES_PASSWORD": false
-          },
-          "patternProperties": {"^[A-Z][A-Z0-9_]*$": {"type": "string"}}
+            "MONALISA_LOOKUP": {"type": "string", "pattern": "^[A-Za-z0-9.-]+(,[A-Za-z0-9.-]+)*$"},
+            "MONALISA_GROUP": {"type": "string", "pattern": "^[A-Za-z0-9_,-]+$"},
+            "HISTORY_SECONDS": {"type": "integer", "minimum": 0},
+            "SILENCE_SECONDS": {"type": "integer", "minimum": 15},
+            "KEEP_DAYS": {"type": "integer", "minimum": 0},
+            "MAX_CHANGES_IN_MEMORY": {"type": "integer", "minimum": 1}
+          }
         },
-        "resources": {"type": "object"}
+        "resources": {"type": "object"},
+        "affinity": {"type": "object"},
+        "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+        "tolerations": {"type": "array", "items": {"type": "object"}}
       }
     },
     "fetcher": {
