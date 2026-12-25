@@ -57,12 +57,15 @@ final class Rows {
     /**
      * What the image's parser never finds: it throws the [trace ] lines away before it looks for the TTL, and looks for the
      * master job in other words than CERN's. Read from the text, each line with the time it begins with, as they do not
-     * always arrive in order. No \s: it goes beyond the line, and many empty lines would take for ever.
+     * always arrive in order. Any user of the Grid can write a [trace ] line, so: only \n ends a line (d), these are the
+     * whole message of one, and only the central services' [state ] lines say that a job was resubmitted. No \s: it goes
+     * beyond the line, and many empty lines would take for ever.
      */
-    private static final Pattern UNREAD = Pattern.compile("(?m)^[ \\t]*(\\d{1,12}) \\[(?:trace|state)[ \\t]*\\]: (?:"
-            + ".*(The job has been resubmited|Job resubmitted \\(back to WAITING\\))"
-            + "|Job asks for a TTL of (\\d{1,18}) seconds"
-            + "|Job (?:\\d+ )?inserted .*\\[Master ?[Jj]ob is (\\d{1,18})\\])");
+    private static final Pattern RESUBMITTED = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[state[ \\t]*\\]: "
+            + ".*(?:The job has been resubmited|Job resubmitted \\(back to WAITING\\))");
+    private static final Pattern UNREAD = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[(?:trace|state)[ \\t]*\\]: (?:"
+            + "Job asks for a TTL of (\\d{1,18}) seconds"
+            + "|Job (?:\\d+ )?inserted .*\\[Master ?[Jj]ob is (\\d{1,18})\\])[ \\t\\r]*$");
 
     private final Path traces;
 
@@ -140,22 +143,30 @@ final class Rows {
             t.getSavingTimestamp(), t.getStartedTimestamp(), (long) t.getWallTime(), t.getMaxVirt(), stored(t.getSite()), t.getLastStatusChangeTimestamp()};
     }
 
-    /** @return {the TTL that the last run asked for, the master job}, -1 for what the text does not say */
+    /**
+     * @return {the TTL that the last run asked for, the master job}, -1 for what the text does not say. Of several, the first:
+     * the job's agent writes its TTL before the user's program starts, and the job is inserted before anything else.
+     */
     private static long[] unread(String text) {
-        long resubmitted = 0, asked = -1, ttl = -1, inserted = Long.MAX_VALUE, master = -1;
+        long resubmitted = 0;
+        for (Matcher m = RESUBMITTED.matcher(text); m.find();) resubmitted = Math.max(resubmitted, Long.parseLong(m.group(1)));
+        long asked = Long.MAX_VALUE, ttl = -1, inserted = Long.MAX_VALUE, master = -1;
         for (Matcher m = UNREAD.matcher(text); m.find();) {
             long at = Long.parseLong(m.group(1));
-            if (m.group(2) != null) {
-                resubmitted = Math.max(resubmitted, at);
-            } else if (m.group(3) != null && at >= asked) {
+            if (m.group(2) != null && at >= resubmitted && at < asked) {
                 asked = at;
-                ttl = Long.parseLong(m.group(3));
-            } else if (m.group(4) != null && at < inserted) {
+                ttl = Long.parseLong(m.group(2));
+            } else if (m.group(3) != null && at < inserted) {
                 inserted = at;
-                master = Long.parseLong(m.group(4));
+                master = Long.parseLong(m.group(3));
             }
         }
-        return new long[] {asked >= resubmitted ? ttl : -1, master};
+        return new long[] {ttl, master};
+    }
+
+    /** Of a row of trace: whether the status has changed after the final state. Then a later run goes on. */
+    static boolean goesOn(Object[] row) {
+        return (Long) row[row.length - 1] > (Long) row[6]; // lastStatusChangeTimestamp, finalTimestamp
     }
 
     private static String number(float value) {

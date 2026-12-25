@@ -278,3 +278,77 @@ def test_killed_between_the_two_questions(image, key, landing, tmp_path):
     rig.wait_for(lambda: trace(landing, JOB)["host"] == "second.example", 60)
     rig.wait_for(lambda: noted(landing, JOB) == (True, True, "DONE"), 10)
     fetcher.kill()
+
+
+def test_a_trace_read_again_while_a_run_goes_on_waits_for_its_end(image, key, landing, tmp_path):
+    """Put back by its agent, a job runs again without the line that says so: until it ends, the row would be a mixture of the
+    two runs. A first reading keeps such a row, as it is better than none."""
+    now = int(time.time())
+    first = world.Run(end=now - 7200, state="ERROR_E", host="first.example")
+    going = world.Run(end=now - 3600, host="second.example", resubmitted=False, ends=False)
+    other = JOB + 1  # read for the first time while its second run goes on
+    stub = rig.Stub(image, key, [world.ran(JOB, first), world.ran(other, first, going)], tmp_path)
+    record(landing, JOB, other)
+    fetcher = fetching(image, key, stub, landing, tmp_path, FAST)
+    rig.wait_for(lambda: trace(landing, JOB) and trace(landing, other), 60)
+    assert [trace(landing, other)[c] for c in ("host", "finaltimestamp")] == ["second.example", first.end * 1000]
+    rig.wait_for(lambda: noted(landing, JOB) == (True, True, "ERROR_E"), 10)
+    old, asked_at = trace(landing, JOB), read_at(landing, JOB)
+
+    runs_again(stub, landing, world.ran(JOB, first, going))  # CERN says DONE already, and its log is behind
+    rig.wait_for(lambda: asked(stub, "GetTraceLog", JOB) >= 3, 60)
+    assert trace(landing, JOB) == old and read_at(landing, JOB) == asked_at
+    stub.tell("job " + world.ran(JOB, first, dataclasses.replace(going, ends=True)).line())
+    rig.wait_for(lambda: trace(landing, JOB)["finaltimestamp"] == going.end * 1000, 60)
+    assert trace(landing, JOB)["host"] == "second.example"
+    rig.wait_for(lambda: noted(landing, JOB) == (True, True, "DONE"), 10)
+    fetcher.kill()
+
+
+def test_a_failed_job_that_is_found_done_has_its_trace_read_again_without_a_report(image, key, landing, tmp_path):
+    """The check of failed jobs finds it: it has run again. Also the next fetcher knows, as the database says so."""
+    now = int(time.time())
+    first = world.Run(end=now - 7200, state="ERROR_E", host="first.example")
+    stub = rig.Stub(image, key, [world.ran(JOB, first)], tmp_path)
+    record(landing, JOB)
+    fetcher = fetching(image, key, stub, landing, tmp_path, FAST)
+    rig.wait_for(lambda: trace(landing, JOB), 60)
+    rig.wait_for(lambda: noted(landing, JOB) == (True, True, "ERROR_E"), 10)
+    fetcher.kill()
+
+    stub.tell("job " + world.ran(JOB, first, world.Run(end=now - 3600, host="second.example")).line())  # no report
+    stub.tell("holdtraces yes")
+    fetcher = fetching(image, key, stub, landing, tmp_path, FAST, name="finds")
+    rig.wait_for(lambda: asked(stub, "GetTraceLog", JOB) == 2, 60)
+    fetcher.kill()
+    assert noted(landing, JOB) == (True, True, "DONE") and trace(landing, JOB)["host"] == "first.example"
+    assert landing.rows(OUT_OF_DATE) == [(JOB,)]
+    stub.tell("holdtraces no")
+    fetcher = fetching(image, key, stub, landing, tmp_path, FAST, name="next")
+    rig.wait_for(lambda: trace(landing, JOB)["host"] == "second.example", 60)
+    time.sleep(5)  # the looks, again and again
+    assert asked(stub, "GetTraceLog", JOB) == 3
+    assert landing.rows(OUT_OF_DATE) == []
+    fetcher.kill()
+
+
+def test_a_failed_job_that_has_reported_since_is_asked_about_by_one_look_only(image, key, landing, tmp_path):
+    """The check of failed jobs would ask about it, too: two questions at once, whose answers could overtake each other."""
+    now = int(time.time())
+    landing.execute(
+        "INSERT INTO job_info (job_id, site, last_update, jdl_set, trace_set, status, trace_read_at) "
+        "VALUES (%s, 'Made-Up', now() - interval '2 hours', true, true, 'ERROR_E', now() - interval '3 hours')",
+        (JOB,),
+    )
+    landing.execute("INSERT INTO trace (job_id, host, finalTimestamp, lastStatusChangeTimestamp) VALUES (%s, 'first.example', 1, 1)", (JOB,))
+    stub = rig.Stub(image, key, [world.ran(JOB, world.Run(end=now - 3600, state="ERROR_E", host="second.example"))], tmp_path)
+    (tmp_path / "fetcher-state").mkdir()
+    (tmp_path / "fetcher-state/stop").touch()  # until every look has been
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 120, 8, 10)
+    rig.wait_for(lambda: fetcher.metrics().get('job_details_jobs_waiting{kind="status",backlog="true"}') == 1, 60)
+    time.sleep(2)
+    (fetcher.state / "stop").unlink()
+    rig.wait_for(lambda: trace(landing, JOB)["host"] == "second.example", 60)
+    time.sleep(2)
+    fetcher.kill()
+    assert sum(r.jobs.count(JOB) for r in stub.requests() if r.kind == "GetPS") == 1

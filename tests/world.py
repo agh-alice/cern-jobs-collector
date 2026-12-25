@@ -136,6 +136,8 @@ class Run:
     rss: int = 1000  # MB
     seen: bool = True  # False: it was never seen running: no host, no site, nothing it has used
     ttl: int | None = 72000  # None: its trace does not say
+    ends: bool = True  # False: it goes on: nothing about saving or an end yet
+    resubmitted: bool = True  # False: put back by its agent at CERN, which the log does not call a resubmission
 
 
 def trace_of(job_id: int, *runs: Run) -> str:
@@ -144,7 +146,7 @@ def trace_of(job_id: int, *runs: Run) -> str:
     lines = [f"{runs[0].end - runs[0].wall - 100} [trace     ]: Job inserted by db.example [Masterjob is {FIRST_ID - 5}]"]
     for i, run in enumerate(runs):
         t, end = run.end - run.wall - 60, run.end
-        if i:
+        if i and run.resubmitted:
             lines.append(f"{t - 5} [state     ]: Job resubmitted (back to WAITING)")
         lines += [
             f"{t} [state     ]: Job state transition from WAITING to ASSIGNED |=| procinfotime: {t} site: {run.site}",
@@ -159,10 +161,11 @@ def trace_of(job_id: int, *runs: Run) -> str:
                 f"{t + 3} [state     ]: Job state transition from STARTED to RUNNING |=| procinfotime: {t + 3} site: {run.site} started: {t + 3} spyurl: x node: {run.host} ",
                 f"{end - 30} [proc      ]: 00:01:00 {run.wall} 95.00 2.20 {run.cpu:.2f} {run.rss:.2f} {2 * run.rss:.2f} 16 6 2095 289.11",
             ]
-        lines += [
-            f"{end - 20} [state     ]: Job state transition from RUNNING to SAVING |=| procinfotime: {end - 20} site: {run.site} error: ",
-            f"{end} [state     ]: Job state transition from SAVING to {run.state} |=| procinfotime: {end} ",
-        ]
+        if run.ends:
+            lines += [
+                f"{end - 20} [state     ]: Job state transition from RUNNING to SAVING |=| procinfotime: {end - 20} site: {run.site} error: ",
+                f"{end} [state     ]: Job state transition from SAVING to {run.state} |=| procinfotime: {end} ",
+            ]
     return "\n".join(lines) + "\n"
 
 

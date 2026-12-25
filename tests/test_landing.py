@@ -139,6 +139,30 @@ def test_a_table_that_stays_held_ends_it_with_who_holds_it(server):
         reader.close()
 
 
+@pytest.mark.parametrize("there", ["status_read_at", "trace_read_at"])
+def test_with_only_one_of_the_columns_there_the_other_is_added(server, there):
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        landing.execute(f"ALTER TABLE job_info ADD COLUMN {there} timestamptz")
+        rig.psql(landing, rig.INDEXES)
+        assert sorted(landing.rows(COLUMNS)) == sorted(before + ADDED)
+
+
+def test_whoever_holds_trace_keeps_no_column_away(server):
+    """Its comments wait for the next start."""
+    comments = "SELECT count(col_description('trace'::regclass, attnum)) FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attnum > 0"
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        holder = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user")
+        holder.cursor().execute("LOCK TABLE trace IN ACCESS EXCLUSIVE MODE")
+        rig.psql(landing, rig.INDEXES)
+        assert landing.rows(COLUMNS) == before + ADDED
+        holder.close()
+        assert landing.rows(comments) == [(0,)]
+        rig.psql(landing, rig.INDEXES)
+        assert landing.rows(comments) == [(3,)]
+
+
 def test_the_collectors_sign_of_life(server, landing):
     """The probe in mlclient.yaml and the metric for LandingWritesStalled (datalake-v2). HOT updates were neither: while anybody holds a
     snapshot, as the nightly does, there are hardly any (98% before, 4% after a minute, on the real table)."""

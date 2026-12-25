@@ -280,6 +280,7 @@ def collectors_own_rows(image: Image, key: Key, db: PostgresServer, jobs, work: 
     stub = Stub(image, key, calm, work, "stub-for-the-collector")
     stub.tell("delay 0")
     with db.database() as landing:
+        psql(landing, INDEXES)  # MLClient writes into the table as it is with our columns
         landing.execute("INSERT INTO job_info (job_id, site, last_update) SELECT unnest(%s), 'Made-Up', now() - interval '20 min'", ([j.id for j in jobs],))
         config = work / "App.properties"
         config.write_text(

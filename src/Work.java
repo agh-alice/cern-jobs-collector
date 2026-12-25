@@ -171,8 +171,9 @@ final class Work {
         long waited = Math.min(seconds, 5 * 86_400) * 1_000_000_000L; // no look goes further back
         long since = began - waited;
         // Looks find a job only when it has been silent for five minutes: a later report is at least that much later. (The
-        // seconds are whole ones, hence one more than half of that.) Then a check, or a second read of a trace, begins anew.
-        boolean again = (missing.onlyChecks() || missing.reread) && job != null && since - job.since > Time.nanos(150) + 1_000_000_000L;
+        // seconds are whole ones, hence one more than half of that.) Then a check, or a second read of a trace, begins anew, but
+        // not while a question is under way: the two answers could overtake each other.
+        boolean again = (missing.onlyChecks() || missing.reread) && job != null && !job.asked && since - job.since > Time.nanos(150) + 1_000_000_000L;
         if (job == null || again || job.over && lost(job, began)) {
             boolean backlog = missing.reread || (missing.freshFor > 0 ? waited > missing.freshFor : !missing.known);
             job = new Job(id, missing, backlog, since, missing.onlyChecks() ? since + Time.nanos(3600) : began, seconds);

@@ -90,16 +90,23 @@ final class Writer {
         }
     }
 
+    /** Of two answers about one job, which can overtake each other, the one to the question that was sent later. */
+    static Map<Long, Answer> latest(List<Answer> answers) {
+        Map<Long, Answer> latest = new LinkedHashMap<>();
+        for (Answer a : answers) latest.merge(a.jobs.get(0).id, a, (one, other) -> other.sent.isBefore(one.sent) ? one : other);
+        return latest;
+    }
+
     /** @param reread of jobs that have had a trace already: written by themselves, so that what came of them can be counted */
     private void details(Kind kind, boolean reread, List<Answer> some) throws SQLException, InterruptedException, Landing.Dropped {
         List<Answer> these = some.stream().filter(a -> a.kind == kind && a.jobs.get(0).reread == reread).collect(Collectors.toList());
         if (these.isEmpty()) return;
         Map<Long, Object[]> rows = new LinkedHashMap<>();
         Map<Long, Instant> sent = new HashMap<>();
-        for (Answer a : these) {
-            rows.put(a.jobs.get(0).id, a.row);
-            sent.put(a.jobs.get(0).id, a.sent);
-        }
+        latest(these).forEach((job, a) -> {
+            rows.put(job, a.row);
+            sent.put(job, a.sent);
+        });
         Set<Long> refused = new HashSet<>(); // of those read again: they keep their old row, and are not asked about any more
         int written = db.writeDetails(kind, rows, sent, reread ? refused::add : null);
         if (reread) metrics.readAgain(written, rows.size() - written - refused.size(), refused.size());

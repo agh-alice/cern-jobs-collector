@@ -54,6 +54,7 @@ def test_traces_of_an_earlier_run(landing):
         (5, "DONE", 60, 1, "before"),  # has reported since
         (6, "DONE", 2880, 120, None),  # not of the last day
         (7, "ERROR_E", 60, 120, None),  # not DONE
+        (8, "DONE", 60, 1, "after"),  # found DONE since its trace was read: it has run again
     ]
     for job, status, reported, ended, read in jobs:
         landing.execute(
@@ -65,8 +66,9 @@ def test_traces_of_an_earlier_run(landing):
             "INSERT INTO trace (job_id, finalTimestamp) SELECT job_id, 1000 * (extract(epoch FROM last_update::timestamptz)::bigint - %s * 60) FROM job_info WHERE job_id = %s",
             (ended, job),
         )
-    assert answer(landing, "earlier-run.sql") == ["5", "40.00"], "2 and 4, of the five DONE ones of the last day"
-    assert answer(landing, "traces-out-of-date.sql")[0].split() == ["2", "3", "5", "6", "7"]
+    landing.execute("UPDATE job_info SET status_read_at = now() WHERE job_id = 8")
+    assert answer(landing, "earlier-run.sql") == ["6", "33.33"], "2 and 4, of the six DONE ones of the last day"
+    assert answer(landing, "traces-out-of-date.sql")[0].split() == ["2", "3", "5", "6", "7", "8"]
 
 
 def test_submitted(landing):

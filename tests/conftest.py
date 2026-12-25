@@ -73,6 +73,7 @@ def two_collectors(request, image, key, tmp_path_factory):
     with postgres.database() as one, postgres.database() as other:
         both = types.SimpleNamespace(started=time.time(), jobs=len(jobs))
         for main, landing in (("SimpleClient", one), ("CollectorWithoutLoops", other)):
+            rig.psql(landing, rig.INDEXES)  # MLClient writes into the table as it is with our columns
             landing.execute("INSERT INTO job_info (job_id, site, last_update) SELECT unnest(%s), 'Made-Up', now() - interval '20 min'", ([j.id for j in jobs],))
             stub = rig.Stub(image, key, jobs, work, main)
             config = work / f"{main}.properties"

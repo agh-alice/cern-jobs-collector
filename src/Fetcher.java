@@ -103,10 +103,14 @@ final class Fetcher {
         new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent),
         // Failed jobs can be started again, and end differently: Work.Missing. This one reads those of all the days in the table,
         // and the first question comes an hour after the last report.
-        new Look(new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'" + silent),
-        // Those that have reported since their trace was asked for: Work.Missing. No index can serve this, as none may name
-        // last_update (job-details-indexes.sql): it reads the whole table, as measure() does.
-        new Look(Work.Missing.reread(Kind.STATUS), 600, silentSince + "trace_set IS TRUE AND trace_read_at < last_update" + silent),
+        // Those that have reported since are the next look's.
+        new Look(new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'"
+                + " AND (trace_read_at < last_update) IS NOT TRUE" + silent),
+        // Those that have reported since their trace was asked for, and those found DONE since: a job that failed and is DONE has
+        // run again, also if it never reported. Work.Missing. No index can serve this, as none may name last_update
+        // (job-details-indexes.sql): it reads the whole table, as measure() does.
+        new Look(Work.Missing.reread(Kind.STATUS), 600, silentSince + "trace_set IS TRUE AND (trace_read_at < last_update"
+                + " OR status = 'DONE' AND status_read_at > coalesce(trace_read_at, '-infinity'))" + silent),
         // The rows from before trace_read_at whose job has reported long after their trace ended: each comes until it has its
         // note. CERN keeps a trace for five days, so this one, unlike all others, goes that far back.
         new Look(Work.Missing.reread(Kind.TRACE), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info JOIN trace USING (job_id) "
@@ -287,8 +291,6 @@ final class Fetcher {
         } catch (Rows.Nothing e) {
             metrics.asked(kind, "in_vain");
             inVain(jobs, kind, e, jobs.size() > 1, false);
-            // A later run's trace that is not to be had: the row stays, and so does trace_read_at, which says how old it is.
-            if (kind == Kind.TRACE && jobs.get(0).reread && jobs.get(0).givenUp()) metrics.readAgain(0, 0, 1);
         } catch (IOException | ServerException | RuntimeException | Error e) { // Error: too deep for the parser, or too large
             // One huge trace must not restart the program for ever: it is given up. A memory that stays full must.
             if (e instanceof OutOfMemoryError && outOfMemory.incrementAndGet() >= OUT_OF_MEMORY) throw (OutOfMemoryError) e;
@@ -301,6 +303,8 @@ final class Fetcher {
 
     private void inVain(List<Work.Job> jobs, Kind kind, Throwable why, boolean tell, boolean oneOfThem) {
         int givenUp = work.inVain(jobs, oneOfThem);
+        // A later run's trace that is not to be had, for whatever reason: the row stays, and so does trace_read_at.
+        if (kind == Kind.TRACE && givenUp > 0 && jobs.get(0).reread) metrics.readAgain(0, 0, 1);
         if (!tell && givenUp == 0) return;
         Log.line("%s of %d%s: %s%s", kind.label, jobs.get(0).id, jobs.size() > 1 ? " and " + (jobs.size() - 1) + " others" : "", why,
                 givenUp > 0 ? ". Giving up on " + givenUp : "");
@@ -311,8 +315,13 @@ final class Fetcher {
         Object[] row = kind == Kind.JDL
                 ? rows.jdl(job, cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL())
                 : rows.trace(job, cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog());
-        // Without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
-        if (row == null && one.get(0).reread) throw new Rows.Nothing("no row can be made of this trace");
+        // Read again: without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
+        // And while a later run goes on that the log does not call a resubmission, the row would be a mixture of the two.
+        // (A first reading keeps such a row: better than none.)
+        if (kind == Kind.TRACE && one.get(0).reread) {
+            if (row == null) throw new Rows.Nothing("no row can be made of this trace");
+            if (Rows.goesOn(row)) throw new Rows.Nothing("the trace has no end yet: a run goes on");
+        }
         writer.write(new Writer.Answer(cern.lease(), cern.sent(), kind, one, row, null));
     }
 
