@@ -195,6 +195,23 @@ def test_status_sees_a_slow_down_below_what_a_spent_allowance_leaves(tmp_path):
     assert result.returncode == 2 and "less than half its speed" in result.stdout, result.stdout + result.stderr
 
 
+def test_status_says_why_nothing_is_asked_when_what_is_left_cannot_be_written(tmp_path):
+    cluster = with_an_allowance(tmp_path, allowed=0, ceiling=200, left=5000)
+    page = tmp_path / "page"
+    page.write_text(page.read_text() + "job_details_allowance_unwritable 1\n")
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 2 and "cannot write down what is left of its allowance" in result.stdout, result.stdout + result.stderr
+    assert "less than half its speed" not in result.stdout, "one reason, the right one"
+
+
+def test_status_says_nothing_of_an_allowance_with_a_mean_of_0(tmp_path):
+    cluster = with_an_allowance(tmp_path, allowed=0, ceiling=0, left="NaN")
+    page = tmp_path / "page"
+    page.write_text(page.read_text().replace("mean_limit_requests_per_second 60", "mean_limit_requests_per_second 0"))
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 0 and "on average over a day" not in result.stdout, result.stdout + result.stderr
+
+
 def test_status_does_not_take_a_missing_number_for_a_good_one(tmp_path):
     lines = PAGE.format(allowed=120, trace=300).splitlines()
     for missing in lines:

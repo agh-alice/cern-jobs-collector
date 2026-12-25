@@ -167,6 +167,7 @@ final class Units {
 
     private static final double DAY = 86_400 / 60.0, HOUR = 3600 / 60.0;
 
+    /** Since the start of the machine: the only clock the allowance has. */
     private static final class Clock {
         long nanos = 1_000_000_000L;
 
@@ -175,13 +176,18 @@ final class Units {
         }
 
         long millis() {
-            return 1_800_000_000_000L + nanos / 1_000_000;
+            return nanos / 1_000_000;
         }
 
         /** A program that begins, with whatever the one before has left in the directory. */
         Allowance start(double most, double mean, Path dir) {
-            return new Allowance(most, mean, dir.resolve("allowance"), () -> nanos, this::millis);
+            return new Allowance(most, mean, dir.resolve("allowance"), () -> nanos);
         }
+    }
+
+    /** What the program before has left, at this moment. */
+    private static void left(Path dir, double requests) throws Exception {
+        Files.writeString(dir.resolve("allowance"), (long) requests + " " + Time.sinceStartOfMachine() / 1_000_000);
     }
 
     /**
@@ -257,19 +263,21 @@ final class Units {
         check(most > 0.99 * 120 * DAY && all > 1_000_000, "and it does send", most, all);
     }
 
-    static void aFileThatSaysNothingThatCouldBeTrueMeansFull(Path dir) throws Exception {
+    static void onlyNoFileAtAllMeansFullAndOneThatCannotBeTrustedMeansNothing(Path dir) throws Exception {
         Path file = dir.resolve("allowance");
         Clock clock = new Clock();
+        clock.pass(1_000_000); // the machine has run for a while
         long now = clock.millis();
-        String[] broken = {"", "nonsense", "100", "100 x", "x " + now, "NaN " + now, "Infinity " + now, "100 " + now + " 7", "100 " + (now + 3_600_000), "\0\0\0"};
+        check(clock.start(200, 120, dir).left() == 28_800, "a new pod begins full");
+        String[] broken = {"", "nonsense", "100", "100 x", "x " + now, "NaN " + now, "Infinity " + now, "100 " + now + " 7", "100 " + (now + 1), "28800 " + (now + 3_600_000), "1000000000 " + now, "0 -9000000000000000000", "\0\0\0"};
         for (String says : broken) {
             Files.writeString(file, says);
-            check(clock.start(200, 120, dir).left() == 28_800, "not full after", says);
+            check(clock.start(200, 120, dir).left() == 0, "something is there after", says);
         }
         Files.write(file, new byte[] {(byte) 0xff, (byte) 0xfe, 0});
-        check(clock.start(200, 120, dir).left() == 28_800, "not full after bytes that are no text");
-        // what it says, and what has come since
-        double[][] good = {{100, 0, 100}, {100, -10_000, 1_100}, {100, 5_000, 100}, {-500, 0, 0}, {-500, -10_000, 500}, {1e9, 0, 28_800}, {100, -1e9, 28_800}};
+        check(clock.start(200, 120, dir).left() == 0, "something is there after bytes that are no text");
+        // what it says, and what has come since, also while the machine was suspended: the clock goes on then
+        double[][] good = {{100, 0, 100}, {100, -10_000, 1_100}, {-500, 0, 0}, {-500, -10_000, 500}, {28_800, 0, 28_800}, {100, -999_000_000, 28_800}};
         for (double[] one : good) {
             Files.writeString(file, (long) one[0] + " " + (now + (long) one[1]) + "\n");
             double left = clock.start(200, 120, dir).left();
@@ -278,7 +286,23 @@ final class Units {
         Files.delete(file);
         Files.createDirectories(file.resolve("a directory in its place"));
         Allowance allowance = clock.start(200, 120, dir);
-        check(allowance.left() == 28_800 && allowance.take() > 0 && allowance.stuck(), "it cannot be written either");
+        check(allowance.left() == 0, "a file that cannot be read", allowance.left());
+        clock.pass(1);
+        check(allowance.take() > 0 && allowance.stuck(), "nor can it be written");
+    }
+
+    static void nothingIsTakenWhileTheTimeCannotBeRead(Path dir) throws Exception {
+        Clock clock = new Clock();
+        boolean[] gone = {false};
+        Allowance allowance = new Allowance(200, 120, dir.resolve("allowance"), () -> {
+            if (gone[0]) throw new java.io.UncheckedIOException(new java.io.IOException("too many open files"));
+            return clock.nanos;
+        });
+        check(allowance.take() == 0, "it takes");
+        gone[0] = true;
+        check(allowance.take() > 0 && allowance.stuck() && allowance.left() == 28_799, "taken without knowing the time");
+        gone[0] = false;
+        check(allowance.take() == 0 && !allowance.stuck(), "not gone on");
     }
 
     static void nothingIsTakenWhileTheFileCannotBeWritten(Path dir) throws Exception {
@@ -314,10 +338,11 @@ final class Units {
     }
 
     static void slowingDownBitesAlsoWhenTheAllowanceIsSpent(Path dir) throws Exception {
-        Files.writeString(dir.resolve("allowance"), "0 " + System.currentTimeMillis());
+        left(dir, 0);
         Brake brake = brake(200, 120, dir);
         hammer(brake, 8, 0.1);
         for (int i = 0; i < 6; i++) window(brake, 100, 0.05, 0);
+        for (int i = 0; i < 10 && brake.ceiling() != 100; i++) window(brake, 100, 0.05, 0); // what came in while it climbed
         check(brake.inForce() == 100 && brake.limit() == 200, "with it spent, what fills it", brake.inForce());
         double sent = inASecond();
         check(sent >= 90 && sent <= 115, "with it spent", sent);
@@ -331,12 +356,43 @@ final class Units {
         check(brake.inForce() == 75, "back in steps", brake.inForce());
     }
 
+    static void theSlowStartAndTheSlowestSpeedAreSharesOfWhatTheLimitsLeave(Path dir) throws Exception {
+        left(dir, 0);
+        Brake brake = brake(200, 1, dir); // with the allowance used up it may ask 0.83 a second: far below 1/64 of 200
+        double ceiling = brake.ceiling();
+        check(Math.abs(ceiling - (1 - 240 / DAY)) < 1e-9, "used up", ceiling);
+        check(Math.abs(brake.inForce() - ceiling / 4) < 1e-9, "starts at a quarter of what is left to it", brake.inForce());
+        for (int i = 0; i < 4; i++) window(brake, 100, 0.05, 0);
+        check(brake.inForce() == ceiling, "full speed", brake.inForce());
+        window(brake, 100, 0.17, 0);
+        check(Math.abs(brake.inForce() - ceiling / 2) < 1e-9, "slow answers halve it", brake.inForce());
+        for (int i = 0; i < 6; i++) window(brake, 1, 0.05, 5);
+        check(Math.abs(brake.inForce() - ceiling / 64) < 1e-9, "all fail: 1/64 of it is left", brake.inForce());
+        check(brake.ceiling() == ceiling, "the test has taken too long: it has saved up again");
+    }
+
+    static void noSignOfLifeWhileTheAllowanceCannotBeWritten(Path dir) throws Exception {
+        Files.createFile(dir.resolve("stop"));
+        Brake brake = brake(200, 120, dir);
+        hammer(brake, 2, 0.1);
+        Thread.sleep(11_000); // more than the ten minutes after which a thread counts as hanging
+        check(Pulse.allTurn() && SENT.get() == 0, "stopped is no reason to restart");
+        Files.createDirectory(dir.resolve("allowance.new")); // the next write fails, as with a full directory
+        Files.delete(dir.resolve("stop"));
+        Thread.sleep(11_000);
+        check(SENT.get() == 0 && brake.inForce() == 0 && brake.unwritable(), "sent without writing it down", SENT.get());
+        check(!Pulse.allTurn(), "it stands still and looks healthy");
+        Files.delete(dir.resolve("allowance.new"));
+        Thread.sleep(1_000);
+        check(SENT.get() > 0 && !brake.unwritable() && Pulse.allTurn(), "goes on once it can");
+    }
+
     static void theMostTheStopAndTheLeaseHoldWithAFullAllowance(Path dir) throws Exception {
         Brake brake = brake(200, 120, dir);
         for (int i = 0; i < 6; i++) window(brake, 100, 0.05, 0);
         check(brake.inForce() == 200 && brake.ceiling() == 200, "full speed", brake.inForce(), brake.ceiling());
         List<Long> sent = hammer(brake, 16, 5);
-        check(sent.size() > 4.6 * 200, "it does send", sent.size());
+        check(sent.size() > 4 * 200, "it does send", sent.size()); // 950 at best: a busy machine sends late, and loses that
         for (int i = 200; i < sent.size(); i++) check(sent.get(i) - sent.get(i - 200) > 1_000_000_000L, "one too many within a second, at", i);
         Files.createFile(dir.resolve("stop"));
         Thread.sleep(250);
@@ -351,10 +407,13 @@ final class Units {
         brake.endLease();
         Thread.sleep(250);
         check(inASecond() == 0, "sent without a lease");
+        String[] says = Files.readString(dir.resolve("allowance")).trim().split(" ");
+        long since = Time.sinceStartOfMachine() / 1_000_000 - Long.parseLong(says[1]);
+        check(since >= 0 && since < 60_000, "not the time since the machine started", since);
     }
 
     static void theMeanIsAtMost120AndWithoutMoreThanItNothingIsSavedUp(Path dir) throws Exception {
-        for (double[] two : new double[][] {{201, 120}, {200, 120.5}, {200, -1}, {200, Double.NaN}, {121, 121}}) {
+        for (double[] two : new double[][] {{201, 120}, {200, 120.5}, {200, -1}, {200, Double.NaN}, {121, 121}, {200, 0.5}, {2, 0.99}, {1, 1e-9}}) {
             try {
                 brake(two[0], two[1], dir);
             } catch (IllegalArgumentException e) {
@@ -363,7 +422,7 @@ final class Units {
             check(false, "accepted", two[0], two[1]);
         }
         check(hammer(brake(200, 0, dir), 4, 0.5).isEmpty(), "sent with a mean of 0");
-        for (double[] two : new double[][] {{120, 120}, {50, 120}}) {
+        for (double[] two : new double[][] {{120, 120}, {50, 120}, {0.5, 0.5}}) { // one number below 1 saves nothing up
             Brake brake = brake(two[0], two[1], dir);
             check(!hammer(brake, 4, 0.5).isEmpty() && brake.ceiling() == two[0] && Double.isNaN(brake.allowance()), "an allowance", two[0], two[1]);
             brake.endLease();

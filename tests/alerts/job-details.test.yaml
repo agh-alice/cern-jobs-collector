@@ -193,11 +193,33 @@ tests:
         alertname: JobDetailsSlowedDown
         exp_alerts:
           - exp_labels: {severity: warning, namespace: jobs, job: job-details-fetcher}
+  # after one slow half minute with the allowance used up, and then nothing to ask: nothing shows that CERN is well again
+  - name: a-quiet-hour-after-a-slow-half-minute
+    interval: 1m
+    input_series:
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x120'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x120'}
+      - {series: 'job_details_allowed_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '50x120'}
+      - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '0x120'}
+    alert_rule_test:
+      - {eval_time: 100m, alertname: JobDetailsSlowedDown, exp_alerts: []}
+  - name: slow-while-jobs-wait
+    interval: 1m
+    input_series:
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x120'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x120'}
+      - {series: 'job_details_allowed_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '50x120'}
+      - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '300x120'}
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: JobDetailsSlowedDown
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: jobs, job: job-details-fetcher}
   - name: the-allowance-is-spent-for-hours-and-jobs-wait
     interval: 1m
     input_series:
-      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: '1000000x20 0x200'}
-      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x220'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x20 100x200'}
       - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '50000x220'}
     alert_rule_test:
       - {eval_time: 2h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
@@ -208,8 +230,8 @@ tests:
   - name: spent-for-an-hour-is-nothing
     interval: 1m
     input_series:
-      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: '0x60 500000x60 0x60'}
-      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x180'}
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x180'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '100x60 200x60 100x60'}
       - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '50000x180'}
     alert_rule_test:
       - {eval_time: 1h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
@@ -218,16 +240,24 @@ tests:
   - name: spent-and-hardly-anything-waits
     interval: 1m
     input_series:
-      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: '0x220'}
-      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x220'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '100x220'}
       - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '800x220'}
     alert_rule_test:
       - {eval_time: 3h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
   - name: without-an-allowance-jobs-may-wait
     interval: 1m
     input_series:
-      - {series: 'job_details_allowance_requests{namespace="jobs",job="job-details-fetcher"}', values: 'NaN+0x220'}
-      - {series: 'job_details_mean_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '120x220'}
+      - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '50000x220'}
+    alert_rule_test:
+      - {eval_time: 3h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}
+  - name: with-a-mean-of-0-jobs-wait-for-ever
+    interval: 1m
+    input_series:
+      - {series: 'job_details_limit_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '200x220'}
+      - {series: 'job_details_ceiling_requests_per_second{namespace="jobs",job="job-details-fetcher"}', values: '0x220'}
       - {series: 'job_details_jobs_waiting{namespace="jobs",job="job-details-fetcher",kind="jdl",backlog="true"}', values: '50000x220'}
     alert_rule_test:
       - {eval_time: 3h, alertname: JobDetailsAllowanceSpent, exp_alerts: []}

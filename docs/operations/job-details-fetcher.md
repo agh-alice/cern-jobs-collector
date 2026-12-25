@@ -57,14 +57,19 @@ CERN has been told of 120 requests a second and 8 connections. We read the 120 a
   **When it is empty, what fills it is the speed**: 100, and no longer 120. A full one lasts 5 to 7 hours of the fastest
   peak; from empty it takes 4.8 hours without a request to fill.
 - What is left is written into `/run/fetcher/allowance` once a minute, less the most that can go out until the next time.
-  So a crash gives nothing back, and costs up to a minute of the most (12,000 requests at 200). No file, or one that cannot
-  be read, or one from more than a minute in the future: full. While it cannot be written, nothing is asked.
+  So a crash gives nothing back, and costs up to a minute of the most (12,000 requests at 200). Time is counted from the
+  start of the machine (`/proc/uptime`), which nobody sets and which goes on while the machine is suspended.
+  **Only no file at all means full.** A file that cannot be read, is broken or is from later than now means that nothing
+  is saved up.
+- While it cannot be written, nothing is asked, and `/healthz` fails after ten minutes: the kubelet starts the container
+  again, which empties the directory but for this file.
 - **A new pod begins with a full allowance**: a release, a change of values, `make fetcher-restart`, a drained node, and a
   restart of the node, because the directory is in memory. Each can add up to a whole allowance to that day. So do not
   replace the pod over and over.
-- It starts at a quarter of the most in a second. It halves its speed when answers take three times as long as usual
-  or more than 1% fail, down to 1/64 of the most, and goes back up by half every 30 seconds. It halves what it really
-  asks: with the allowance empty, half of what fills it.
+- It starts at a quarter of what the two limits leave: the most in a second, or what fills the allowance while that is
+  empty. It halves its speed when answers take three times as long as usual or more than 1% fail, down to 1/64 of what the
+  limits leave, and goes back up by half every 30 seconds. It halves what it really asks: with the allowance empty, half
+  of what fills it.
 - An answer has a minute, a new connection 20 seconds, 3 of them to reach the server; until it has, nobody else asks.
   Then it hangs up.
 - After a connection that failed, or never brought an answer, the next is opened after 1, 2, 4 ... seconds, up
@@ -80,8 +85,9 @@ CERN has been told of 120 requests a second and 8 connections. We read the 120 a
   and settings; nobody has cut off a primary to see it. **So never run two replicas, and after losing a node do not delete the
   fetcher's pod by force in the first three minutes.**
 - More than 200 requests a second, a mean above 120 or more than 8 connections are refused twice: by
-  `values.schema.json` and by the program. A mean above the most in a second does not render (the program itself would
-  only save nothing up). Limits above 0 while MLClient's own loops are on do not render.
+  `values.schema.json` and by the program. So is a mean above 0 and below 1 (by the program only where the most in a
+  second is above it). A mean above the most in a second does not render (the program itself would only save nothing up).
+  Limits above 0 while MLClient's own loops are on do not render.
 
 ## 3. Stop it
 
@@ -165,6 +171,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `allowed_requests_per_second` | what the brake allows now, an empty allowance included |
 | `ceiling_requests_per_second` | what the two limits leave, however well CERN answers: the most in a second, or what fills the allowance while that is used up |
 | `allowance_requests` | what may still go out above the mean; `NaN` where the most in a second is not above the mean |
+| `allowance_unwritable` | 1 while what is left cannot be written down, and so nothing is asked |
 | `answers_unwritten` | at 500 the database is too slow or away, and the questions wait for it |
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
@@ -176,9 +183,9 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | Alert | Means |
 |---|---|
 | `JobDetailsLate` | jobs wait for more than 20 minutes for a first question that is due: more arrive or end than the limit allows; twice the number of new jobs a second is needed. Jobs that still run do not count |
-| `JobDetailsAllowanceSpent` | for two hours jobs have waited and the allowance has had less than a minute of the mean in it: we cannot keep up within what is allowed. After an outage it goes away by itself; else the need is above what fills the allowance |
+| `JobDetailsAllowanceSpent` | for two hours more than 1,000 jobs have waited with the allowance used up (`ceiling_requests_per_second` below the limit): we cannot keep up within what is allowed. After an outage it goes away by itself; else the need is above what fills the allowance |
 | `JobDetailsLooksFail` | the fetcher cannot read the database, or not one of its three queries, and does not see new jobs. Its log names the query. A measurement of completeness that fails is counted here, too |
-| `JobDetailsSlowedDown` | half an hour at less than half of `ceiling_requests_per_second`: CERN is slow or failing, or somebody has stopped it, or the database is away, or the allowance cannot be written. An empty allowance alone does not fire it |
+| `JobDetailsSlowedDown` | half an hour at less than half of `ceiling_requests_per_second`, while jobs wait: CERN is slow or failing, or somebody has stopped it, or the database is away, or the allowance cannot be written. An empty allowance alone does not fire it, nor a quiet hour after a slow one |
 | `JobDetailsWithoutStatus` | CERN's lists lack more than a sixth of our jobs. If nearly all: `GetPS` does not work for us, go back to MLClient's loops |
 | `JobDetailsStatusFails` | most questions about the status (`GetPS`) fail. Jobs get JDL and trace, but no status, and nothing else shows it. The log says why; if our library cannot read the answers any more, go back |
 | `JobDetailsGivenUp` | CERN answers, but without what was asked for, for more than 5% of the jobs |
@@ -192,7 +199,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | connections break, answers fail or are slow | slower at once, then back by itself; the jobs concerned are asked about again |
 | CERN is away | one attempt every 5 minutes at most; afterwards the newest jobs first |
 | the program or its node dies | the next one starts with what the database says is missing. In the same pod it has no more of the allowance than the one before; a new pod has a full one |
-| the allowance cannot be written (the directory, which the traces share, is full) | nothing is asked until it can be; the log says so |
+| the allowance cannot be written (the directory, which the traces share, is full) | nothing is asked until it can be; the log and `make status` say so; after ten minutes the kubelet starts the container again, which empties the directory but for the allowance |
 | the database fails over | no requests until 20 seconds after it is back; answers not yet written are dropped and asked for again, like what the new primary has lost |
 | one of its threads hangs | after ten minutes the kubelet restarts it (`/healthz`). Not because CERN or the database is away |
 | one of its looks at the database fails | the others go on; the log and `looks_failed_total` say so |

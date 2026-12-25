@@ -206,11 +206,13 @@ spec:
               what was saved up for peaks is used, JobDetailsAllowanceSpent.
               After a day the details are lost.
             runbook_url: {{ $runbook }}
-        # Against the ceiling, not the limit: with the allowance used up it is meant to be slower than the limit.
+        # Against the ceiling, not the limit: with the allowance used up it is meant to be slower than the limit. And only
+        # while jobs wait: it goes faster again by the answers it gets, and with nothing to ask there are none.
         - alert: JobDetailsSlowedDown
           expr: >-
             job_details_allowed_requests_per_second{{ $sel }}
             < 0.5 * (job_details_ceiling_requests_per_second{{ $sel }} or job_details_limit_requests_per_second{{ $sel }})
+            unless on (namespace, job) sum by (namespace, job) (job_details_jobs_waiting{{ $sel }}) == 0
           for: 30m
           labels: {severity: warning}
           annotations:
@@ -221,18 +223,19 @@ spec:
               allowance. Its log says which. Do not raise the
               limit; if CERN is the reason, ask there.
             runbook_url: {{ $runbook }}
-        # Empty is: less than a minute of the mean. Without an allowance the metric says NaN, which is below nothing.
+        # By the program's own word: its ceiling is below its limit while the allowance is used up. A ceiling of 0 is a mean of
+        # 0, with which nothing is asked on purpose.
         - alert: JobDetailsAllowanceSpent
           expr: >-
-            job_details_allowance_requests{{ $sel }} < 60 * job_details_mean_limit_requests_per_second{{ $sel }}
+            (job_details_ceiling_requests_per_second{{ $sel }} > 0) < job_details_limit_requests_per_second{{ $sel }}
             and on (namespace, job) sum by (namespace, job) (job_details_jobs_waiting{{ $sel }}) > 1000
           for: 2h
           labels: {severity: warning}
           annotations:
             summary: The job details fetcher cannot keep up within what it is allowed
             description: >-
-              For two hours jobs have waited and nothing has been left of what may be asked above the
-              mean over a day, so it asks only what fills that again. More jobs arrive or end than the
+              For two hours jobs have waited and what may be asked above the mean over a day has been
+              used up, so it asks only what fills that again. More jobs arrive or end than the
               mean allows, or it is still working off an outage. Jobs that have just ended go first;
               after a day the details of those still waiting are lost. The limits do not go up without
               a word with CERN.

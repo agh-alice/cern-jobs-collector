@@ -25,7 +25,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * On top of that it slows down by itself: half the speed when answers take three times as long as
  * usual, or when more than 1% fail; then back up in small steps. Half of what it really sends: with the allowance used up
- * that is less than the most in a second.
+ * that is less than the most in a second, and so are the speed it starts with and the slowest one.
  */
 final class Brake {
     interface Sending {
@@ -45,7 +45,7 @@ final class Brake {
      */
     private static final double MARGIN = 1.05;
     private static final long LATE = 10_000_000;
-    /** A program that keeps crashing never gets beyond this speed. */
+    /** Shares of what the two limits leave. A program that keeps crashing never gets beyond the first. */
     private static final double FIRST_SPEED = 0.25;
     private static final double LOWEST_SPEED = 1 / 64.0;
     private static final double TOO_SLOW = 3;
@@ -69,7 +69,7 @@ final class Brake {
     private final ReentrantLock turn = new ReentrantLock(true);
     private long next = System.nanoTime(); // guarded by turn
     private volatile long[] lease; // from, until, by System.nanoTime(); null: none
-    private volatile double speed = FIRST_SPEED;
+    private volatile double speed; // of the limit
 
     private final Map<Kind, List<Double>> times = new EnumMap<>(Kind.class);
     private final Map<Kind, Double> usual = new EnumMap<>(Kind.class);
@@ -91,7 +91,11 @@ final class Brake {
         this.limit = limit;
         this.mean = mean;
         this.stopFile = stopFile;
-        allowance = mean > 0 && limit > mean ? new Allowance(limit, mean, stopFile.resolveSibling("allowance"), System::nanoTime, System::currentTimeMillis) : null;
+        if (mean > 0 && mean < 1 && limit > mean) {
+            throw new IllegalArgumentException(mean + " requests a second on average: below 1, nothing can be saved up above it");
+        }
+        allowance = mean > 0 && limit > mean ? new Allowance(limit, mean, stopFile.resolveSibling("allowance"), Time::sinceStartOfMachine) : null;
+        speed = FIRST_SPEED * share();
     }
 
     void lease(long from, long until) {
@@ -115,7 +119,17 @@ final class Brake {
 
     /** Requests a second allowed at this moment. */
     double inForce() {
-        return allowance != null && allowance.stuck() ? 0 : Math.min(paced(), ceiling());
+        return unwritable() ? 0 : Math.min(paced(), ceiling());
+    }
+
+    /** Whether what is left of the allowance cannot be written down, or the time not read: then nothing is sent. */
+    boolean unwritable() {
+        return allowance != null && allowance.stuck();
+    }
+
+    /** What the two limits leave, as a share of the limit: 1, or less while the allowance is used up. */
+    private double share() {
+        return allowance == null ? 1 : ceiling() / limit;
     }
 
     /** How fast they may follow one another. The allowance holds them back beyond that. */
@@ -157,7 +171,9 @@ final class Brake {
                 }
                 // short naps, so that a stop or a new speed is noticed
                 TimeUnit.NANOSECONDS.sleep(allowed > 0 ? Math.min(wait, 200_000_000L) : 200_000_000L);
-                Pulse.beat();
+                // No sign of life while what is left cannot be written down: after ten minutes of that the kubelet starts the
+                // program anew, which empties the directory but for that file.
+                if (!unwritable()) Pulse.beat();
             }
             try {
                 request.send();
@@ -199,8 +215,10 @@ final class Brake {
         }
         boolean failing = failures >= ENOUGH && failures > TOO_MANY_FAILURES * (answers + failures);
         double before = speed;
-        // of what it really sends, which with the allowance used up is less than `speed` of the limit
-        if (slow || failing) speed = Math.max(LOWEST_SPEED, (allowance == null ? speed : Math.min(speed, ceiling() / limit)) / 2);
+        // Of what it really sends, which with the allowance used up is less than `speed` of the limit. Slowing down never
+        // raises it: a speed found with the allowance used up may be below the slowest one of a full allowance.
+        double share = share();
+        if (slow || failing) speed = Math.min(speed, Math.max(LOWEST_SPEED * share, Math.min(speed, share) / 2));
         else if (answers > 0) speed = Math.min(1, speed * 1.5);
         if (speed < before) {
             Log.line("slowing down to %.1f requests a second: %d answers, %d failures, %s", limit * speed, answers, failures,

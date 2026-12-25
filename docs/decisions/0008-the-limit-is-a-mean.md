@@ -17,12 +17,14 @@
 
 - `B` is six hours of the difference, `(most − mean) × 21,600`, but no more than four hours of the mean, so that `r` is never below 5/6 of it.
 - With 200 and 120: `B` = 1,728,000 and `r` = 100 a second.
-- It only ever holds a request back. The lease, the stop file, the slow start, the slowing down by itself and the pacing that lets no burst out stay as they are. It slows down to half of what it really asks, so with the bucket empty to half of `r`.
+- It only ever holds a request back. The lease, the stop file and the pacing that lets no burst out stay as they are. The brake slows down to half of what it really asks, so with the bucket empty to half of `r`, and the speed it starts with and the slowest one are shares of what the two limits leave (a quarter and 1/64): as shares of the most they would mean nothing where the mean is small.
 - What is left is in a file in the pod, written once a minute, less the most that can go out in that minute, so that a crash gives nothing back.
+- One clock, which nobody sets: the time since the machine started (`/proc/uptime`, "including time spent in suspend", [proc_uptime(5)](https://man7.org/linux/man-pages/man5/proc_uptime.5.html)), for counting and for the file. The directory is in memory, so the file never outlasts that start.
+- Only no file means full. One that cannot be trusted means nothing saved up, and while it cannot be written nothing is asked and the program shows no sign of life, so that it is started again. (The first version went by the wall clock and took an unreadable file for a full bucket; a review on the same day changed both.)
 
 **Consequences**
 
-- **What it can ask for ever is `r`, not the mean.** A need that stays between 100 and 114 a second, which the limit of 120 covered, empties the bucket in a day or two and falls behind from then on. The busiest hour needs 88. If the need of whole days comes near 100, this has to be looked at again: a smaller `B` gives a higher `r`.
+- **What it can ask for ever is `r`, not the mean.** A need that stays above 100 a second empties the bucket and falls behind from then on: at 106 in 3.3 days, at 114, which the limit of 120 covered, in 1.4. It is accepted: the busiest day since 2018 needs 51, the busiest hour 88. If the need of whole days comes near 100, this has to be looked at again: a smaller `B` gives a higher `r`.
 - A peak at 200, which the program makes at 190 a second, empties a full bucket in 5.3 hours; with 8 connections, at some 165, in 7.4 hours. Nothing but idle time fills it: from empty, 4.8 hours without a request.
 - **A new pod begins with a full bucket**: a release, a change of values, `make fetcher-restart`, a drained or restarted node. Each can add up to `B` to that day, 20 a second on average. It was accepted because a new pod is rare. To keep it in the database would avoid that, at the price of a table of its own.
 - A crash costs up to a minute of the most, 12,000 requests at 200.

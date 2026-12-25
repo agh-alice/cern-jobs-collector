@@ -136,7 +136,7 @@ fetcher:
   # read the 120 as the mean over a day, below.
   maxRequestsPerSecond: 15
   maxConnections: 1
-  # meanRequestsPerSecond, the most on average over a day: at most 120, and not above maxRequestsPerSecond. Unset, as it is
+  # meanRequestsPerSecond, the most on average over a day: 0, or 1 to 120, and not above maxRequestsPerSecond. Unset, as it is
   # here: 120, or maxRequestsPerSecond if that is less. Where the most in a second is above it, what is not asked is saved
   # up for the peaks (docs/decisions/0008-the-limit-is-a-mean.md).
   # meanRequestsPerSecond: 120

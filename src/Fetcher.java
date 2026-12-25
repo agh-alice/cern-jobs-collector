@@ -160,7 +160,8 @@ final class Fetcher {
         start("measure", () -> measure(new Landing(url, login, 40)));
         start("write", writer::run);
         start("watch", () -> Jalien.watch(brake));
-        for (int i = 0; i < connections && brake.limit() > 0; i++) start("fetch-" + i, () -> fetch(new Jalien(server, brake, metrics)));
+        boolean asks = brake.limit() > 0 && brake.mean() > 0; // else a thread would take jobs and hold them for ever
+        for (int i = 0; i < connections && asks; i++) start("fetch-" + i, () -> fetch(new Jalien(server, brake, metrics)));
     }
 
     interface Endless {

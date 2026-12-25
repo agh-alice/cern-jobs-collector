@@ -101,7 +101,7 @@
         "enabled": {"type": "boolean"},
         "fullnameOverride": {"type": "string"},
         "maxRequestsPerSecond": {"type": "number", "minimum": 0, "maximum": 200},
-        "meanRequestsPerSecond": {"type": "number", "minimum": 0, "maximum": 120},
+        "meanRequestsPerSecond": {"type": "number", "minimum": 0, "maximum": 120, "not": {"exclusiveMinimum": 0, "exclusiveMaximum": 1}},
         "maxConnections": {"type": "integer", "minimum": 0, "maximum": 8},
         "nobodyAsks": {"type": "boolean"},
         "server": {"type": "string", "pattern": "^[^:\\s]+:[0-9]+$"},

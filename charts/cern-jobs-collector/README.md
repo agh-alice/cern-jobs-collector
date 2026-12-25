@@ -64,6 +64,7 @@ Every setting, with its reason: `helm show values oci://ghcr.io/agh-alice/charts
 | neither of them asking | job details are lost after a day. If CERN wants it so: `fetcher.nobodyAsks` |
 | more than 200 requests a second, a mean of more than 120 over a day, or more than 8 connections | CERN has been told of 120 and 8, and we read the 120 as a mean ([decision 8](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/decisions/0008-the-limit-is-a-mean.md)). The program refuses it, too |
 | a mean above the most in a second (`fetcher.meanRequestsPerSecond`) | one of the two is not what was meant |
+| a mean above 0 and below 1 | next to nothing of it could be saved up. 0 means: ask nothing |
 | the fetcher without MLClient | it takes its work from `job_info`, which only MLClient writes. The new collector has tables of its own, `job_status_changes` and `job_counts` |
 | a setting it does not know, or a number or switch given as text | Helm reads `"500 "` as 0 and `"false"` as true |
 

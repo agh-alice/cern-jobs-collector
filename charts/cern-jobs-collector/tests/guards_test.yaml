@@ -55,6 +55,12 @@ tests:
   - it: refuses a mean that Helm and Java read differently
     set: {fetcher.meanRequestsPerSecond: "100 "}
     asserts: [{failedTemplate: {errorPattern: "meanRequestsPerSecond.*want number"}}]
+  - it: refuses a mean above 0 and below 1
+    set: {fetcher.meanRequestsPerSecond: 0.5}
+    asserts: [{failedTemplate: {errorPattern: meanRequestsPerSecond}}]
+  - it: takes a mean of 1
+    set: {fetcher.meanRequestsPerSecond: 1}
+    asserts: [{notFailedTemplate: {}}]
   - it: counts a mean of 0 as nobody asking
     set: {fetcher.meanRequestsPerSecond: 0}
     asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]

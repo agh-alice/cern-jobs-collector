@@ -108,7 +108,8 @@ if [ -n "${deployments[fetcher]-}" ]; then
   mean=$(value job_details_mean_limit_requests_per_second 2>/dev/null) || mean=$limit
   ceiling=$(value job_details_ceiling_requests_per_second 2>/dev/null) || ceiling=$limit
   echo "${deployments[fetcher]}: may ask $allowed times a second of at most $limit"
-  if above "$limit" "$mean"; then echo "  on average over a day at most $mean: $(value job_details_allowance_requests) left of what may go above that"; fi
+  unwritable=$(value job_details_allowance_unwritable 2>/dev/null) || unwritable=0
+  if above "$mean" 0 && above "$limit" "$mean"; then echo "  on average over a day at most $mean: $(value job_details_allowance_requests) left of what may go above that"; fi
   for kind in jdl status trace; do
     waiting=$(value "job_details_jobs_waiting{kind=\"$kind\",backlog=\"false\"}")
     backlog=$(value "job_details_jobs_waiting{kind=\"$kind\",backlog=\"true\"}")
@@ -120,6 +121,8 @@ if [ -n "${deployments[fetcher]-}" ]; then
   brake=$(kube exec "deployment/${deployments[fetcher]}" --container=fetcher -- sh -c 'if [ -e "$STATE_DIR/stop" ]; then echo stopped; else echo free; fi')
   if [ "$brake" = stopped ]; then
     problem "somebody has stopped the fetcher: make fetcher-go"
+  elif above "$unwritable" 0; then
+    problem "the fetcher asks nothing: it cannot write down what is left of its allowance (its log says why, a full directory perhaps). The kubelet starts it anew after ten minutes of that"
   elif above "$limit" 0 && above "$(awk -v c="$ceiling" 'BEGIN {print c / 2}')" "$allowed"; then
     problem "the fetcher runs at less than half its speed. It has started a minute ago, or CERN is slow or failing, or the database is away: its log says which"
   fi
