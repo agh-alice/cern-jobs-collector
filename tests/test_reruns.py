@@ -73,7 +73,8 @@ def test_a_job_that_has_run_again_gets_the_trace_of_its_last_run(image, key, lan
     third = world.Run(end=now - 1800, seen=False, ttl=None)
     like_second, like_third = JOB + 1, JOB + 2  # jobs that have run like that only, and are read once
     old_words = world.ran(like_second, second)  # about its master job: both spellings are read
-    old_words = dataclasses.replace(old_words, trace=old_words.trace.replace("Masterjob is", "Master Job is"))
+    # many empty lines: reading the text must not take much longer for them (a pattern that runs across lines would, for minutes)
+    old_words = dataclasses.replace(old_words, trace=old_words.trace.replace("Masterjob is", "Master Job is") + "\n" * 300_000)
     stub = rig.Stub(image, key, [world.ran(JOB, first), old_words, world.ran(like_third, third)], tmp_path)
     record(landing, JOB, like_second, like_third)
     fetcher = fetching(image, key, stub, landing, tmp_path)

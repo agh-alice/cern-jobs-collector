@@ -57,9 +57,9 @@ final class Rows {
     /**
      * What the image's parser never finds: it throws the [trace ] lines away before it looks for the TTL, and looks for the
      * master job in other words than CERN's. Read from the text, each line with the time it begins with, as they do not
-     * always arrive in order.
+     * always arrive in order. No \s: it goes beyond the line, and many empty lines would take for ever.
      */
-    private static final Pattern UNREAD = Pattern.compile("(?m)^\\s*(\\d{1,12}) \\[(?:trace|state)\\s*\\]: (?:"
+    private static final Pattern UNREAD = Pattern.compile("(?m)^[ \\t]*(\\d{1,12}) \\[(?:trace|state)[ \\t]*\\]: (?:"
             + ".*(The job has been resubmited|Job resubmitted \\(back to WAITING\\))"
             + "|Job asks for a TTL of (\\d{1,18}) seconds"
             + "|Job (?:\\d+ )?inserted .*\\[Master ?[Jj]ob is (\\d{1,18})\\])");
