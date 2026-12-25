@@ -80,7 +80,7 @@ Every other step in operation is a target, too: [docs/operations](docs/operation
 
 ## Be kind to CERN
 
-The fetcher asks a production service of the experiment. It never makes more than 120 requests a second over 8 connections, slows down by itself when answers get slow, and can be stopped at once by touching a file. **No test may ever reach a CERN host.** If you run your own copy, use your own certificate, and tell the people who run ALICE's central services.
+The fetcher asks a production service of the experiment. It never makes more than 200 requests a second over 8 connections, nor more than 120 a second on average over a day ([decision 8](docs/decisions/0008-the-limit-is-a-mean.md)); it slows down by itself when answers get slow, and can be stopped at once by touching a file. **No test may ever reach a CERN host.** If you run your own copy, use your own certificate, and tell the people who run ALICE's central services.
 
 ## License
 

@@ -93,6 +93,17 @@ def test_every_start_of_the_fetcher_finds_an_empty_directory_but_for_the_stop(tm
     assert os.listdir(tmp_path) == ["stop"]
 
 
+def test_a_start_after_a_crash_keeps_what_is_left_of_the_allowance(tmp_path):
+    """Else every crash would begin with a full one (src/Allowance.java)."""
+    (line,) = re.findall(r"^\s*(find .*)$", container(NOW, "job-details-fetcher", "fetcher")["command"][2], re.MULTILINE)
+    for path in ("allowance", "allowance.new", "tmp1234", "stop"):
+        (tmp_path / path).touch()
+    subprocess.run(["sh", "-c", line], env={**os.environ, "STATE_DIR": str(tmp_path)}, check=True)
+    assert sorted(os.listdir(tmp_path)) == ["allowance", "stop"]
+    name = re.search(r'resolveSibling\("(\w+)"\)', (REPO / "src/Brake.java").read_text())[1]
+    assert name == "allowance", "the file that the program writes"
+
+
 def test_the_fetcher_gets_every_setting_it_needs():
     needed = set(re.findall(r'(?:need|number)\("(\w+)"\)', (REPO / "src/Fetcher.java").read_text()))
     assert needed and needed <= {e["name"] for e in container(NOW, "job-details-fetcher", "fetcher")["env"]}

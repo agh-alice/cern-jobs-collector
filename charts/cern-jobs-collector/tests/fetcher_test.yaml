@@ -18,6 +18,15 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_REQUESTS_PER_SECOND, value: "120"}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_CONNECTIONS, value: "8"}}
+  - it: leaves the mean to the program where it is not set
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: MEAN_REQUESTS_PER_SECOND}, any: true}
+  - it: hands the mean to the program
+    documentSelector: {path: kind, value: Deployment}
+    set: {fetcher.maxRequestsPerSecond: 200, fetcher.meanRequestsPerSecond: 100}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: MEAN_REQUESTS_PER_SECOND, value: "100"}}
   - it: runs from the image of this version
     documentSelector: {path: kind, value: Deployment}
     chart: {appVersion: 7.8.9}

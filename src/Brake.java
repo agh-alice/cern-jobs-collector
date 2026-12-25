@@ -16,19 +16,28 @@ import java.util.concurrent.locks.ReentrantLock;
  * the next one waits there until its time has come. So neither a pause of the JVM nor many threads
  * waking up at once can send a burst.
  *
+ * There are two limits: the most in a second, and the mean over a day. Where the first is above the second, what goes out
+ * above the mean comes from an allowance (Allowance), and once that is used up, what fills it is the speed. It only ever
+ * holds a request back: everything else here stays as it is.
+ *
  * It lets nothing through without a lease: the right to ask, which ends by itself, by this program's own clock, unless
  * the database has just confirmed that no other fetcher is at work (Fetcher.hold).
  *
  * On top of that it slows down by itself: half the speed when answers take three times as long as
- * usual, or when more than 1% fail; then back up in small steps.
+ * usual, or when more than 1% fail; then back up in small steps. Half of what it really sends: with the allowance used up
+ * that is less than the most in a second, and so are the speed it starts with and the slowest one.
  */
 final class Brake {
     interface Sending {
         void send() throws IOException;
     }
 
-    /** The most CERN has been told of. More needs their answer, and then another version of this program. */
-    static final int MOST_REQUESTS = 120;
+    /**
+     * The most in a second and on average over a day. CERN has been told of 120 requests a second; we read that as the mean,
+     * with peaks of up to 200 (docs/decisions/0008). More of either needs their answer, and then another version of this program.
+     */
+    static final int MOST_REQUESTS = 200;
+    static final int MOST_ON_AVERAGE = 120;
 
     /**
      * 5% slower than allowed, and a request that was sent late may be followed by the next up to 10 ms sooner. So the
@@ -36,7 +45,7 @@ final class Brake {
      */
     private static final double MARGIN = 1.05;
     private static final long LATE = 10_000_000;
-    /** A program that keeps crashing never gets beyond this speed. */
+    /** Shares of what the two limits leave. A program that keeps crashing never gets beyond the first. */
     private static final double FIRST_SPEED = 0.25;
     private static final double LOWEST_SPEED = 1 / 64.0;
     private static final double TOO_SLOW = 3;
@@ -53,23 +62,40 @@ final class Brake {
     private static final int ENOUGH = 5;
 
     private final double limit;
+    private final double mean;
+    private final Allowance allowance; // null: the limit is not above the mean, and nothing is to be saved up
     private final Path stopFile;
     private final long window = Time.nanos(30);
     private final ReentrantLock turn = new ReentrantLock(true);
     private long next = System.nanoTime(); // guarded by turn
     private volatile long[] lease; // from, until, by System.nanoTime(); null: none
-    private volatile double speed = FIRST_SPEED;
+    private volatile double speed; // of the limit
 
     private final Map<Kind, List<Double>> times = new EnumMap<>(Kind.class);
     private final Map<Kind, Double> usual = new EnumMap<>(Kind.class);
     private int failures;
     private long windowEnd = System.nanoTime() + window;
 
-    /** @param limit requests a second; 0 means none at all */
+    /** One number for both limits: nothing is saved up. */
     Brake(double limit, Path stopFile) {
+        this(limit, limit, stopFile);
+    }
+
+    /**
+     * @param limit the most requests a second
+     * @param mean  the most on average over a day; 0 for either means none at all
+     */
+    Brake(double limit, double mean, Path stopFile) {
         if (!(limit >= 0 && limit <= MOST_REQUESTS)) throw new IllegalArgumentException(limit + " requests a second: 0 to " + MOST_REQUESTS + " are allowed");
+        if (!(mean >= 0 && mean <= MOST_ON_AVERAGE)) throw new IllegalArgumentException(mean + " requests a second on average: 0 to " + MOST_ON_AVERAGE + " are allowed");
         this.limit = limit;
+        this.mean = mean;
         this.stopFile = stopFile;
+        if (mean > 0 && mean < 1 && limit > mean) {
+            throw new IllegalArgumentException(mean + " requests a second on average: below 1, nothing can be saved up above it");
+        }
+        allowance = mean > 0 && limit > mean ? new Allowance(limit, mean, stopFile.resolveSibling("allowance"), Time::sinceStartOfMachine) : null;
+        speed = FIRST_SPEED * share();
     }
 
     void lease(long from, long until) {
@@ -93,11 +119,41 @@ final class Brake {
 
     /** Requests a second allowed at this moment. */
     double inForce() {
-        return leased() && !Files.exists(stopFile) ? limit * speed : 0;
+        return unwritable() ? 0 : Math.min(paced(), ceiling());
+    }
+
+    /** Whether what is left of the allowance cannot be written down, or the time not read: then nothing is sent. */
+    boolean unwritable() {
+        return allowance != null && allowance.stuck();
+    }
+
+    /** What the two limits leave, as a share of the limit: 1, or less while the allowance is used up. */
+    private double share() {
+        return allowance == null ? 1 : ceiling() / limit;
+    }
+
+    /** How fast they may follow one another. The allowance holds them back beyond that. */
+    private double paced() {
+        return leased() && mean > 0 && !Files.exists(stopFile) ? limit * speed : 0;
+    }
+
+    /** The most a second by the two limits at this moment, however well CERN answers. */
+    double ceiling() {
+        if (mean == 0) return 0;
+        return allowance != null && allowance.spent() ? allowance.refill : limit;
     }
 
     double limit() {
         return limit;
+    }
+
+    double mean() {
+        return mean;
+    }
+
+    /** Requests that may still go out above the mean; NaN where nothing is saved up. */
+    double allowance() {
+        return allowance == null ? Double.NaN : allowance.left();
     }
 
     /** Waits for its turn, however long that takes, and sends. */
@@ -106,12 +162,18 @@ final class Brake {
         try {
             double allowed;
             for (;;) {
-                allowed = inForce();
+                allowed = paced();
                 long wait = next - System.nanoTime();
-                if (allowed > 0 && wait <= 0) break;
+                if (allowed > 0 && wait <= 0) {
+                    // asked last, when nothing else holds the request back: what is taken is sent
+                    wait = allowance == null ? 0 : allowance.take();
+                    if (wait == 0) break;
+                }
                 // short naps, so that a stop or a new speed is noticed
                 TimeUnit.NANOSECONDS.sleep(allowed > 0 ? Math.min(wait, 200_000_000L) : 200_000_000L);
-                Pulse.beat();
+                // No sign of life while what is left cannot be written down: after ten minutes of that the kubelet starts the
+                // program anew, which empties the directory but for that file.
+                if (!unwritable()) Pulse.beat();
             }
             try {
                 request.send();
@@ -153,13 +215,16 @@ final class Brake {
         }
         boolean failing = failures >= ENOUGH && failures > TOO_MANY_FAILURES * (answers + failures);
         double before = speed;
-        if (slow || failing) speed = Math.max(LOWEST_SPEED, speed / 2);
+        // Of what it really sends, which with the allowance used up is less than `speed` of the limit. Slowing down never
+        // raises it: a speed found with the allowance used up may be below the slowest one of a full allowance.
+        double share = share();
+        if (slow || failing) speed = Math.min(speed, Math.max(LOWEST_SPEED * share, Math.min(speed, share) / 2));
         else if (answers > 0) speed = Math.min(1, speed * 1.5);
         if (speed < before) {
             Log.line("slowing down to %.1f requests a second: %d answers, %d failures, %s", limit * speed, answers, failures,
                     slow ? "answers take more than " + (int) TOO_SLOW + " times as long as usual" : "too many failures");
         } else if (speed == 1 && before < 1) {
-            Log.line("at full speed, %.1f requests a second", limit);
+            Log.line("at full speed, %.1f requests a second", ceiling());
         }
         times.clear();
         failures = 0;

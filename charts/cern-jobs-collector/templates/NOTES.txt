@@ -11,8 +11,11 @@ The new collector:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "cern-jobs-collector.name" (list . "collector") }}
 {{- end }}
 {{- if .Values.fetcher.enabled }}
+{{- $f := .Values.fetcher }}
+{{- $mean := 120 }}
+{{- if hasKey $f "meanRequestsPerSecond" }}{{ $mean = $f.meanRequestsPerSecond }}{{ end }}
 
-The fetcher asks {{ .Values.fetcher.server }} at most {{ .Values.fetcher.maxRequestsPerSecond }} times a second over {{ .Values.fetcher.maxConnections }} connection(s). To stop it at once:
+The fetcher asks {{ $f.server }} at most {{ $f.maxRequestsPerSecond }} times a second over {{ $f.maxConnections }} connection(s){{ if gt (float64 $f.maxRequestsPerSecond) (float64 $mean) }}, and on average over a day at most {{ $mean }}{{ end }}. To stop it at once:
 
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "cern-jobs-collector.name" (list . "fetcher") }} -c fetcher -- touch /run/fetcher/stop
 {{- end }}

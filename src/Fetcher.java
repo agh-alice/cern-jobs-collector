@@ -118,7 +118,7 @@ final class Fetcher {
                 + longSilent + " AND last_update > now() - '5 days'::interval"),
     };
     private final Work work = new Work(Arrays.stream(looks).map(look -> look.missing).toArray(Work.Missing[]::new));
-    private final Brake brake = new Brake(number("MAX_REQUESTS_PER_SECOND"), Paths.get(need("STATE_DIR"), "stop"));
+    private final Brake brake = new Brake(number("MAX_REQUESTS_PER_SECOND"), mean(), Paths.get(need("STATE_DIR"), "stop"));
     private final Metrics metrics = new Metrics(brake);
     private final Writer writer;
     private final Rows rows = new Rows(Paths.get(need("STATE_DIR"), "traces"));
@@ -142,6 +142,12 @@ final class Fetcher {
     private double number(String name) {
         if (!need(name).matches("\\d+(\\.\\d+)?")) throw new IllegalArgumentException(name + " is not a number: '" + need(name) + "'");
         return Double.parseDouble(need(name));
+    }
+
+    /** The most requests a second on average over a day. Unset: as many as may be, or the most in a second if that is less. */
+    private double mean() {
+        String name = "MEAN_REQUESTS_PER_SECOND"; // the one setting that may be left out
+        return env.getOrDefault(name, "").isEmpty() ? Math.min(number("MAX_REQUESTS_PER_SECOND"), Brake.MOST_ON_AVERAGE) : number(name);
     }
 
     public static void main(String[] args) throws Exception {
@@ -168,7 +174,8 @@ final class Fetcher {
         start("measure", () -> measure(new Landing(url, login, 40)));
         start("write", writer::run);
         start("watch", () -> Jalien.watch(brake));
-        for (int i = 0; i < connections && brake.limit() > 0; i++) start("fetch-" + i, () -> fetch(new Jalien(server, brake, metrics)));
+        boolean asks = brake.limit() > 0 && brake.mean() > 0; // else a thread would take jobs and hold them for ever
+        for (int i = 0; i < connections && asks; i++) start("fetch-" + i, () -> fetch(new Jalien(server, brake, metrics)));
     }
 
     interface Endless {
