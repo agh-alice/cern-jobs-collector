@@ -92,7 +92,8 @@ def test_push_pushes_and_names_the_digest(copy, tmp_path):
     fake = docker(tmp_path, commit(copy))
     result = make(copy, tmp_path / "bin", *PUSH, "CONFIRM=yes")
     assert result.returncode == 0, result.stderr
-    assert changes(fake.calls) == ["tag mine:1 registry.example/collector:1.2.3", "push registry.example/collector:1.2.3"]
+    small = ["tag mine:1-collector registry.example/collector:1.2.3-collector", "push registry.example/collector:1.2.3-collector"]
+    assert changes(fake.calls) == [*small, "tag mine:1 registry.example/collector:1.2.3", "push registry.example/collector:1.2.3"]
     assert result.stdout.splitlines()[-1] == "registry.example/collector@sha256:2"
 
 
@@ -136,8 +137,9 @@ def test_the_image_knows_its_commit(copy, tmp_path):
     (copy / "src").mkdir()
     (copy / "src/New.java").touch()  # not in Git, but it would be in the image
     assert make(copy, tmp_path / "bin", "build", "IMAGE=mine:1").returncode == 0
-    clean, changed = (re.search(r"image\.revision=(\S+)", call)[1] for call in fake.calls)
-    assert (clean, changed) == (commit(copy), commit(copy) + "-changed")
+    # each time both images, the large one and the collector's own
+    assert [re.search(r"image\.revision=(\S+)", call)[1] for call in fake.calls] == [commit(copy)] * 2 + [commit(copy) + "-changed"] * 2
+    assert ["--target collector --tag mine:1-collector" in call for call in fake.calls] == [False, True] * 2
 
 
 def test_no_target_hides_a_failure(copy, tmp_path):
@@ -175,7 +177,13 @@ def test_release_says_what_it_would_do_and_does_nothing(ready, tmp_path):
     copy, fake, helm = ready
     result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3")
     assert result.returncode == 2 and "CONFIRM=yes" in result.stderr
-    for what in ("registry.example/we/cern-jobs-collector:1.2.3", "oci://registry.example/we/charts/cern-jobs-collector:1.2.3", "v1.2.3", commit(copy)):
+    for what in (
+        "registry.example/we/cern-jobs-collector:1.2.3",
+        "registry.example/we/cern-jobs-collector:1.2.3-collector",
+        "oci://registry.example/we/charts/cern-jobs-collector:1.2.3",
+        "v1.2.3",
+        commit(copy),
+    ):
         assert what in result.stdout
     assert (fake.calls, helm.calls, tags(tmp_path)) == ([], [], "")
 
@@ -190,7 +198,7 @@ def test_release_pushes_image_and_chart_and_then_the_tag(ready, tmp_path):
     copy, fake, helm = ready
     result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **as_the_workflow())
     assert result.returncode == 0, result.stderr
-    assert [c.split()[0] for c in changes(fake.calls)] == ["build", "tag", "push"]
+    assert [c.split()[0] for c in changes(fake.calls)] == ["build", "build", "tag", "push", "tag", "push"]
     assert changes(fake.calls)[-1] == "push registry.example/we/cern-jobs-collector:1.2.3"
     packs, asks, pushes = helm.calls
     assert packs == "package charts/cern-jobs-collector --destination build" and asks.startswith(PULL)
@@ -214,7 +222,7 @@ def test_a_release_that_fails_on_the_way_has_no_tag_and_can_be_repeated(ready, t
     helm = registry(copy, pull=f'cp {tmp_path}/pushed.tgz "${{@: -1}}/{package.name}"', push="exit 1")
     result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **as_the_workflow())
     assert result.returncode == 0, result.stderr
-    assert result.stdout.count("nothing to do") == 2 and [c.split()[0] for c in changes(fake.calls)] == ["build"]
+    assert result.stdout.count("nothing to do") == 3 and [c.split()[0] for c in changes(fake.calls)] == ["build", "build"]
     assert not [c for c in helm.calls if c.startswith("push")] and tags(tmp_path) == "v1.2.3"
 
 

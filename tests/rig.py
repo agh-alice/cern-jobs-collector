@@ -45,18 +45,24 @@ class Image:
     def __init__(self, work: Path):
         root = Path(os.environ["COLLECTOR_ROOT"]).resolve()
         self.app = root / "app"
-        self.bin = root / "usr/local/openjdk-11/bin"
+        # The image's Java, wherever it has it. One without a compiler gets the tests' classes compiled by another.
+        self.bin = Path(os.environ.get("IMAGE_JAVA") or root / "usr/local/openjdk-11") / "bin"
+        self.javac = Path(os.environ.get("IMAGE_JDK") or self.bin.parent) / "bin/javac"
         # Several jars have the same classes. In the collector's pod they come in alphabetical order.
         jars = sorted((self.app / "lib").glob("*.jar"))
         self.collector = [self.app / "bin", *jars]
         self.ours = self.app / "fetcher"
         if not self.ours.is_dir():
             self.ours = self.compile(REPO / "src", work / "ours", self.collector)
-        self.tests = self.compile(HERE / "java", work / "tests", [self.ours, *self.collector])
-        self.guard = self.compile(HERE / "java/guard", work / "guard", self.collector)
+        # The collector's own image has no `bin`, the inherited collector's classes, and only the jars it needs: there the
+        # tests of the fetcher are not compiled, and they do not run.
+        whole = (self.app / "bin").is_dir()
+        ours_alone = "Collector[!s]*.java"  # not CollectorsOwn, which is the fetcher's
+        self.tests = self.compile(HERE / "java", work / "tests", [self.ours, *self.collector], "*.java" if whole else ours_alone)
+        self.guard = self.compile(HERE / "java/guard", work / "guard", self.collector) if whole else None
 
-    def compile(self, sources: Path, to: Path, path: list[Path]) -> Path:
-        subprocess.run([self.bin / "javac", "-Xlint:all,-processing,-path", "-Werror", "-d", to, "-cp", join(path), *sources.glob("*.java")], check=True)
+    def compile(self, sources: Path, to: Path, path: list[Path], which: str = "*.java") -> Path:
+        subprocess.run([self.javac, "-Xlint:all,-processing,-path", "-Werror", "-d", to, "-cp", join(path), *sources.glob(which)], check=True)
         return to
 
     def java(self, main: str, *args, options=(), first=None, **popen) -> subprocess.Popen:

@@ -63,7 +63,9 @@ spec:
       {{- end }}
       containers:
         - name: collector
-          image: {{ include "cern-jobs-collector.image" (dict "image" ($c.image | default .Values.image) "tag" .Chart.AppVersion) }}
+          {{- /* The small image of the same version as the large one, the Dockerfile's target `collector`, unless another is named. */}}
+          {{- $small := dict "repository" .Values.image.repository "tag" (printf "%s-collector" (.Values.image.tag | default .Chart.AppVersion)) "digest" "" }}
+          image: {{ include "cern-jobs-collector.image" (dict "image" ($c.image | default $small) "tag" .Chart.AppVersion) }}
           imagePullPolicy: IfNotPresent
           # exec: Java itself gets the SIGTERM. The heap follows the memory limit. The jars in alphabetical order, as the
           # fetcher gets them: some classes are in several of them.

@@ -1,6 +1,6 @@
 # cern-jobs-collector
 
-Collects data about the jobs of the ALICE experiment at CERN, as they run on the Grid, into a PostgreSQL database. Two programs, one image, one Helm chart.
+Collects data about the jobs of the ALICE experiment at CERN, as they run on the Grid, into a PostgreSQL database. Two programs, one Helm chart, and two images: the fetcher's and the inherited collector's, and a small one for the new collector.
 
 | Program | Listens to or asks | Writes |
 |---|---|---|
