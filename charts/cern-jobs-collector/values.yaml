@@ -90,7 +90,8 @@ collector:
   enabled: false
   # fullnameOverride: a name of its own even beside others, so that nobody mistakes it for mlclient
   fullnameOverride: jobs-collector
-  # image, if it is to run from another one than `image` above, with the same fields
+  # image: by default the collector runs from its own small image of the same version, `image` above with the tag
+  # <tag>-collector (never its digest, which is the large one's). Another one, with the same fields, if it is named here.
   image: {}
   # replicas: two, always side by side. After a break MonALISA repeats only the last 5,000 changes, at high load some 20
   # seconds, so one alone cannot close its own gap. Both write the same rows, and the table's key makes that harmless.

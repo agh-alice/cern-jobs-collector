@@ -101,14 +101,18 @@ test-fast: $(CHECK) $(TOOLS)/helm $(TOOLS)/promtool $(TOOLS)/gitleaks ## The scr
 	$(CHECK)/python -m pytest --quiet --confcutdir tests/fast tests/fast $(ARGS)
 
 .PHONY: build
-build: ## Build the image IMAGE
+build: ## Build the image IMAGE, and the collector's own, IMAGE-collector
 	scripts/build.sh
 
 .PHONY: test
-test: $(TEST) $(TOOLS)/promtool ## Test IMAGE without any network, all but the long ones; 16 minutes. Linux only
+test: $(TEST) $(TOOLS)/promtool ## The fetcher's tests against IMAGE, without any network, all but the long ones; 16 minutes. Linux only
 	tests/image_starts.sh "$(IMAGE)"
-	tests/collector_image_starts.sh "$(IMAGE)"
-	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not ($(LONG))" $(ARGS)
+	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not (test_collector_ or $(LONG))" $(ARGS)
+
+.PHONY: test-collector
+test-collector: $(TEST) $(TOOLS)/promtool ## The new collector's tests against its own image, IMAGE-collector; IMAGE compiles them
+	tests/collector_image_starts.sh "$(IMAGE)-collector"
+	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 JDK_IMAGE="$(IMAGE)" tests/run.sh "$(IMAGE)-collector" -v -s -k "test_collector_" $(ARGS)
 
 .PHONY: test-acceptance
 test-acceptance: $(TEST) $(TOOLS)/promtool ## The long ones: a day with all its troubles, a million jobs waiting; 8 minutes
@@ -144,6 +148,10 @@ chart-compare: $(CHECK) $(TOOLS)/helm ## Compare it with what runs in production
 .PHONY: chart-package
 chart-package: $(TOOLS)/helm ## Pack the chart into build/
 	helm package $(CHART) --destination build
+
+.PHONY: image-scan
+image-scan: $(TOOLS)/trivy ## Size and known vulnerabilities of IMAGE and of IMAGE-collector; no gate
+	scripts/image-scan.sh "$(IMAGE)" "$(IMAGE)-collector"
 
 ##@ Release
 

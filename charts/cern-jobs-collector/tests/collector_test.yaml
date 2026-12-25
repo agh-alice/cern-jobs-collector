@@ -37,6 +37,17 @@ tests:
   - it: refuses to subscribe to nothing
     set: {collector.settings.MONALISA_LOOKUP: none}
     asserts: [{failedTemplate: {errorPattern: "MONALISA_LOOKUP"}}]
+  - it: runs from its own small image of the same version
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{matchRegex: {path: "spec.template.spec.containers[0].image", pattern: '^ghcr\.io/agh-alice/cern-jobs-collector:[0-9]+\.[0-9]+\.[0-9]+-collector$'}}]
+  - it: follows the large image's tag, never its digest
+    set: {image.tag: abc, image.digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/agh-alice/cern-jobs-collector:abc-collector"}}]
+  - it: runs from another image if one is named
+    set: {collector.image: {repository: example/other, tag: x}}
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{equal: {path: "spec.template.spec.containers[0].image", value: "example/other:x"}}]
   - it: has the memory that its library and what waits need
     documentSelector: {path: kind, value: Deployment}
     asserts: [{equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 1536Mi}}]

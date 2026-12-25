@@ -43,7 +43,8 @@ It can have 43 connections to the database at once (10 as a rule), and changes a
 
 | | |
 |---|---|
-| Base of ours: `groundnuty/mlclient`, digest `6a254de3…` | the tag `66ff27d`, pushed on 2025-10-29, for linux/amd64 only. It is what the original runs, **not** the `0.1.6` that its old chart names |
+| The new collector's: `eclipse-temurin:11-jre-noble`, digest `f2b938d7…` | Java 11.0.33.1 on Ubuntu 24.04, plus our classes, `conf/policy.all` and seven jars of MLClient's image (`Dockerfile`, target `collector`), pushed as `<tag>-collector`. A node has about a third as much to pull as for the large image, which on 2026-12-25 took one 17 minutes; so long only one collector heard. Java stays 11: the libraries are of 2018 and use the security manager. Pinned by digest ([Docker's advice](https://docs.docker.com/build/building/best-practices/)): a new one is a change here |
+| Base of the large one: `groundnuty/mlclient`, digest `6a254de3…` | the tag `66ff27d`, pushed on 2025-10-29, for linux/amd64 only. It is what the original runs, **not** the `0.1.6` that its old chart names |
 | `kubectl` v1.37.4 | one minor release apart from the cluster is supported. It has no shell |
 | `x509-certificate-exporter` v4.2.7 | the digest was read in two ways that agree, from the registry and from quay.io's list of tags. The project signs its images with cosign; that was not checked |
 | `postgresql` 16.16 | the image our database runs from, so that `psql` and the server cannot drift apart |
