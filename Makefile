@@ -3,6 +3,9 @@
 #
 # Settings are given on the command line: make test IMAGE=collector:mine. What changes something outside this directory
 # says what it would do, and does it with CONFIRM=yes. `make` answers any failure with exit code 2.
+#
+# The targets for operation need NAMESPACE=. They say which cluster they talk to, and those that change something want
+# it named on the command line, too, with KUBECONFIG= or CONTEXT=. docs/operations/README.md
 
 .DEFAULT_GOAL := help
 SHELL := /usr/bin/env bash
@@ -27,6 +30,37 @@ ARGS ?=
 CONFIRM :=
 export IMAGE REPOSITORY VERSION CHART_REPOSITORY CONFIRM
 
+# Operation. The names of the Deployments are found by the chart's labels; MLCLIENT=, COLLECTOR= and FETCHER= name others,
+# and RELEASE= one of several releases.
+NAMESPACE ?=
+RELEASE ?=
+MLCLIENT ?=
+COLLECTOR ?=
+FETCHER ?=
+# The database is asked from MLClient's pod. With DB_POD= from that one instead, and then DB_NAMESPACE=, DB_CONTAINER= and
+# DB_NAME= may be needed, too.
+DB_POD ?=
+DB_NAMESPACE ?=
+DB_CONTAINER ?=
+DB_NAME ?=
+DB_TIMEOUT ?= 120s
+# As with CONFIRM: only on the command line. These names are too common to trust what the environment has under them.
+CONTEXT :=
+PART :=
+TAIL :=
+FOLLOW :=
+MINIMUM :=
+DAYS :=
+FILE :=
+SECRET :=
+CERTIFICATE :=
+KEY :=
+PASSPHRASE_FILE :=
+# yes, if the cluster was named on the command line and not only inherited from the environment
+CLUSTER_GIVEN := $(if $(or $(and $(filter command,$(origin KUBECONFIG)),$(KUBECONFIG)),$(and $(filter command,$(origin CONTEXT)),$(CONTEXT))),yes)
+export KUBECONFIG CONTEXT CLUSTER_GIVEN NAMESPACE RELEASE MLCLIENT COLLECTOR FETCHER DB_POD DB_NAMESPACE DB_CONTAINER DB_NAME DB_TIMEOUT
+export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE
+
 CHART := charts/cern-jobs-collector
 CHART_VERSION = $(shell sed -n 's/^version: //p' $(CHART)/Chart.yaml)
 TOOLS := $(CURDIR)/build/bin
@@ -45,7 +79,7 @@ help: ## This list
 ##@ Development
 
 .PHONY: check
-check: lint chart-lint chart-test chart-compare test-fast ## All that needs neither the image nor a database; under a minute. Run it before every commit
+check: lint secrets chart-lint chart-test chart-compare test-fast ## All that needs neither the image nor a database; under a minute. Run it before every commit
 
 .PHONY: lint
 lint: $(CHECK) $(TOOLS)/shellcheck ## Shell and Python: mistakes and form
@@ -53,13 +87,17 @@ lint: $(CHECK) $(TOOLS)/shellcheck ## Shell and Python: mistakes and form
 	$(CHECK)/ruff check
 	$(CHECK)/ruff format --check
 
+.PHONY: secrets
+secrets: $(TOOLS)/gitleaks ## Has a key or a password got into Git? The whole history: the repository is public
+	scripts/secrets.sh
+
 .PHONY: fmt
 fmt: $(CHECK) ## Put the Python files into their form
 	$(CHECK)/ruff check --fix
 	$(CHECK)/ruff format
 
 .PHONY: test-fast
-test-fast: $(CHECK) $(TOOLS)/helm $(TOOLS)/promtool ## The scripts, the alerts, and what has to agree with what; ARGS= goes to pytest
+test-fast: $(CHECK) $(TOOLS)/helm $(TOOLS)/promtool $(TOOLS)/gitleaks ## The scripts, the alerts, and what has to agree with what; ARGS= goes to pytest
 	$(CHECK)/python -m pytest --quiet --confcutdir tests/fast tests/fast $(ARGS)
 
 .PHONY: build
@@ -120,6 +158,58 @@ chart-push: $(TOOLS)/helm ## Push the packed chart into CHART_REPOSITORY; CONFIR
 .PHONY: release
 release: $(TOOLS)/helm ## Build and push image and chart as VERSION, and tag the commit; CONFIRM=yes
 	scripts/release.sh
+
+.PHONY: image-public
+image-public: ## Can anybody fetch REPOSITORY:VERSION without a login? A new package is private
+	scripts/image-public.sh "$(REPOSITORY):$(VERSION)"
+
+##@ Operation, only looking: NAMESPACE=, and KUBECONFIG= or CONTEXT=
+
+.PHONY: status
+status: ## Do they work? Pods, the newest rows, the fetcher's speed; fails if something is not well
+	@scripts/status.sh
+
+.PHONY: verify
+verify: ## Are the jobs complete? The last hour's, by the database; fails below MINIMUM=95 percent
+	@scripts/verify.sh
+
+.PHONY: logs
+logs: ## The log of PART=mlclient, collector or fetcher; TAIL=50, FOLLOW=yes
+	@scripts/logs.sh
+
+.PHONY: metrics
+metrics: ## What Prometheus gets from PART=fetcher or collector
+	@scripts/metrics.sh
+
+.PHONY: certificate
+certificate: ## How many days the Grid certificate is valid; fails below DAYS=30. With FILE=, a file
+	@scripts/certificate.sh
+
+##@ Operation, changing something: the cluster on the command line, and CONFIRM=yes
+
+.PHONY: fetcher-stop
+fetcher-stop: ## At once no question to CERN any more
+	@scripts/brake.sh stop
+
+.PHONY: fetcher-go
+fetcher-go: ## Let it ask again
+	@scripts/brake.sh go
+
+.PHONY: fetcher-restart
+fetcher-restart: ## Restart the fetcher: after a new certificate or password
+	@scripts/restart.sh fetcher
+
+.PHONY: mlclient-restart
+mlclient-restart: ## Restart MLClient: after a new certificate or password
+	@scripts/restart.sh mlclient
+
+.PHONY: collector-restart
+collector-restart: ## Restart the new collector, one pod after the other: after a new password
+	@scripts/restart.sh collector
+
+.PHONY: certificate-renew
+certificate-renew: ## Put CERTIFICATE=, KEY= and PASSPHRASE_FILE= (all files) into SECRET=, if they belong together
+	@scripts/certificate-renew.sh
 
 # Tools and packages, fetched when they are missing or their list has changed
 
