@@ -188,7 +188,7 @@ kubectl -n datalake-orchestration port-forward svc/job-details-fetcher 9404 & cu
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
 | `recent_jobs` | the jobs whose last report is 7 to 60 minutes old |
 | `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |
-| `recent_timestamp_seconds` | when the two above were last measured; 0: not yet, and they are NaN. The fetcher that holds the lease measures every 10 minutes. It reads the whole table, for 30 s at most. A measurement that fails counts in `looks_failed_total` and leaves the old values; no alert watches their age |
+| `recent_timestamp_seconds` | when the two above were last measured; 0: not yet, and they are NaN. The fetcher that holds the lease measures every 10 minutes. It reads the whole table, for 30 s at most. A measurement that fails counts in `looks_failed_total` and leaves the old values |
 | `heap_used_bytes`, `heap_max_bytes`, `gc_seconds_total`, `start_timestamp_seconds` | the Java machine |
 
 | Alert | Means |
@@ -201,6 +201,8 @@ kubectl -n datalake-orchestration port-forward svc/job-details-fetcher 9404 & cu
 | `JobDetailsWithoutStatus` | CERN's lists lack more than a sixth of our jobs. If nearly all: `GetPS` does not work for us, go back |
 | `JobDetailsStatusFails` | most questions about the status (`GetPS`) fail. Jobs get JDL and trace, but no status, and nothing else shows it. The log says why; if our library cannot read the answers any more, go back |
 | `JobDetailsGivenUp` | CERN answers, but without what was asked for, for more than 5% of the jobs |
+| `JobDetailsIncomplete` | for half an hour, more than 5 in 100 of the jobs of the last hour have lacked a detail; the label `what` says which. A job is asked about for a day after its last report, then the detail is lost |
+| `JobDetailsNotMeasured` | how complete the work is has not been measured for an hour: the fetcher's log says why |
 
 ## 6. When something breaks
 

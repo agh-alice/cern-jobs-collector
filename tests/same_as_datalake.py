@@ -52,6 +52,9 @@ DIFFERENCES = {
     "the alerts' link is called runbook_url, as is usual, and is a link": lambda kind, path, theirs, ours: (
         kind == "PrometheusRule" and re.fullmatch(ANNOTATIONS + "runbook(_url)?", path) and (theirs is None or ours is None)
     ),
+    "two alerts of how complete the work is, after theirs: their fetcher does not measure it": lambda kind, path, theirs, ours: (
+        kind == "PrometheusRule" and re.fullmatch(r"/spec/groups/0/rules/[67]/.+", path) and theirs is None
+    ),
     "comments in the index script": lambda kind, path, theirs, ours: kind == "ConfigMap" and path == "/data/indexes.sql" and sql(theirs) == sql(ours),
 }
 

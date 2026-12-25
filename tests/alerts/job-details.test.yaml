@@ -18,7 +18,14 @@ tests:
       # a look now and then fails, and the time of the last one is that of the test
       - {series: 'job_details_looks_failed_total{namespace="jobs",job="job-details-fetcher"}', values: '0x20 2x100'}
       - {series: 'job_details_last_look_timestamp_seconds{namespace="jobs",job="job-details-fetcher"}', values: '0+60x120'}
+      # ten minutes during which many jobs lack their status
+      - {series: 'job_details_recent_jobs{namespace="jobs",job="job-details-fetcher"}', values: '30000x120'}
+      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="status"}', values: '0.999x50 0.9x10 0.999x59'}
+      - {series: 'job_details_recent_timestamp_seconds{namespace="jobs",job="job-details-fetcher"}', values: '0+60x120'}
     alert_rule_test:
+      - {eval_time: 59m, alertname: JobDetailsIncomplete, exp_alerts: []}
+      - {eval_time: 100m, alertname: JobDetailsIncomplete, exp_alerts: []}
+      - {eval_time: 100m, alertname: JobDetailsNotMeasured, exp_alerts: []}
       - {eval_time: 50m, alertname: JobDetailsLooksFail, exp_alerts: []}
       - {eval_time: 100m, alertname: JobDetailsLooksFail, exp_alerts: []}
       - {eval_time: 100m, alertname: JobDetailsLate, exp_alerts: []}
@@ -113,3 +120,55 @@ tests:
         alertname: JobDetailsGivenUp
         exp_alerts:
           - exp_labels: {severity: warning, kind: trace}
+  - name: many-jobs-lack-their-status
+    interval: 1m
+    input_series:
+      - {series: 'job_details_recent_jobs{namespace="jobs",job="job-details-fetcher"}', values: '5000x90'}
+      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="jdl"}', values: '0.999x90'}
+      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="status"}', values: '0.8x90'}
+      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="submitted"}', values: '0.95x90'}
+      # none has ended: nothing to say about traces
+      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="trace_of_ended"}', values: 'NaNx90'}
+    alert_rule_test:
+      - {eval_time: 29m, alertname: JobDetailsIncomplete, exp_alerts: []}
+      - eval_time: 40m
+        alertname: JobDetailsIncomplete
+        exp_alerts:
+          - exp_labels: {severity: warning, what: status}
+  - name: a-hundred-jobs-say-little
+    interval: 1m
+    input_series:
+      - {series: 'job_details_recent_jobs{namespace="jobs",job="job-details-fetcher"}', values: '100x90'}
+      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="jdl"}', values: '0.5x90'}
+    alert_rule_test:
+      - {eval_time: 80m, alertname: JobDetailsIncomplete, exp_alerts: []}
+  - name: the-measurements-stop
+    interval: 1m
+    input_series:
+      # one every minute for an hour, then never again
+      - {series: 'job_details_recent_timestamp_seconds{namespace="jobs",job="job-details-fetcher"}', values: '0+60x60 3600x120'}
+    alert_rule_test:
+      - {eval_time: 130m, alertname: JobDetailsNotMeasured, exp_alerts: []}
+      - eval_time: 140m
+        alertname: JobDetailsNotMeasured
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: jobs}
+  - name: a-start-is-no-alarm
+    interval: 1m
+    input_series:
+      # started again after an hour and a half: 0 until it has measured, two minutes later
+      - {series: 'job_details_recent_timestamp_seconds{namespace="jobs",job="job-details-fetcher"}', values: '0+60x89 0x1 5520+60x60'}
+    alert_rule_test:
+      - {eval_time: 91m, alertname: JobDetailsNotMeasured, exp_alerts: []}
+      - {eval_time: 110m, alertname: JobDetailsNotMeasured, exp_alerts: []}
+  - name: a-fetcher-that-never-measures
+    interval: 1m
+    input_series:
+      # started again after an hour and a half, and 0 ever since
+      - {series: 'job_details_recent_timestamp_seconds{namespace="jobs",job="job-details-fetcher"}', values: '0+60x89 0x60'}
+    alert_rule_test:
+      - {eval_time: 100m, alertname: JobDetailsNotMeasured, exp_alerts: []}
+      - eval_time: 110m
+        alertname: JobDetailsNotMeasured
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: jobs}
