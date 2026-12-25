@@ -10,7 +10,7 @@
 
 - A set every 120 s, at most 132 between two. All of a site's values have one time; the sites of one set can differ by a millisecond (6 of 60 sets).
 - Live, a set for one node is one result with all its values; in a past, each value is a result of its own. A past asked for again, after listening live, has the same keys (time to the millisecond, node, name) and numbers, none only live or only in the past: seen in three sets.
-- A past gets 10,000 values for each subscription in all, not for each name: 71 names of one node reach back 4.7 hours, 2 names of 68 nodes 2.4 hours.
+- A past gets 10,000 values for each subscription in all, not for each name: 71 names of one node reach back 4.7 hours, 2 names of 68 nodes 2.4 hours. Each subscription gets its own 10,000: two on the sites' cluster, one name each, both reached back 4.9 hours. So n names of 68 nodes reach back 10,000 / (68 × n) sets.
 - From the filter's source, not measured: a site is sure to get RUNNING, ASSIGNED, STARTED, SAVING and the `_R` of most states; WAITING, ERROR_EW and others of CERN's central services once any site has had one. ERROR_I, ERROR_M and ERROR_W the sites do not send.
 
 **Decision.** The new collector keeps the counts in a table of its own, `job_counts`: one row for each time and site, and one for all jobs as `(all jobs)`, whole numbers of jobs, with views by the hour, by the day and by set.

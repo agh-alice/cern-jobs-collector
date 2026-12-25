@@ -111,8 +111,9 @@ collector:
     MAX_CHANGES_IN_MEMORY: 2000000
     # COUNTS: CERN's own counts of jobs by site, every two minutes, into job_counts and its views; "on" or "off", quoted
     COUNTS: "on"
-    # COUNTS_HISTORY_SECONDS of them it asks for when it connects. CERN gives 10,000 values for each of its predicates at
-    # most: for the sites some 50 minutes.
+    # COUNTS_HISTORY_SECONDS of them it asks for when it connects. For all jobs the hour comes whole. For the sites it is
+    # more than CERN delivers: 10,000 values for each predicate, so 10,000 / (68 sites x 6 names) sets of 2 minutes, some
+    # 49 minutes, for the widest one.
     COUNTS_HISTORY_SECONDS: 3600
   # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit; the buffers of the MonALISA
   # library come on top of what 2,000,000 waiting changes take.

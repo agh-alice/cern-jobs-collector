@@ -66,6 +66,8 @@ final class JobsCollector {
             String onOrOff = env.getOrDefault("COUNTS", "on");
             if (!onOrOff.equals("on") && !onOrOff.equals("off")) throw new IllegalArgumentException("COUNTS is neither 'on' nor 'off': '" + onOrOff + "'");
             counts = onOrOff.equals("on");
+            // More than CERN delivers for the sites: 10,000 values a predicate, so 10,000 / (68 sites x 6 names) sets of
+            // 2 minutes, some 49 minutes. For all jobs the hour comes whole.
             countsHistory = number("COUNTS_HISTORY_SECONDS", "3600", 0, 86_400);
         }
 
