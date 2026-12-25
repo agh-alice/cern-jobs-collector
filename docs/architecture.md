@@ -8,6 +8,36 @@
 
 They share nothing but the database. Either can be stopped, restarted or replaced without the other.
 
+## The new collector
+
+It is to take the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)) and is not doing so yet: `collector.enabled` is off, and nothing reads its table.
+
+**What it does.** CERN's central service reports every change of status of every ALICE job to MonALISA ([decision 6](decisions/0006-job-numbers-from-the-status-stream.md)). The program subscribes to that and adds each change as one row to `job_status_changes`. A row is never updated.
+
+```mermaid
+flowchart LR
+  ML[MonALISA] -- every change of status --> S[StatusStream<br/>checks, joins halves]
+  S --> Q[Changes<br/>queue in memory]
+  Q -- batches of up to 5,000 --> T[(job_status_changes)]
+```
+
+**Two of it always run.** A new subscription gets the last 5,000 changes first, and nothing older: some 3 minutes in a quiet night, 20 seconds at 250 changes a second. One program alone therefore cannot close its own gap. Two run side by side, a rolling update starts the new one before the old one ends, and both write the same rows.
+
+| Rule | Why |
+|---|---|
+| **A repeat changes nothing.** The key is (`job_id`, `status_time`, `status`), and a batch is sorted by it | the history after a start, a second collector and a write whose outcome is unknown are then all harmless. In the same order, two writers cannot lock each other out |
+| **A change leaves the memory when it is committed** | whatever the database does, it is written again, for ever, after waits of 1 to 10 seconds |
+| **What was committed in the last minute is written again after the connection has broken** | an asynchronous replica that takes over may not have had it yet |
+| **A row the database refuses is found by halving the batch** | it is counted and logged; it does not stop the others |
+| **Nothing is guessed** | the history has job and status in results of their own, tied only by time and node. Where several jobs share these, and their statuses differ, they are counted as ambiguous and left out: a wrong row would stay for ever |
+| **A full memory drops the newest** | the older ones cannot be got again; the other collector may have the newest |
+| **Silence is answered by another proxy of MonALISA, and only then by ending** | a subscription that is lost gives no error. The longest pause measured was 11 s; after 30 s it asks for another proxy, after five tries in vain it writes what waits and ends |
+| **The library's settings file is written once, with the subscription in it** | the library watches the file, and when it changes it drops every subscription that is not in it |
+
+**The table.** One partition a day (UTC), made before it is needed and attached, so that nobody who reads or writes is held up; old days are dropped whole ([PostgreSQL on partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html)). `seq` is for whoever loads the rows further: it has gaps, and with two writers a smaller number can become visible after a larger one, so whoever reads by it looks back a minute.
+
+**In the program.** `JobsCollector` puts the parts together and watches for silence. `StatusStream` takes the library's results, `Changes` is what waits, `JobsWriter` writes it with `JobStatusTable`, `CollectorMetrics` reports. Only `MonalisaSource` touches the library's client, and no test starts it: the tests give results through the same interface, `Source`.
+
 ## Rules both keep to
 
 | Rule | Why |
@@ -16,7 +46,7 @@ They share nothing but the database. Either can be stopped, restarted or replace
 | **A row and its flag are written together, or not at all** | a job never looks complete without being so |
 | **Only the collector writes `last_update`** | whoever loads the data further uses it to find what was lost in a failover |
 | **What comes from CERN is stored as it came** | interpretation belongs to whoever reads it; a mistake here could not be repaired later |
-| **One copy of each** | two fetchers would double the load on CERN; a lock in the database lets only one of them ask |
+| **One copy of each** | two fetchers would double the load on CERN; a lock in the database lets only one of them ask. The new collector is the exception, below: it asks nobody anything |
 | **Judge them by the rows, not by their own word** | a dead collector has reported "queue 0, 0 ms" |
 
 ## Tables
@@ -26,6 +56,7 @@ They share nothing but the database. Either can be stopped, restarted or replace
 | `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set` | both |
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
+| `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
 
 The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of each job, for some hours).
 
@@ -34,3 +65,5 @@ The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of
 - The collector in operation hears only of jobs that report their CPU use (`instant_cpu_usage`). How many never do is not known yet.
 - Its `last_update` is the time of the write, not of the event.
 - A failed job that is started again keeps the trace of its first run.
+- The new collector keeps what waits in memory only: killed, it loses that, and gets back the last 5,000 changes. A break of both collectors, or of the database while they are restarted, that is longer than that loses changes for good.
+- Of a history, the few changes that are ambiguous are left out (18 of 4,975 pairs of time and node in one measured). Unless the other collector heard them live, they are missing.

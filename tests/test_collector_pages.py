@@ -1,0 +1,86 @@
+"""What Prometheus and the kubelet see."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import time
+
+import collector_rig
+import rig
+from collector_rig import Change
+
+FAMILIES = {
+    "changes_total", "changes_refused_total", "changes_waiting", "oldest_waiting_seconds", "changes_dropped_total", "rows_written_total", "rows_repeated_total",
+    "writes_failed_total", "write_seconds", "change_to_row_seconds", "last_change_timestamp_seconds", "reconnects_total", "last_write_timestamp_seconds",
+    "start_timestamp_seconds", "partitions_dropped_total", "heap_used_bytes", "heap_max_bytes", "gc_seconds_total",
+}  # fmt: skip
+
+
+def families(text: str) -> set[str]:
+    return set(re.findall(r"^# TYPE jobs_collector_(\S+) ", text, re.MULTILINE))
+
+
+def check_metrics(text: str) -> None:
+    """One block per family, its buckets in order, and what Prometheus's own check finds (promtool: CI has it)."""
+    names = [re.sub(r"_(bucket|sum|count)$", "", line.split("{")[0].split(" ")[0]) for line in text.splitlines() if not line.startswith("#")]
+    blocks = [n for i, n in enumerate(names) if i == 0 or names[i - 1] != n]
+    assert len(blocks) == len(set(blocks)), blocks
+    for histogram in ("write_seconds", "change_to_row_seconds"):
+        limits = [float(x.replace("+Inf", "inf")) for x in re.findall(rf'jobs_collector_{histogram}_bucket{{le="([^"]+)"}}', text)]
+        assert limits and limits == sorted(limits) and limits[-1] == float("inf"), limits
+    promtool = shutil.which("promtool")
+    if promtool is None:
+        assert os.environ.get("REQUIRE_PROMTOOL") != "1", "promtool not on PATH"
+        return
+    result = subprocess.run([promtool, "check", "metrics"], input=text, capture_output=True, text=True)
+    assert result.returncode == 0 and not result.stderr, result.stderr
+
+
+def test_collector_metrics_are_all_there_from_the_start_and_prometheus_takes_them(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    before = collector.page("metrics")
+    assert families(before) == FAMILIES
+    check_metrics(before)
+    metrics = collector.metrics()
+    assert all(value == 0 for name, value in metrics.items() if name.split("{")[0].endswith("_total"))
+    assert {name for name in metrics if name.startswith("changes_refused_total")} == {
+        f'changes_refused_total{{reason="{r}"}}' for r in ("malformed", "ambiguous", "too_old", "by_database")
+    }
+    assert metrics['changes_total{status="DONE"}'] == 0
+    collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
+    rig.wait_for(lambda: collector.metrics()["rows_written_total"] == 1, 10)
+    after = collector.page("metrics")
+    check_metrics(after)
+    metrics = collector.metrics()
+    assert metrics['changes_total{status="DONE"}'] == 1 and metrics["write_seconds_count"] == 1 and metrics['change_to_row_seconds_bucket{le="5.0"}'] == 1
+    assert abs(metrics["last_change_timestamp_seconds"] - time.time()) < 10 and abs(metrics["start_timestamp_seconds"] - time.time()) < 60
+    assert metrics["heap_max_bytes"] > metrics["heap_used_bytes"] > 0
+    assert collector.status("nothing") == 404
+    collector.kill()
+
+
+def test_collector_is_ready_once_it_hears_and_can_write_and_healthy_without_a_database(image, server, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path, faster=60, env={"SILENCE_SECONDS": "86400"})  # 30 s are 0.5, ten minutes are 10
+    collector.wait_up(empty)
+    collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
+    rig.wait_for(lambda: collector.status("readyz") == 200, 10, 0.05)
+    server.stop()
+    rig.wait_for(lambda: collector.status("readyz") == 503, 10, 0.05)
+    time.sleep(12)  # longer than any thread may be silent
+    assert collector.status("healthz") == 200, "a new start would not bring the database back"
+    server._serve()
+    empty._conn = None
+    rig.wait_for(lambda: collector.status("readyz") == 200, 20, 0.05)
+    collector.kill()
+
+
+def test_collector_that_has_heard_nothing_is_not_ready(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    time.sleep(1)
+    assert collector.status("readyz") == 503 and collector.status("healthz") == 200
+    collector.kill()

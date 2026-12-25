@@ -106,6 +106,22 @@ def test_the_alerts_ask_for_metrics_that_the_fetcher_has():
                 assert re.search(f'(family|one)\\(s, "{metric}"', metrics), metric
 
 
+def test_the_new_collector_reads_every_setting_the_chart_gives_it_and_no_other():
+    # a setting under a wrong name would be left to its default without a word
+    read = set(re.findall(r'(?:need|number|getOrDefault)\("([A-Z_]+)"', (REPO / "src/JobsCollector.java").read_text()))
+    given = {e["name"] for e in container(render(CHART, PRODUCTION, "collector.enabled=true"), "jobs-collector", "collector")["env"]}
+    assert given == read
+
+
+def test_the_alerts_ask_for_metrics_that_the_new_collector_has():
+    metrics = (REPO / "src/CollectorMetrics.java").read_text()
+    groups = render(CHART, PRODUCTION, "collector.enabled=true")["PrometheusRule", "jobs-collector"]["spec"]["groups"]
+    asked = {metric for group in groups for rule in group["rules"] for metric in re.findall(r"jobs_collector_(\w+)", rule["expr"])}
+    assert asked
+    for metric in asked:
+        assert re.search(f'(family|one|histogram)\\(s, "{re.sub("_(bucket|sum|count)$", "", metric)}"', metrics), metric
+
+
 def in_bytes(quantity: str) -> int:
     number, unit = re.fullmatch(r"(\d+)(Mi|Gi)", quantity).groups()
     return int(number) * {"Mi": 2**20, "Gi": 2**30}[unit]

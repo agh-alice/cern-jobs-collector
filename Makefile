@@ -69,6 +69,7 @@ build: ## Build the image IMAGE
 .PHONY: test
 test: $(TEST) $(TOOLS)/promtool ## Test IMAGE without any network, all but the long ones; 16 minutes. Linux only
 	tests/image_starts.sh "$(IMAGE)"
+	tests/collector_image_starts.sh "$(IMAGE)"
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not ($(LONG))" $(ARGS)
 
 .PHONY: test-acceptance
