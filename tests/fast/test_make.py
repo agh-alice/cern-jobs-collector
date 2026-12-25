@@ -29,25 +29,40 @@ def test_the_workflows_call_targets_and_nothing_else():
 
 @pytest.fixture
 def copy(tmp_path):
-    """The Makefile and its scripts in a repository of their own, with one commit that is on GitHub."""
+    """The Makefile, its scripts and the chart in a repository of their own, with one commit, which is on main of a "GitHub"
+    in the next directory."""
     there = tmp_path / "repository"
     there.mkdir()
-    shutil.copy(REPO / "Makefile", there)
-    shutil.copytree(REPO / "scripts", there / "scripts")
-    git = ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"]
-    for command in (["init", "--quiet"], ["add", "."], ["commit", "--quiet", "-m", "one"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
-        subprocess.run([*git, *command], cwd=there, check=True)
+    for file in ("Makefile", ".gitignore"):
+        shutil.copy(REPO / file, there)
+    for directory in ("scripts", "charts"):
+        shutil.copytree(REPO / directory, there / directory)
+    git(tmp_path, "init", "--quiet", "--bare", "github")
+    git(there, "init", "--quiet", "--initial-branch", "main")
+    git(there, "remote", "add", "origin", str(tmp_path / "github"))
+    committed(there)
+    git(there, "push", "--quiet", "origin", "main")
     return there
 
 
+def git(directory, *command) -> str:
+    settings = [a for s in ("user.name=test", "user.email=test@example.org", "commit.gpgsign=false", "tag.gpgsign=false") for a in ("-c", s)]
+    return subprocess.run(["git", *settings, *command], cwd=directory, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def committed(repository) -> None:
+    git(repository, "add", ".")
+    git(repository, "commit", "--quiet", "-m", "a change")
+
+
 def commit(repository) -> str:
-    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repository, check=True, capture_output=True, text=True).stdout.strip()
+    return git(repository, "rev-parse", "HEAD")
 
 
 def docker(tmp_path, revision) -> StandIn:
     return StandIn(tmp_path / "bin", "docker", {
         "'image inspect --format {{index '*": f"echo '{revision}'",
-        "'image inspect --format {{range '*": "echo other.example/x@sha256:1; echo registry.example/collector@sha256:2",
+        "'image inspect --format {{range '*": "for name in other.example/x registry.example/{collector,we/cern-jobs-collector}; do echo $name@sha256:2; done",
     })  # fmt: skip
 
 
@@ -107,3 +122,82 @@ def test_no_target_hides_a_failure(copy, tmp_path):
     StandIn(tmp_path / "bin", "docker", {"*": "exit 1"})
     assert make(copy, tmp_path / "bin", "build").returncode == 2
     assert make(copy, tmp_path / "bin", *PUSH, "CONFIRM=yes").returncode == 2
+
+
+RELEASE = ("release", "IMAGE=mine:1", "REGISTRY=registry.example/we")
+
+
+@pytest.fixture
+def ready(copy, tmp_path):
+    """Version 1.2.3 on main, with stand-ins for docker and helm: helm where the Makefile puts its own."""
+    chart = copy / "charts/cern-jobs-collector/Chart.yaml"
+    chart.write_text(re.sub(r'(?m)^(version: |appVersion: ")[^"\n]+', r"\g<1>1.2.3", chart.read_text()))
+    committed(copy)
+    git(copy, "push", "--quiet", "origin", "main")
+    return copy, docker(tmp_path, commit(copy)), StandIn(copy / "build/bin", "helm")
+
+
+def tags(tmp_path) -> str:
+    return git(tmp_path / "github", "tag", "--list")
+
+
+def test_release_says_what_it_would_do_and_does_nothing(ready, tmp_path):
+    copy, fake, helm = ready
+    result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3")
+    assert result.returncode == 2 and "CONFIRM=yes" in result.stderr
+    for what in ("registry.example/we/cern-jobs-collector:1.2.3", "oci://registry.example/we/charts/cern-jobs-collector:1.2.3", "v1.2.3", commit(copy)):
+        assert what in result.stdout
+    assert (fake.calls, helm.calls, tags(tmp_path)) == ([], [], "")
+
+
+def test_release_pushes_image_and_chart_and_then_the_tag(ready, tmp_path):
+    copy, fake, helm = ready
+    package = copy / "build/cern-jobs-collector-1.2.3.tgz"
+    helm = StandIn(copy / "build/bin", "helm", {"'package '*": f"touch {package}"})
+    user = {f"GIT_{who}_{what}": "test@example.org" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+    result = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **user)
+    assert result.returncode == 0, result.stderr
+    assert [c.split()[0] for c in changes(fake.calls)] == ["build", "tag", "push"]
+    assert changes(fake.calls)[-1] == "push registry.example/we/cern-jobs-collector:1.2.3"
+    # the image has the name that Helm would give the chart
+    assert helm.calls == ["package charts/cern-jobs-collector --destination build", "push build/cern-jobs-collector-1.2.3.tgz oci://registry.example/we/charts"]
+    assert tags(tmp_path) == "v1.2.3" and git(tmp_path / "github", "rev-parse", "v1.2.3^{commit}") == commit(copy)
+    again = make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes", **user)
+    assert again.returncode == 2 and "released already" in again.stderr
+
+
+def test_a_release_that_fails_on_the_way_has_no_tag(ready, tmp_path):
+    copy, fake, _ = ready
+    StandIn(copy / "build/bin", "helm", {"'package '*": "exit 1"})
+    assert make(copy, tmp_path / "bin", *RELEASE, "VERSION=1.2.3", "CONFIRM=yes").returncode == 2
+    assert tags(tmp_path) == ""
+
+
+def test_release_refuses(ready, tmp_path):
+    copy, fake, helm = ready
+
+    def refused(version, says):
+        result = make(copy, tmp_path / "bin", *RELEASE, f"VERSION={version}", "CONFIRM=yes")
+        assert result.returncode == 2 and says in result.stderr, result.stderr
+
+    refused("", "VERSION= has to be a version")
+    refused("v1.2.3", "VERSION= has to be a version")
+    refused("1.2.4", "Chart.yaml does not say 'version: 1.2.4'")
+    (copy / "new").touch()
+    refused("1.2.3", "changes that are in no commit")
+    committed(copy)
+    refused("1.2.3", "is not on main on GitHub")
+    git(copy, "remote", "set-url", "origin", str(tmp_path / "nowhere"))
+    refused("1.2.3", "nowhere")
+    assert (fake.calls, helm.calls) == ([], [])
+
+
+def test_chart_push_wants_a_package_of_what_is_committed(ready, tmp_path):
+    copy, _, helm = ready
+    assert "make chart-package" in make(copy, tmp_path / "bin", "chart-push", "CONFIRM=yes").stderr
+    (copy / "build/cern-jobs-collector-1.2.3.tgz").touch()
+    result = make(copy, tmp_path / "bin", "chart-push")
+    assert result.returncode == 2 and "oci://ghcr.io/agh-alice/charts" in result.stdout
+    (copy / "charts/cern-jobs-collector/values.yaml").write_text("changed: true")
+    assert "in no commit" in make(copy, tmp_path / "bin", "chart-push", "CONFIRM=yes").stderr
+    assert helm.calls == []

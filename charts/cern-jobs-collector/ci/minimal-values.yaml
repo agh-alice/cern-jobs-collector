@@ -1,0 +1,9 @@
+# What has to be set, and nothing else.
+database:
+  host: postgresql.example.org
+  name: jobs
+  user: collector
+  existingSecret: database
+
+certificate:
+  existingSecret: grid-certificate

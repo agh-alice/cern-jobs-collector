@@ -1,12 +1,12 @@
--- For the job details fetcher (docs/runbooks/job-details-fetcher.md), run by psql before it starts.
+-- For the job details fetcher (docs/operations/job-details-fetcher.md), run by psql before it starts.
 -- Which jobs have no JDL, which no trace, and which have one but may be started again: without these
 -- every look reads the whole table. CONCURRENTLY: the collector goes on writing.
 --
 -- None of them mentions last_update, on purpose: the collector changes it ~530 times a second, and an
--- index on it would make each change several times as expensive (no HOT updates). collector/tests check it.
+-- index on it would make each change several times as expensive (no HOT updates). tests/test_landing.py checks it.
 
--- CloudNativePG reads its metrics as a member of pg_monitor, which may not read tables. One of them counts
--- the jobs the collector has heard of (landing-metrics.yaml in the storage chart).
+-- CloudNativePG reads its metrics as a member of pg_monitor, which may not read tables. This lets a metric count
+-- the jobs the collector has heard of (tests/jobs_heard_of.sql).
 GRANT SELECT ON job_info TO pg_monitor;
 
 -- An index whose creation was interrupted stays behind, broken.

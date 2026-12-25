@@ -1,0 +1,119 @@
+{{- /*
+The new collector, ours: it hears from MonALISA which jobs run, and takes MLClient's place once it has shown that it misses
+nothing that MLClient hears (docs/decisions/0004-replace-the-inherited-collector.md). Until then both run side by side.
+
+It only listens: no Grid certificate, no passphrase, no question to JAliEn. What it can be told beyond the database is
+collector.settings.
+*/}}
+{{- $c := .Values.collector }}
+{{- if $c.enabled }}
+{{- $name := include "cern-jobs-collector.name" (list $ "collector") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ $name }}
+    {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+    spec:
+      automountServiceAccountToken: false
+      # Time to write what it has heard.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: collector
+          image: {{ include "cern-jobs-collector.image" (dict "image" ($c.image | default .Values.image) "tag" .Chart.AppVersion) }}
+          imagePullPolicy: IfNotPresent
+          # exec: Java itself gets the SIGTERM. The heap follows the memory limit. The jars in alphabetical order, as the
+          # fetcher gets them: some classes are in several of them.
+          command:
+            - /bin/sh
+            - -c
+            - |
+              exec java -XX:MaxRAMPercentage=70 \
+                -Dfile.encoding=UTF-8 \
+                -Djava.io.tmpdir=/tmp \
+                -Duser.home=/tmp \
+                -Djava.net.preferIPv4Stack=true \
+                -classpath "fetcher:bin$(printf ':%s' lib/*.jar)" \
+                Collector
+          env:
+            - {name: METRICS_PORT, value: "9405"}
+            - {name: POSTGRES_HOST, value: {{ include "cern-jobs-collector.database.host" . | quote }}}
+            - {name: POSTGRES_PORT, value: {{ .Values.database.port | quote }}}
+            - {name: POSTGRES_USER, value: {{ include "cern-jobs-collector.database.user" . | quote }}}
+            - {name: POSTGRES_DB, value: {{ include "cern-jobs-collector.database.name" . | quote }}}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                {{- include "cern-jobs-collector.database.password" . | nindent 16 }}
+            {{- range $key, $value := $c.settings }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          ports:
+            - {name: metrics, containerPort: 9405}
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /readyz, port: metrics}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ $name }}
+    {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
+spec:
+  selector: {app: {{ $name }}}
+  ports:
+    - {name: metrics, port: 9405, targetPort: metrics}
+{{- if .Values.monitoring.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "collector") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: {app: {{ $name }}}
+  endpoints:
+    - {port: metrics, interval: 30s}
+{{- end }}
+{{- end }}

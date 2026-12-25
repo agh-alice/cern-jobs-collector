@@ -1,13 +1,11 @@
 {{- /*
-Expiry watch on the MLClient grid certificate (values.yaml `mlclient.certWatch`,
-docs/runbooks/mlclient.md section 4). Gated with the collector by
-`mlclient.enabled`.
+Expiry watch on the Grid certificate (docs/operations/mlclient.md, section 4).
 
-Why: the grid certificate is rotated BY HAND (no automatic renewal with the CERN
-CA is wired in), so the owner is warned a month ahead instead of finding out
-when JAliEn stops answering.
+Why: the Grid certificate is renewed BY HAND (nothing here talks to the CERN CA),
+so its owner is warned a month ahead instead of finding out when JAliEn stops
+answering.
 
-How: enix/x509-certificate-exporter v4.2.7 (values.yaml images.certExporter) in
+How: enix/x509-certificate-exporter v4.2.7 (certificateWatch.image) in
 its file mode. It is given the PEM certificate through a read-only Secret
 VOLUME (`items` projects usercert.pem only: the exporter never sees the private
 key or the passphrase), so the kubelet does the Secret access and the exporter
@@ -15,8 +13,8 @@ needs no Kubernetes API permission at all: its ServiceAccount has no Role, no
 RoleBinding and no token (automountServiceAccountToken: false on the
 ServiceAccount and the pod), the root filesystem is read-only, it runs as
 65534 with every capability dropped. The file source follows the kubelet's
-atomic `..data` symlink swap, so a renewed certificate (ESO refreshes the
-Secret hourly, the kubelet syncs the volume) is picked up without a restart
+atomic `..data` symlink swap, so a renewed certificate (the kubelet syncs the
+volume when the Secret changes) is picked up without a restart
 (project docs/faq.md, "kubelet update of a ConfigMap, Secret or projected
 volume"; a subPath mount would never update, this is not one).
 
@@ -28,8 +26,7 @@ docs/metrics.md: x509_cert_not_after, x509_source_up, x509_source_errors_total,
 labels are cut to O and CN respectively: enough to tell a leaf from a chain
 member together with the serial number, and no personal name in an alert.
 
-Alerts (all `release: monitoring`, the platform Prometheus's adoption label,
-as is the ServiceMonitor):
+Alerts:
   GridCertificateExpiresInAMonth  warning   < warnDays   (30) left
   GridCertificateExpiresInAWeek   critical  < criticalDays (7) left, or expired
   GridCertificateReadErrors       warning   the exporter reported a read/parse
@@ -40,23 +37,27 @@ as is the ServiceMonitor):
 Silence must never read as "fine": the last two exist so that a blind watcher
 alerts. `x509_source_errors_total` is a lazily created counter that is born at
 its first value (docs/metrics.md), so `increase()` alone misses the first error;
-the rule adds the same `M unless M offset W` branch as the Argo workflow alerts
-(datalake-alerts.yaml). Unit tests: hack/tests/alert-rules/grid-certificate.test.yaml.
+the rule adds a branch `M unless M offset W`.
+Unit tests: tests/alerts/grid-certificate.test.yaml.
 */}}
-{{- if .Values.mlclient.enabled }}
-{{- $name := "mlclient-cert-exporter" }}
+{{- if .Values.certificateWatch.enabled }}
+{{- $name := include "cern-jobs-collector.name" (list $ "certificate-watch") }}
+{{- $mlclient := include "cern-jobs-collector.name" (list $ "mlclient") }}
+{{- $secret := include "cern-jobs-collector.certificate.secret" . }}
+{{- $runbook := printf "%s/mlclient.md" (include "cern-jobs-collector.runbooks" .) }}
 {{- $certFile := "/grid/usercert.pem" }}
-{{- $w := .Values.mlclient.certWatch }}
+{{- $w := .Values.certificateWatch }}
 {{- $warn := mul (int $w.warnDays) 86400 }}
 {{- $crit := mul (int $w.criticalDays) 86400 }}
-{{- $sel := printf "namespace=\"datalake-orchestration\", job=\"%s\"" $name }}
+{{- $sel := printf "namespace=\"%s\", job=\"%s\"" .Release.Namespace $name }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $name }}
-  namespace: datalake-orchestration
+  namespace: {{ .Release.Namespace }}
   labels:
     app: {{ $name }}
+    {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
 data:
   config.yaml: |
     log:
@@ -75,16 +76,19 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $name }}
-  namespace: datalake-orchestration
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
 automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $name }}
-  namespace: datalake-orchestration
+  namespace: {{ .Release.Namespace }}
   labels:
     app: {{ $name }}
+    {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
 spec:
   replicas: 1
   selector:
@@ -105,7 +109,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: exporter
-          image: {{ .Values.images.certExporter }}
+          image: {{ include "cern-jobs-collector.image" (dict "image" $w.image "tag" "") }}
           imagePullPolicy: IfNotPresent
           args: ["--config=/etc/x509-certificate-exporter/config.yaml"]
           ports:
@@ -138,18 +142,19 @@ spec:
             name: {{ $name }}
         - name: grid
           secret:
-            secretName: mlclient-grid
+            secretName: {{ $secret }}
             items:
-              - key: usercert.pem
+              - key: {{ .Values.certificate.certificateKey }}
                 path: usercert.pem
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ $name }}
-  namespace: datalake-orchestration
+  namespace: {{ .Release.Namespace }}
   labels:
     app: {{ $name }}
+    {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
 spec:
   selector:
     app: {{ $name }}
@@ -157,14 +162,18 @@ spec:
     - name: metrics
       port: 9793
       targetPort: metrics
+{{- if .Values.monitoring.serviceMonitor.enabled }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: {{ $name }}
-  namespace: datalake-orchestration
+  namespace: {{ .Release.Namespace }}
   labels:
-    release: monitoring
+    {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 spec:
   selector:
     matchLabels:
@@ -172,17 +181,22 @@ spec:
   endpoints:
     - port: metrics
       interval: {{ $w.scrapeInterval }}
+{{- end }}
+{{- if .Values.monitoring.prometheusRule.enabled }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
   name: {{ $name }}
-  namespace: datalake-orchestration
+  namespace: {{ .Release.Namespace }}
   labels:
-    release: monitoring
+    {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
+    {{- with .Values.monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 spec:
   groups:
-    - name: mlclient-grid-certificate
+    - name: {{ $mlclient }}-grid-certificate
       rules:
         - alert: GridCertificateExpiresInAMonth
           expr: (x509_cert_not_after{ {{- $sel }}, filepath="{{ $certFile }}"} - time()) < {{ $warn }}
@@ -190,63 +204,66 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: The MLClient grid certificate expires in less than {{ $w.warnDays }} days
+            summary: The Grid certificate of the collector expires in less than {{ $w.warnDays }} days
             description: >-
               Certificate serial {{`{{ $labels.serial_number }}`}} (issuer {{`{{ $labels.issuer_CN }}`}})
-              in Secret mlclient-grid is valid for another
+              in Secret {{ $secret }} is valid for another
               {{`{{ $value | humanizeDuration }}`}}. Nothing renews it automatically.
-              Renew it on the CERN CA portal (same DN), update the source Secret
-              mlclient-grid (usercert.pem, userkey.pem, pem-passphrase) in namespace
-              eso-secret-source-datalake, and check the new notAfter. Generation 1
-              authenticates with the same identity and needs the same file. Steps:
-              docs/runbooks/mlclient.md, sections 3 and 4.
-            runbook: docs/runbooks/mlclient.md
+              Renew it on the CERN CA portal (same DN), replace certificate, key and
+              passphrase in the Secret, and check the new notAfter. Steps: the
+              runbook, sections 3 and 4.
+              {{- with $w.renewalNote }}
+              {{ . }}
+              {{- end }}
+            runbook_url: {{ $runbook }}
         - alert: GridCertificateExpiresInAWeek
           expr: (x509_cert_not_after{ {{- $sel }}, filepath="{{ $certFile }}"} - time()) < {{ $crit }}
           for: 10m
           labels:
             severity: critical
           annotations:
-            summary: The MLClient grid certificate expires in less than {{ $w.criticalDays }} days, or has expired
+            summary: The Grid certificate of the collector expires in less than {{ $w.criticalDays }} days, or has expired
             description: >-
               Certificate serial {{`{{ $labels.serial_number }}`}} (issuer {{`{{ $labels.issuer_CN }}`}})
               has {{`{{ $value | humanizeDuration }}`}} of validity left (negative
               means it has expired: JAliEn calls are failing and no new rows are
-              written). Renew it on the CERN CA portal (same DN), update the source
-              Secret mlclient-grid in namespace eso-secret-source-datalake, then
-              restart the collector. See docs/runbooks/mlclient.md, sections 3 and 4.
-            runbook: docs/runbooks/mlclient.md
+              written). Renew it on the CERN CA portal (same DN), replace it in the
+              Secret {{ $secret }}, then restart the collector and the fetcher: they
+              read it only when they start. Steps: the runbook, sections 3 and 4.
+              {{- with $w.renewalNote }}
+              {{ . }}
+              {{- end }}
+            runbook_url: {{ $runbook }}
         - alert: GridCertificateReadErrors
           expr: increase(x509_source_errors_total{ {{- $sel }}, source_name="grid-certificate"}[1h]) > 0 or sum without () (x509_source_errors_total{ {{- $sel }}, source_name="grid-certificate"} unless x509_source_errors_total{ {{- $sel }}, source_name="grid-certificate"} offset 1h) > 0
           for: 5m
           labels:
             severity: warning
           annotations:
-            summary: The certificate exporter could not read or parse the MLClient grid certificate
+            summary: The certificate exporter could not read or parse the Grid certificate
             description: >-
               x509_source_errors_total{reason="{{`{{ $labels.reason }}`}}"} grew in the
               last hour for source grid-certificate. Typical reasons: not_found or
               permission_denied (the Secret volume is empty or unreadable), bad_pem or
-              no_certificate_found (usercert.pem in mlclient-grid is not a PEM
+              no_certificate_found ({{ .Values.certificate.certificateKey }} in {{ $secret }} is not a PEM
               certificate). Until it reads the file again the expiry alerts cannot
-              fire. Check the exporter logs (kubectl -n datalake-orchestration logs
-              deploy/mlclient-cert-exporter) and the Secret; docs/runbooks/mlclient.md,
-              section 4.
-            runbook: docs/runbooks/mlclient.md
+              fire. Check the exporter logs (kubectl -n {{ .Release.Namespace }} logs
+              deploy/{{ $name }}) and the Secret; the runbook, section 4.
+            runbook_url: {{ $runbook }}
         - alert: GridCertificateNotMonitored
           expr: absent(x509_cert_not_after{ {{- $sel }}, filepath="{{ $certFile }}"}) or x509_source_up{ {{- $sel }}, source_name="grid-certificate"} == 0
           for: 30m
           labels:
             severity: warning
           annotations:
-            summary: Nothing is watching the MLClient grid certificate's expiry
+            summary: Nothing is watching the expiry of the collector's Grid certificate
             description: >-
               No x509_cert_not_after series exists for {{ $certFile }} (or the
               source reports down) for 30 minutes: the exporter pod is not running or
-              not scraped, the Secret mlclient-grid does not exist yet (the
-              ExternalSecret has no remote secret behind it), or the file is
+              not scraped, the Secret {{ $secret }} does not exist yet, or the file is
               unreadable. Without it the month and week alerts stay silent whatever
-              the certificate's real age. kubectl -n datalake-orchestration get pods
-              -l app=mlclient-cert-exporter; docs/runbooks/mlclient.md, section 4.
-            runbook: docs/runbooks/mlclient.md
+              the certificate's real age. kubectl -n {{ .Release.Namespace }} get pods
+              -l app={{ $name }}; the runbook, section 4.
+            runbook_url: {{ $runbook }}
+{{- end }}
 {{- end }}

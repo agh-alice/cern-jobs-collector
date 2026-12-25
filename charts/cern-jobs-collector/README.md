@@ -1,0 +1,63 @@
+# Helm chart cern-jobs-collector
+
+Collects data about the Grid jobs of the ALICE experiment into a PostgreSQL database. What the programs do: [the repository's README](https://github.com/agh-alice/cern-jobs-collector).
+
+| Part | Switch | What it is |
+|---|---|---|
+| MLClient, the inherited collector | `mlclient.enabled` | hears from MonALISA which jobs run |
+| its daily restart | `mlclient.restart.enabled` | a guard against its database writer hanging |
+| The new collector | `collector.enabled`, off | is to take MLClient's place ([decision 4](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/decisions/0004-replace-the-inherited-collector.md)); both may run side by side |
+| Job details fetcher | `fetcher.enabled` | asks JAliEn for each job's description, status and trace |
+| Certificate watch | `certificateWatch.enabled` | says how long the Grid certificate is valid |
+
+## Before you install it
+
+1. **You ask a production service of CERN.** Use a certificate of your own, of the ALICE virtual organisation, and tell the people who run ALICE's central services. The fetcher starts with 15 requests a second over one connection; go up in steps ([runbook](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/operations/job-details-fetcher.md)). More than 120 and 8 are refused.
+2. **A PostgreSQL database**, 16 or newer, and a user who owns it.
+3. **A node with 20 GiB of free memory** for MLClient.
+4. **Two Secrets.** The chart makes none:
+
+```bash
+kubectl create secret generic database --from-literal=password="$(openssl rand -hex 32)"   # the user's; hexadecimal digits only
+kubectl create secret generic grid-certificate \
+  --from-file=usercert.pem --from-file=userkey.pem --from-file=pem-passphrase             # no newline at the end of the passphrase
+```
+
+## Install it
+
+```yaml
+# my-values.yaml
+database:
+  host: postgresql.example.org
+  name: jobs
+  user: collector
+  existingSecret: database
+certificate:
+  existingSecret: grid-certificate
+```
+
+```bash
+helm install jobs oci://ghcr.io/agh-alice/charts/cern-jobs-collector --version <VERSION> --values my-values.yaml
+```
+
+No version has been released yet. Until then, install from a clone: `helm install jobs charts/cern-jobs-collector`, with an image you have built (`make build`) in `image.repository` and `image.tag`.
+
+Every setting, with its reason: `helm show values oci://ghcr.io/agh-alice/charts/cern-jobs-collector`, or [`values.yaml`](values.yaml). Why the chart is as it is: [`docs/chart.md`](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/chart.md).
+
+## What it refuses to render
+
+| | Why |
+|---|---|
+| MLClient's own loops (`mlclient.detailLoops`) together with a fetcher that asks | both would ask CERN for the same jobs |
+| neither of them asking | job details are lost after a day. If CERN wants it so: `fetcher.nobodyAsks` |
+| more than 120 requests a second or 8 connections | CERN has been told of no more. The program refuses it, too |
+| the fetcher when neither MLClient nor the new collector is on | it asks about the jobs that they have recorded |
+| a setting it does not know, or a number or switch given as text | Helm reads `"500 "` as 0 and `"false"` as true |
+
+## Moving a running installation to this chart
+
+Give every part the name it has (`mlclient.fullnameOverride` and the others): the name is also the label `app`, by which its Deployment finds its pods, and that cannot be changed. [`ci/production-values.yaml`](ci/production-values.yaml) is an example.
+
+## Monitoring
+
+`monitoring.serviceMonitor.enabled` and `monitoring.prometheusRule.enabled` need the Prometheus operator; `monitoring.labels` are what your Prometheus looks for. `networkPolicy.enabled` lets only Prometheus connect.

@@ -1,0 +1,27 @@
+suite: the daily restart of MLClient
+templates: [templates/mlclient-restart.yaml]
+release: {namespace: somewhere}
+values: [../ci/minimal-values.yaml]
+set: {mlclient.fullnameOverride: one, mlclient.restart.fullnameOverride: other}
+tests:
+  - it: may look at the one Deployment and change it, nothing else
+    documentSelector: {path: kind, value: Role}
+    asserts: [{equal: {path: rules, value: [{apiGroups: [apps], resources: [deployments], resourceNames: [one], verbs: [get, patch]}]}}]
+  - it: gives that role to its own account
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: other}}
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: other, namespace: somewhere}]}
+  - it: restarts it at midnight
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.schedule, value: 0 0 * * *}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: other}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].args", value: [rollout, restart, deployment/one, -n, somewhere]}
+  - it: can be switched off
+    set: {mlclient.restart.enabled: false}
+    asserts: [{hasDocuments: {count: 0}}]
+  - it: goes with MLClient
+    set: {mlclient.enabled: false}
+    asserts: [{hasDocuments: {count: 0}}]

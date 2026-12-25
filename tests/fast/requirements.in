@@ -2,3 +2,6 @@
 pytest==9.2.0
 pyyaml==6.0.5
 ruff==0.17.8
+# chart-testing calls these two
+yamllint==1.38.0
+yamale==6.1.0

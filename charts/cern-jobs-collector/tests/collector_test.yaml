@@ -1,0 +1,48 @@
+suite: the new collector
+templates: [templates/collector.yaml]
+values: [../ci/minimal-values.yaml]
+set: {collector.enabled: true}
+tests:
+  - it: is off unless it is asked for
+    set: {collector.enabled: false}
+    asserts: [{hasDocuments: {count: 0}}]
+  - it: has a name of its own
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: metadata.name, value: jobs-collector}
+      - equal: {path: spec.selector.matchLabels, value: {app: jobs-collector}}
+  - it: gets no certificate and no passphrase, and no secret but the password of the database
+    set: {certificate.existingSecret: ""}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.template.spec.volumes, value: [{name: tmp, emptyDir: {medium: Memory, sizeLimit: 64Mi}}]}
+      - lengthEqual: {path: "spec.template.spec.containers[0].env", count: 6}
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: database, key: password}}}
+  - it: takes its settings as environment variables
+    set: {collector.settings: {ONE: "1000000", OTHER: "true"}}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: ONE, value: "1000000"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTHER, value: "true"}}
+  - it: refuses a number as a setting, which Helm would write in its own way
+    set: {collector.settings: {ONE: 1000000}}
+    asserts: [{failedTemplate: {errorPattern: "settings/ONE.*want string"}}]
+  - it: refuses a setting that the chart makes itself
+    set: {collector.settings: {POSTGRES_HOST: elsewhere}}
+    asserts: [{failedTemplate: {errorPattern: "settings/POSTGRES_HOST"}}]
+  - it: may do nothing but its work
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext", value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}}
+  - it: is asked whether it lives and whether it is ready, and has time to end
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].ports", value: [{name: metrics, containerPort: 9405}]}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet", value: {path: /healthz, port: metrics}}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /readyz, port: metrics}}
+      - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 30}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: ^exec java }

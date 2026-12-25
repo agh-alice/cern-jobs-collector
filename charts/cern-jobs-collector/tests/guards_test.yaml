@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/helm-unittest/helm-unittest/main/schema/helm-testsuite.json
+suite: what must not be combined, and what must not be mistaken
+templates: [templates/guards.yaml]
+values: [../ci/minimal-values.yaml]
+tests:
+  - it: never lets the fetcher and MLClient's own loops ask for the same jobs
+    set: {mlclient.detailLoops: true}
+    asserts: [{failedTemplate: {errorPattern: both would ask CERN}}]
+  - it: lets the loops ask while the fetcher only looks
+    set: {mlclient.detailLoops: true, fetcher.maxRequestsPerSecond: 0}
+    asserts: [{notFailedTemplate: {}}]
+  - it: wants somebody to ask, when the fetcher is off
+    set: {fetcher.enabled: false}
+    asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]
+  - it: wants somebody to ask, when the fetcher may ask nothing
+    set: {fetcher.maxRequestsPerSecond: 0}
+    asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]
+  - it: wants somebody to ask, when the fetcher may not connect
+    set: {fetcher.maxConnections: 0}
+    asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]
+  - it: lets nobody ask when that is said on purpose
+    set: {fetcher.maxRequestsPerSecond: 0, fetcher.nobodyAsks: true}
+    asserts: [{notFailedTemplate: {}}]
+  - it: has no fetcher when nobody records the jobs
+    set: {mlclient.enabled: false}
+    asserts: [{failedTemplate: {errorPattern: needs mlclient.enabled or collector.enabled}}]
+  - it: lets the new collector run beside MLClient
+    set: {collector.enabled: true}
+    asserts: [{notFailedTemplate: {}}]
+  - it: lets the new collector run in place of MLClient
+    set: {collector.enabled: true, mlclient.enabled: false}
+    asserts: [{notFailedTemplate: {}}]
+  - it: wants somebody to ask, when there is only the new collector
+    set: {collector.enabled: true, mlclient: {enabled: false, detailLoops: true}, fetcher.enabled: false}
+    asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]
+  - it: takes the most CERN has been told of
+    set: {fetcher.maxRequestsPerSecond: 120, fetcher.maxConnections: 8}
+    asserts: [{notFailedTemplate: {}}]
+  - it: refuses more requests than CERN has been told of
+    set: {fetcher.maxRequestsPerSecond: 121}
+    asserts: [{failedTemplate: {errorPattern: "maxRequestsPerSecond.*maximum"}}]
+  - it: refuses more connections than CERN has been told of
+    set: {fetcher.maxConnections: 9}
+    asserts: [{failedTemplate: {errorPattern: "maxConnections.*maximum"}}]
+  # "500 " is 0 for Helm, so it passed every check, and 500 for Java. "false" is true for Helm.
+  - it: refuses a limit that Helm and Java read differently
+    set: {fetcher.maxRequestsPerSecond: "500 "}
+    asserts: [{failedTemplate: {errorPattern: "maxRequestsPerSecond.*want number"}}]
+  - it: refuses connections that Helm and Java read differently
+    set: {fetcher.maxConnections: "20 "}
+    asserts: [{failedTemplate: {errorPattern: "maxConnections.*want integer"}}]
+  - it: refuses half a connection
+    set: {fetcher.maxConnections: 2.5}
+    asserts: [{failedTemplate: {errorPattern: "maxConnections.*want integer"}}]
+  - it: refuses a switch that Helm would take for on
+    set: {fetcher.enabled: "false"}
+    asserts: [{failedTemplate: {errorPattern: "enabled.*want boolean"}}]
+  - it: refuses a name it does not know, which would be a setting without effect
+    set: {fetcher.maxRequestPerSecond: 5}
+    asserts: [{failedTemplate: {errorPattern: "maxRequestPerSecond.*not allowed"}}]

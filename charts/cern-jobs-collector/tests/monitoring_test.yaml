@@ -1,0 +1,39 @@
+suite: monitoring and network policy
+values: [../ci/minimal-values.yaml]
+set: {collector.enabled: true}
+tests:
+  - it: needs no custom resources unless they are asked for
+    templates: [collector.yaml, fetcher.yaml, certificate-watch.yaml]
+    asserts:
+      - containsDocument: {kind: ServiceMonitor, apiVersion: monitoring.coreos.com/v1, any: true}
+        not: true
+      - containsDocument: {kind: PrometheusRule, apiVersion: monitoring.coreos.com/v1, any: true}
+        not: true
+  - it: has the labels by which Prometheus finds it
+    templates: [collector.yaml, fetcher.yaml, certificate-watch.yaml]
+    documentSelector: {path: kind, value: ServiceMonitor, matchMany: true}
+    set: {monitoring: {serviceMonitor: {enabled: true}, labels: {release: monitoring}}}
+    asserts: [{equal: {path: metadata.labels.release, value: monitoring}}]
+  - it: finds the Service of the fetcher
+    template: fetcher.yaml
+    set: {monitoring.serviceMonitor.enabled: true, fetcher.fullnameOverride: asks}
+    documentSelector: {path: kind, value: ServiceMonitor}
+    asserts:
+      - equal: {path: spec.selector.matchLabels, value: {app: asks}}
+      - equal: {path: "spec.endpoints[0].port", value: metrics}
+  - it: links every alert to its runbook
+    templates: [fetcher.yaml, certificate-watch.yaml]
+    documentSelector: {path: kind, value: PrometheusRule, matchMany: true}
+    set: {monitoring.prometheusRule.enabled: true}
+    asserts: [{matchRegex: {path: "spec.groups[0].rules[*].annotations.runbook_url", pattern: ^https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/operations/}}]
+  - it: has no network policy unless it is asked for
+    template: network-policy.yaml
+    asserts: [{hasDocuments: {count: 0}}]
+  - it: lets in whom it is told, and only to the metrics
+    template: network-policy.yaml
+    set: {networkPolicy: {enabled: true, metricsFrom: [{podSelector: {matchLabels: {a: b}}}]}}
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - equal: {path: "spec.ingress[0].from", value: [{podSelector: {matchLabels: {a: b}}}]}
+      - lengthEqual: {path: "spec.ingress[0].ports", count: 1}

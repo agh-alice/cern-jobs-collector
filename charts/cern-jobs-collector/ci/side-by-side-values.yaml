@@ -1,0 +1,23 @@
+# The inherited collector and the new one beside each other, and every object the chart can make.
+database:
+  host: postgresql.example.org
+  name: jobs
+  user: collector
+  existingSecret: database
+
+certificate:
+  existingSecret: grid-certificate
+
+collector:
+  enabled: true
+  settings:
+    ANY_SETTING: "1000000"
+
+monitoring:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+
+networkPolicy:
+  enabled: true
