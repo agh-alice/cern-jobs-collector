@@ -1,0 +1,50 @@
+"""How the collector ends: SIGTERM."""
+
+from __future__ import annotations
+
+import time
+
+import collector_rig
+import pytest
+import rig
+from collector_rig import Change
+
+
+def test_collector_sigterm_writes_everything_received_and_ends_well(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    changes = collector_rig.lives(3000)
+    half = Change(1001, 10, collector_rig.now_ms())  # its partner is here, but it is not yet quiet: it counts, too
+    other = empty.connect()
+    other.autocommit = False
+    other.cursor().execute("LOCK TABLE job_status_changes IN EXCLUSIVE MODE")
+    collector.tell(changes)
+    collector.send(half.halves())
+    rig.wait_for(lambda: collector.total("changes_total") >= len(changes), 30)
+    collector.process.terminate()
+    time.sleep(3)
+    assert collector.process.poll() is None, "what it has received is not in the table yet"
+    other.rollback()
+    other.close()
+    assert collector.process.wait(20) == 0
+    assert collector_rig.rows(empty) == {c.row() for c in changes + [half]}
+
+
+@pytest.mark.parametrize("database", ["away", "never there"])
+def test_collector_sigterm_without_a_database_ends_well_after_a_while(image, empty, server, tmp_path, database):
+    env = {"POSTGRES_PORT": str(rig.free_port())} if database == "never there" else {}
+    collector = collector_rig.Collector(image, empty, tmp_path, env=env, faster=4)  # 20 s are 5
+    rig.wait_for(lambda: collector.status("healthz") == 200, 30, 0.05)
+    if database == "away":
+        rig.wait_for(lambda: collector_rig.has_table(empty), 10)
+        server.stop()
+    collector.tell(collector_rig.lives(10))
+    rig.wait_for(lambda: collector.total("changes_total") == 70, 10)
+    assert collector.status("readyz") == 503 or database == "away"  # away for less than 30 s still counts as reached
+    began = time.monotonic()
+    assert collector.terminate(20) == 0
+    assert 4 < time.monotonic() - began < 10
+    assert "changes that the database has not taken" in collector.log.read_text()
+    if database == "away":
+        server._serve()  # for the fixture, which stops it
+        empty._conn = None
