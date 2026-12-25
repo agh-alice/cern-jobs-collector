@@ -128,7 +128,7 @@ tests:
       - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="status"}', values: '0.8x90'}
       - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="submitted"}', values: '0.95x90'}
       # none has ended: nothing to say about traces
-      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="trace_of_ended"}', values: 'NaNx90'}
+      - {series: 'job_details_recent_share{namespace="jobs",job="job-details-fetcher",what="trace_of_ended"}', values: 'NaN+0x90'}
     alert_rule_test:
       - {eval_time: 29m, alertname: JobDetailsIncomplete, exp_alerts: []}
       - eval_time: 40m

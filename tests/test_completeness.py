@@ -7,6 +7,7 @@ import contextlib
 import math
 import re
 import time
+from decimal import ROUND_HALF_UP, Decimal
 
 import rig
 from test_rows import check_metrics
@@ -63,6 +64,28 @@ def share(m: dict[str, float], what: str) -> float:
 
 def jobs_without_jdl(m: dict[str, float]) -> float:
     return sum(m.get(f'job_details_jobs_waiting{{kind="jdl",backlog="{backlog}"}}', 0) for backlog in ("true", "false"))
+
+
+def test_the_program_asks_what_make_verify_asks(landing):
+    """One question, two queries: Fetcher.RECENT and scripts/sql/complete.sql. For the same rows they must say the same."""
+    source = (rig.REPO / "src/Fetcher.java").read_text()
+    ours = "".join(re.findall(r'"([^"]*)"', source.split("String RECENT = ")[1].split(";\n")[0]))
+    theirs = (rig.REPO / "scripts/sql/complete.sql").read_text()
+
+    def percent(share):  # as their round(100.0 * ..., 1)
+        return None if share is None else (100 * share).quantize(Decimal("0.1"), ROUND_HALF_UP)
+
+    def both() -> list:
+        ((jobs, *shares),) = landing.rows(ours)
+        ((their_jobs, jdl, status, submitted, _still_running, trace_of_ended),) = landing.rows(theirs)
+        assert [jobs, *map(percent, shares)] == [their_jobs, jdl, status, submitted, trace_of_ended]
+        return [jobs, *map(percent, shares)]
+
+    put(landing, RECENT + OTHERS)
+    assert both() == [14, *map(Decimal, ("85.7", "92.9", "78.6", "71.4"))]
+    landing.execute("DELETE FROM job_info")
+    put(landing, [(2, 10, False, False, None, None)])
+    assert both() == [2, 0, 0, 0, None], "none has a status or a submit time, and none has ended"
 
 
 def test_the_shares_of_known_rows(image, key, landing, tmp_path):

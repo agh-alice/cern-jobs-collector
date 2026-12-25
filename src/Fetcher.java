@@ -35,9 +35,10 @@ final class Fetcher {
     /** Running jobs mostly report every two minutes. */
     private static final double SILENT = 300;
     /**
-     * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them, of 1, has each detail. People ask
-     * the database the same (the runbook, section 5). A job without a status or a submit time lacks it: an avg would leave a NULL
-     * out, and say nearly 100% where most have none. Only a job that has its trace, or whose status says so, has ended.
+     * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them, of 1, has each detail. `make verify`
+     * asks the same (scripts/sql/complete.sql), and tests/test_completeness.py holds the two together. A job without a status or a
+     * submit time lacks it: an avg would leave a NULL out, and say nearly 100% where most have none. Only a job that has its trace,
+     * or whose status says so, has ended.
      */
     private static final String RECENT = "SELECT count(*), avg(jdl_set::int), avg((status IS NOT NULL)::int), avg((coalesce(job_submit_timestamp, 0) > 0)::int), "
             + "avg(trace_set::int) FILTER (WHERE trace_set OR status NOT IN ('WAITING', 'ASSIGNED', 'STARTED', 'RUNNING', 'SAVING')) "
