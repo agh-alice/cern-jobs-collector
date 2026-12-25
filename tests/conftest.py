@@ -10,13 +10,15 @@ import pytest
 import rig
 import world
 
+collect_ignore = ["fast"]  # make check: these need neither an image nor a database
+
 
 def pytest_configure(config):
     # Nothing here may ever reach CERN, whatever a test or the library tries.
     if not rig.out_of_reach():
-        pytest.exit("these tests run only where there is no way out to the network: collector/tests/run.sh", returncode=2)
+        pytest.exit("these tests run only where there is no way out to the network: tests/run.sh", returncode=2)
     if "COLLECTOR_ROOT" not in os.environ:
-        pytest.exit("COLLECTOR_ROOT is not set: collector/tests/run.sh", returncode=2)
+        pytest.exit("COLLECTOR_ROOT is not set: tests/run.sh", returncode=2)
 
 
 @pytest.fixture(scope="session")

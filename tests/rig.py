@@ -1,6 +1,6 @@
 """What the tests run: the collector image's own Java and libraries, a stub of CERN's server, and a real PostgreSQL.
 
-COLLECTOR_ROOT is a directory with the image's file system in it (README.md). Everything is on 127.0.0.1.
+COLLECTOR_ROOT is a directory with the image's file system in it (run.sh). Everything is on 127.0.0.1.
 """
 
 from __future__ import annotations
@@ -12,18 +12,17 @@ import queue
 import signal
 import socket
 import subprocess
-import sys
 import threading
 import time
 import urllib.request
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent
-sys.path.insert(0, str(REPO / "ingest" / "tests"))
-from local_stack import PostgresServer  # noqa: E402, F401
+from local_stack import PostgresServer
 
-INDEXES = REPO / "envs/prod/orchestration/files/job-details-indexes.sql"
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+CHART = REPO / "charts/cern-jobs-collector"
+INDEXES = CHART / "files/job-details-indexes.sql"
 PASSPHRASE = "for this test only"
 
 
@@ -52,7 +51,7 @@ class Image:
         self.collector = [self.app / "bin", *jars]
         self.ours = self.app / "fetcher"
         if not self.ours.is_dir():
-            self.ours = self.compile(REPO / "collector/src", work / "ours", self.collector)
+            self.ours = self.compile(REPO / "src", work / "ours", self.collector)
         self.tests = self.compile(HERE / "java", work / "tests", [self.ours, *self.collector])
         self.guard = self.compile(HERE / "java/guard", work / "guard", self.collector)
 
