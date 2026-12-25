@@ -1,4 +1,5 @@
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,22 @@ final class JobsWriter {
     private static final double STUCK = 60;
     /** A batch of so many of which none goes in is the table's fault, not the rows'. */
     private static final int ALL_OF_THEM = 10;
+    /** So long after a past what it could not name is looked for: the other collector has written it by then. */
+    private static final double SETTLED = 10;
+    private static final int PORTION = 1000;
+    private static final int MOST_LOOKED_FOR = 100_000;
+
+    /** A change that is known to have happened, by its job and time, but not what it was. */
+    private static final class Unnamed {
+        final long job;
+        final long time;
+        final long since = System.nanoTime();
+
+        Unnamed(long job, long time) {
+            this.job = job;
+            this.time = time;
+        }
+    }
 
     private static final class Written {
         final List<Changes.Change> changes;
@@ -40,6 +57,7 @@ final class JobsWriter {
     private final CollectorMetrics metrics;
     private final int keepDays;
     private final ArrayDeque<Written> recent = new ArrayDeque<>();
+    private final ArrayDeque<Unnamed> unnamed = new ArrayDeque<>(); // guarded by itself
     private int remembered; // changes in recent
     private long askedAt;
     private long dropAt = System.nanoTime();
@@ -74,6 +92,7 @@ final class JobsWriter {
                     write(batch, true);
                     changes.done(batch.size());
                 }
+                if (batch.size() < BATCH) lookForUnnamed(); // caught up: what came before is in the table
                 if (finishing) {
                     if (committedLately()) ask(); // the connection has to answer once more
                     confirmed = began;
@@ -107,6 +126,49 @@ final class JobsWriter {
         boolean was = finishing;
         long end = System.nanoTime() + Time.nanos(seconds);
         for (long left; finishing == was && (left = end - System.nanoTime()) > 0;) Pulse.sleep(Math.min(left, Time.nanos(0.1)));
+    }
+
+    /** Jobs and times of changes that could not be named, to be looked for in the table. */
+    void lookFor(List<long[]> changesOfAPast) {
+        synchronized (unnamed) {
+            for (long[] jobAndTime : changesOfAPast) {
+                if (unnamed.size() < MOST_LOOKED_FOR) unnamed.add(new Unnamed(jobAndTime[0], jobAndTime[1]));
+                else metrics.unresolved(1);
+            }
+        }
+    }
+
+    /**
+     * What a past could not name is no loss if the table has it, from the other collector or from before. What it does not
+     * have happened and is missing: counted, and told.
+     */
+    private void lookForUnnamed() throws SQLException {
+        long missing = 0;
+        long first = Long.MAX_VALUE;
+        long last = Long.MIN_VALUE;
+        while (true) {
+            List<long[]> portion = new ArrayList<>();
+            synchronized (unnamed) {
+                for (Unnamed u : unnamed) {
+                    if (portion.size() == PORTION || System.nanoTime() - u.since < Time.nanos(SETTLED)) break;
+                    portion.add(new long[] {u.job, u.time});
+                }
+            }
+            if (portion.isEmpty()) break;
+            Pulse.beat();
+            for (long time : table.missing(portion)) {
+                missing++;
+                first = Math.min(first, time);
+                last = Math.max(last, time);
+            }
+            synchronized (unnamed) {
+                for (int i = 0; i < portion.size(); i++) unnamed.poll();
+            }
+        }
+        if (missing == 0) return;
+        metrics.unresolved(missing);
+        Log.line("%d changes from %s to %s are lost: the past has them, but not which status is whose, and the table lacks them", missing,
+                Instant.ofEpochMilli(first), Instant.ofEpochMilli(last));
     }
 
     private void ask() throws SQLException {
@@ -160,37 +222,68 @@ final class JobsWriter {
      * @return how many rows are new
      */
     private int write(List<Changes.Change> batch, boolean first) throws SQLException {
-        List<Changes.Change> refused = new ArrayList<>();
-        List<String> why = new ArrayList<>();
-        int added = write(batch, first, refused, why);
-        if (first && batch.size() >= ALL_OF_THEM && refused.size() == batch.size()) {
-            throw new SQLException("every one of " + batch.size() + " changes is refused, so the table is at fault: " + why.get(0), "XX000");
-        }
-        for (int i = 0; i < refused.size(); i++) Log.line("the database refuses a change of job %d: %s", refused.get(i).job, why.get(i));
-        if (first) metrics.refused("by_database", refused.size());
+        Search search = new Search(batch, first);
+        int added = write(batch, search);
+        for (int i = 0; i < search.refused.size(); i++) Log.line("the database refuses a change of job %d: %s", search.refused.get(i).job, search.why.get(i));
+        if (first) metrics.refused("by_database", search.refused.size());
         return added;
     }
 
-    private int write(List<Changes.Change> batch, boolean first, List<Changes.Change> refused, List<String> why) throws SQLException {
+    /** What the halving of one batch has found. */
+    private static final class Search {
+        final List<Changes.Change> whole;
+        final boolean first;
+        final List<Changes.Change> refused = new ArrayList<>();
+        final List<String> why = new ArrayList<>();
+        boolean accepted; // something of it has gone in
+
+        Search(List<Changes.Change> whole, boolean first) {
+            this.whole = whole;
+            this.first = first;
+        }
+    }
+
+    private int write(List<Changes.Change> batch, Search search) throws SQLException {
         // Many batches follow one another after a break, or in the search for a refused row: none of that is hanging.
         Pulse.beat();
-        table.prepare(batch);
-        long began = System.nanoTime();
         try {
-            long[] added = table.write(batch);
-            metrics.reached();
-            metrics.wrote((System.nanoTime() - began) / 1e9, added, batch.size() - added.length);
-            if (first) remember(batch);
-            return added.length;
+            int added = writeAll(batch, search.first);
+            search.accepted = true;
+            return added;
         } catch (SQLException e) {
             if (!refusesTheRow(e)) throw e;
             if (batch.size() > 1) {
                 int half = batch.size() / 2;
-                return write(batch.subList(0, half), first, refused, why) + write(batch.subList(half, batch.size()), first, refused, why);
+                return write(batch.subList(0, half), search) + write(batch.subList(half, batch.size()), search);
             }
-            refused.add(batch.get(0));
-            why.add(e.getMessage());
+            search.refused.add(batch.get(0));
+            search.why.add(e.getMessage());
+            if (search.first && !search.accepted && search.refused.size() == ALL_OF_THEM) stopIfTheTableIsAtFault(search);
             return 0;
+        }
+    }
+
+    private int writeAll(List<Changes.Change> batch, boolean first) throws SQLException {
+        table.prepare(batch);
+        long began = System.nanoTime();
+        long[] added = table.write(batch);
+        metrics.reached();
+        metrics.wrote((System.nanoTime() - began) / 1e9, added, batch.size() - added.length);
+        if (first) remember(batch);
+        return added.length;
+    }
+
+    /**
+     * The first ten rows are refused and nothing has gone in. If the last one of the batch does not go in either, it is
+     * the table and not the rows: the batch is kept, and tried again after a while.
+     */
+    private void stopIfTheTableIsAtFault(Search search) throws SQLException {
+        try {
+            writeAll(List.of(search.whole.get(search.whole.size() - 1)), false);
+            search.accepted = true;
+        } catch (SQLException e) {
+            if (!refusesTheRow(e)) throw e;
+            throw new SQLException("every change tried of " + search.whole.size() + " is refused, so the table is at fault: " + search.why.get(0), "XX000");
         }
     }
 

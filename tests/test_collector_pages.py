@@ -16,7 +16,7 @@ from collector_rig import Change
 FAMILIES = {
     "changes_total", "changes_refused_total", "changes_waiting", "oldest_waiting_seconds", "changes_dropped_total", "rows_written_total", "rows_repeated_total",
     "writes_failed_total", "write_seconds", "change_to_row_seconds", "last_change_timestamp_seconds", "reconnects_total", "last_write_timestamp_seconds",
-    "start_timestamp_seconds", "partitions_dropped_total", "heap_used_bytes", "heap_max_bytes", "gc_seconds_total", "gap_seconds_total", "library_errors_total",
+    "start_timestamp_seconds", "partitions_dropped_total", "heap_used_bytes", "heap_max_bytes", "gc_seconds_total", "gap_seconds_total", "library_errors_total", "changes_unresolved_total",
 }  # fmt: skip
 
 
@@ -142,4 +142,14 @@ def test_collector_a_reader_that_sends_half_a_request_does_not_hold_up_the_probe
         stuck.sendall(b"GET /metr")
         time.sleep(0.5)
         assert collector.status("healthz") == 200
+    collector.kill()
+
+
+def test_collector_lets_what_others_print_go_nowhere_and_keeps_its_own_lines(image, empty, tmp_path):
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    collector.send(["print", "die"])
+    rig.wait_for(lambda: collector.metrics()["library_errors_total"] == 1, 10)
+    log = collector.log.read_text()
+    assert "a thread of the library has died" in log and "as the library prints" not in log
     collector.kill()

@@ -141,3 +141,11 @@ tests:
       - {eval_time: 19m, alertname: JobsCollectorRefuses, exp_alerts: []}
       - {eval_time: 25m, alertname: JobsCollectorRefuses, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, job: jobs-collector, pod: a, reason: by_database}}]}
       - {eval_time: 40m, alertname: JobsCollectorRefuses, exp_alerts: []}
+
+  - name: what-a-past-cannot-name-is-lost
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_changes_unresolved_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x20 7x100'}
+    alert_rule_test:
+      - {eval_time: 19m, alertname: JobsCollectorGap, exp_alerts: []}
+      - {eval_time: 30m, alertname: JobsCollectorGap, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs, job: jobs-collector, pod: a}}]}

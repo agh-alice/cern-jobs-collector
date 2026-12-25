@@ -241,13 +241,15 @@ spec:
           expr: >-
             increase(jobs_collector_gap_seconds_total{{ $sel }}[1h]) > 0
             or (jobs_collector_gap_seconds_total{{ $sel }} unless jobs_collector_gap_seconds_total{{ $sel }} offset 1h) * 1 > 0
+            or increase(jobs_collector_changes_unresolved_total{{ $sel }}[1h]) > 0
+            or (jobs_collector_changes_unresolved_total{{ $sel }} unless jobs_collector_changes_unresolved_total{{ $sel }} offset 1h) * 1 > 0
           labels: {severity: critical}
           annotations:
             summary: What happened to jobs during a break is lost
             description: >-
               {{`{{ $labels.pod }}`}} found that MonALISA's past does not reach back over a break of both programs, or of the database
-              while one was restarted. What to do: the log of the pod says from when to when. Nothing brings these changes back; tell
-              whoever uses the table, and look why both were away.
+              while one was restarted, or has changes of then whose status it cannot tell. What to do: the log of the pod says from
+              when to when. Nothing brings these changes back; tell whoever uses the table, and look why both were away.
             runbook_url: {{ $runbook }}
         - alert: JobsCollectorRefuses
           expr: increase(jobs_collector_changes_refused_total{namespace="{{ .Release.Namespace }}", job="{{ $name }}", reason=~"by_database|malformed|too_old"}[10m]) > 0

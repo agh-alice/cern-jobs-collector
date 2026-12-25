@@ -47,6 +47,7 @@ final class CollectorMetrics {
     private long reconnects;
     private long libraryErrors;
     private double gapSeconds;
+    private long unresolved;
     private long lastChange;
     private long lastWrite;
     private boolean reached; // the table, ever
@@ -69,6 +70,11 @@ final class CollectorMetrics {
 
     synchronized void gap(double seconds) {
         gapSeconds += seconds;
+    }
+
+    /** Changes that are known to have happened and are not in the table, because what they were cannot be told. */
+    synchronized void unresolved(long n) {
+        unresolved += n;
     }
 
     synchronized void libraryError() {
@@ -126,6 +132,7 @@ final class CollectorMetrics {
         histogram(s, "change_to_row_seconds", "From the change of status to its row", late);
         one(s, "last_change_timestamp_seconds", "gauge", "When the last change newer than all before was heard", lastChange / 1000.0);
         one(s, "gap_seconds_total", "counter", "Seconds of which what happened is lost: the past did not reach back over a break", gapSeconds);
+        one(s, "changes_unresolved_total", "counter", "Changes of a past that could not be named and are not in the table", unresolved);
         one(s, "library_errors_total", "counter", "Threads of the MonALISA library that have died", libraryErrors);
         one(s, "reconnects_total", "counter", "Other proxies taken because nothing came", reconnects);
         one(s, "last_write_timestamp_seconds", "gauge", "When the last batch was written", lastWrite / 1000.0);

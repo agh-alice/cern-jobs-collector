@@ -29,7 +29,8 @@ flowchart LR
 | **A change leaves the memory when it is committed** | whatever the database does, it is written again, for ever, after waits of 1 to 10 seconds |
 | **What was committed in the last five minutes is written again after the connection has broken** | an asynchronous replica that takes over may not have had it yet. It says how many rows had been missing |
 | **A row the database refuses is found by halving the batch** | it is counted and logged; it does not stop the others. A batch of which every row is refused is the table's fault: nothing is given up |
-| **Nothing is guessed** | the history has job and status in results of their own, tied only by time, node and farm. They are joined once the whole history is there, and only where one job and one status share the three; its oldest millisecond, where the 5,000 are cut off, is left out. A wrong row would stay for ever |
+| **Nothing is guessed** | the history has job and status in results of their own, tied only by time, node and farm. They are joined once the whole history is there, and only where as many jobs as statuses share the three and all the statuses are one (a job that is split gives its parts one status in one millisecond); the oldest millisecond, where the 5,000 are cut off, is left out. A wrong row would stay for ever |
+| **What stays ambiguous is looked for in the table** | the other collector has it mostly. What the table lacks is counted (`changes_unresolved_total`), logged and alerted: it is missing |
 | **The library changes nothing and adds nothing** | by default it puts "now" for a time more than a day old or a minute ahead, and subscribes a filter of its own: its settings switch that off. Results of other clusters are left out |
 | **A full memory drops the newest** | the older ones cannot be got again; the other collector may have the newest |
 | **Only a change newer than all before breaks a silence** | the history that comes with a new proxy is no sign that anything is heard |
@@ -74,4 +75,4 @@ The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of
 - Its `last_update` is the time of the write, not of the event.
 - A failed job that is started again keeps the trace of its first run.
 - The new collector keeps what waits in memory only: killed, it loses that, and gets back the last 5,000 changes. A break of both collectors, or of the database while they are restarted, that is longer than that loses changes for good.
-- Of a history, the changes that are ambiguous are left out (18 of 4,975 pairs of time and node in one measured, and the oldest millisecond). Unless the other collector heard them live, they are missing.
+- **A break of both is closed but for what is ambiguous.** Of a history of 5,000 changes, 25 were in a quiet hour and 688 while many jobs were being submitted. Without the other collector they are missing; how many, and when, is told.

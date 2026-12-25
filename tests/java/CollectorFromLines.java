@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * The collector with lines on its standard input where MonALISA would be. A line is one result: the time in milliseconds,
  * the node, then name=value, separated by tabs; `cluster=` and `farm=` are not values but where it comes from. The line
- * `null` is no result at all, and `die` lets a thread die as one of the library's might. What MonalisaSource would do about
+ * `null` is no result at all, `die` lets a thread die as one of the library's might, and `print` prints as it does. What MonalisaSource would do about
  * a silence is only said here: the test decides what comes afterwards.
  */
 public final class CollectorFromLines implements Source {
@@ -20,7 +20,9 @@ public final class CollectorFromLines implements Source {
         Thread lines = new Thread(() -> {
             try (BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
                 for (String line; (line = in.readLine()) != null;) {
-                    if (line.equals("die")) {
+                    if (line.equals("print")) {
+                        System.out.println("as the library prints about its connections");
+                    } else if (line.equals("die")) {
                         new Thread(() -> {
                             throw new IllegalStateException("as a thread of the library might");
                         }, "of-the-library").start();

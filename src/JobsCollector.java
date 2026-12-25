@@ -91,7 +91,7 @@ final class JobsCollector {
         changes = new Changes(settings.mostChanges);
         metrics = new CollectorMetrics(changes);
         writer = new JobsWriter(changes, new JobStatusTable(settings.url, settings.user, settings.secret), metrics, settings.keepDays);
-        stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable);
+        stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable, writer::lookFor);
     }
 
     public static void main(String[] args) throws IOException, InterruptedException {
@@ -126,6 +126,7 @@ final class JobsCollector {
             Log.line("a thread of the library has died, %s: %s", thread.getName(), e);
         });
         Logger.getLogger("").setLevel(Level.WARNING);
+        Log.onlyOurs(); // the library prints hundreds of lines about its connections to standard output
         metrics.serve(settings.metricsPort, this::ready, task -> {
             Thread thread = new Thread(task, "pages");
             thread.setDaemon(true);

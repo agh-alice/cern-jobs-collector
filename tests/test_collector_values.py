@@ -52,14 +52,17 @@ def test_collector_writes_the_others_when_the_database_refuses_a_row(image, empt
     collector.kill()
 
 
-def test_collector_keeps_a_batch_of_which_the_database_refuses_every_row(image, empty, tmp_path):
+def test_collector_keeps_a_batch_of_which_the_database_refuses_every_row_and_sees_it_soon(image, server, empty, tmp_path):
     collector = collector_rig.Collector(image, empty, tmp_path)
     collector.wait_up(empty)
     empty.execute("ALTER TABLE job_status_changes ADD CONSTRAINT none CHECK (job_id < 0)")  # the table's fault, not the rows'
-    changes = [Change(7_000_000 + i, 7, collector_rig.now_ms() - 100 + i) for i in range(50)]
+    changes = [Change(7_000_000 + i, 7, collector_rig.now_ms() - 2000 + i) for i in range(1000)]
     collector.tell(changes)
     rig.wait_for(lambda: collector.metrics()["writes_failed_total"] >= 2, 15)
-    assert collector.metrics()["changes_waiting"] == 50 and collector.metrics()['changes_refused_total{reason="by_database"}'] == 0
+    refusals = (server.root / "log").read_text().count("violates check constraint")
+    tries = collector.metrics()["writes_failed_total"]
+    assert refusals <= 60 * (tries + 1), "some 30 statements show it, not two thousand"
+    assert collector.metrics()["changes_waiting"] == 1000 and collector.metrics()['changes_refused_total{reason="by_database"}'] == 0
     empty.execute("ALTER TABLE job_status_changes DROP CONSTRAINT none")
-    collector_rig.wait_rows(empty, changes, 20)
+    collector_rig.wait_rows(empty, changes, 30)
     collector.kill()

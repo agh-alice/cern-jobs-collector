@@ -10,11 +10,13 @@ import lia.Monitor.monitor.eResult;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /**
@@ -23,9 +25,11 @@ import java.util.function.LongSupplier;
  *
  * A live result has both values, `jobID` and `statusID`. The history that a subscription gets first, at the start and
  * after every new proxy, has them apart: one result with the job, another with the status, with the same time, node and
- * farm and nothing else that ties them. So halves are joined only once the whole past is there, and only where one job
- * and one status have the same three. The rest is counted as ambiguous, and so is the oldest millisecond of a past: there
- * its 5,000 are cut off, and a job could meet another one's status. A wrong row would stay for ever.
+ * farm and nothing else that ties them. So halves are joined only once the whole past is there, and only where there are
+ * as many jobs as statuses with the same three, and all the statuses are one: a master job that is split gives many
+ * parts one status in one millisecond. The rest is counted as ambiguous, and so is the oldest millisecond of a past:
+ * there its 5,000 are cut off, and a job could meet another one's status. A wrong row would stay for ever. The jobs of
+ * what is ambiguous are handed on, to be looked for in the table.
  */
 final class StatusStream implements DataReceiver {
     private static final long EARLIEST = Instant.parse("2020-01-01T00:00:00Z").toEpochMilli();
@@ -49,6 +53,7 @@ final class StatusStream implements DataReceiver {
     private final CollectorMetrics metrics;
     private final int keepDays;
     private final LongSupplier table; // its newest change, milliseconds; -1 before the first answer
+    private final Consumer<List<long[]>> unnamed; // job and time of what could not be joined
     private final Map<List<Object>, Halves> halves = new LinkedHashMap<>(); // by time, node and farm
     private final Map<String, String> hosts = new HashMap<>(); // one object for each name, not one for each change
     private final AtomicLong heard = new AtomicLong(); // whole results newer than all before
@@ -64,11 +69,12 @@ final class StatusStream implements DataReceiver {
     private volatile long heardAt = System.nanoTime();
     private volatile boolean closed;
 
-    StatusStream(Changes changes, CollectorMetrics metrics, int keepDays, LongSupplier table) {
+    StatusStream(Changes changes, CollectorMetrics metrics, int keepDays, LongSupplier table, Consumer<List<long[]>> unnamed) {
         this.changes = changes;
         this.metrics = metrics;
         this.keepDays = keepDays;
         this.table = table;
+        this.unnamed = unnamed;
     }
 
     @Override
@@ -194,18 +200,26 @@ final class StatusStream implements DataReceiver {
         long now = System.nanoTime();
         boolean complete = now - pastLatest >= Time.nanos(QUIET) || now - pastBegan >= Time.nanos(LONGEST);
         if (!complete && !last) return;
+        List<long[]> lost = new ArrayList<>();
         halves.forEach((key, h) -> {
             long time = (Long) key.get(0);
-            if (complete && !h.refused && h.jobs.size() == 1 && h.statuses.size() == 1 && time != pastOldest) {
-                change(h.jobs.get(0), h.statuses.get(0), time, (String) key.get(1));
+            if (complete && !h.refused && time != pastOldest && oneStatus(h)) {
+                for (long job : h.jobs) change(job, h.statuses.get(0), time, (String) key.get(1));
             } else {
                 metrics.refused("ambiguous", Math.max(h.jobs.size(), h.statuses.size()));
+                if (keepDays == 0 || time >= System.currentTimeMillis() - keepDays * DAY) for (long job : h.jobs) lost.add(new long[] {job, time});
             }
         });
+        if (!lost.isEmpty()) unnamed.accept(lost);
         halves.clear();
         held = 0;
         unchecked = pastOldest;
         checkGap();
+    }
+
+    /** As many jobs as statuses, and one status: nothing to guess, whichever job is whose. */
+    private static boolean oneStatus(Halves h) {
+        return !h.jobs.isEmpty() && h.jobs.size() == h.statuses.size() && Collections.frequency(h.statuses, h.statuses.get(0)) == h.statuses.size();
     }
 
     /**

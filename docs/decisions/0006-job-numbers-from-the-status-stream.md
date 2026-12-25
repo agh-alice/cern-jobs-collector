@@ -17,9 +17,10 @@
 - Does the stream name every job? Of 4,354 jobs whose last change, by CERN's own trace fetched later over another way, fell into a recording of 15 minutes, the stream named 4,354; the times agree within 1 s for 99% of them.
 - The inherited collector, looked at half an hour later, has 99.92% of the jobs that ran (5,992 of 5,997).
 - The database was out of reach for 23 minutes from the program's first start. It kept 87,713 changes and had all of them written within ten seconds once the database was there. A second one, started later, had 27,020; every one was in the table already.
-- Both were killed at once (`--grace-period=0 --force`) and were ready again after 42 and 47 s. An independent listener heard 8,888 changes in the 190 s around it; the table has exactly the same 8,888.
+- Both were killed at once (`--grace-period=0 --force`) and were ready again after 42 and 47 s. An independent listener heard 8,888 changes in the 190 s around it; the table has exactly the same 8,888. That has its limit: the past closes the gap but for what is ambiguous.
+- Of the 5,000 changes of a past, 25 could not be told apart in a quiet hour, and 688 (31 pairs of time and node) while many jobs were being submitted. 1,736 more shared a time and node with others and one status (up to 82 jobs, parts of one job that was split): those are joined, as there is nothing to guess.
 
-**Decision.** The new collector listens to the status stream and keeps every change. Two of it run side by side. Halves are joined only where nothing has to be guessed.
+**Decision.** The new collector listens to the status stream and keeps every change. Two of it run side by side. Halves are joined only where nothing has to be guessed; what is left over and not in the table is counted and told.
 
 **Consequences.**
 

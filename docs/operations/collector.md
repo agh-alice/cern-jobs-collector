@@ -24,7 +24,7 @@ A restart replaces one pod after the other, so nothing is missed. **Not while th
 | `JobsCollectorAlone` | fewer than two have heard something in the last 2 minutes, for 15 minutes | nothing is lost yet, but the next restart would leave a gap. See why the other one does not run or hears nothing |
 | `JobsCollectorBehind` | changes have waited for 3 minutes to be written | look after the database. **Do not restart the programs:** what waits is in their memory only |
 | `JobsCollectorRefuses` | changes were left out: refused by the database, unreadable, or too old | the log of the pod says which and why |
-| `JobsCollectorGap` | what happened in a break is lost: the past did not reach back over it | the log says from when to when. Nothing brings it back; tell whoever uses the table, and look why both were away |
+| `JobsCollectorGap` | what happened in a break is lost: the past did not reach back over it, or has changes whose status it cannot tell | the log says from when to when. Nothing brings it back; tell whoever uses the table, and look why both were away |
 | `JobsCollectorDrops` | no room left in memory, changes are dropped | bring the database back at once. If only one drops them, the other one has them |
 | `JobsCollectorRestless` | one has changed its proxy more than six times in an hour, because it heard nothing | if the other one is well, delete this pod; if both do it, see `JobsCollectorDeaf` |
 

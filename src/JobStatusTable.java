@@ -257,6 +257,28 @@ final class JobStatusTable implements Closeable {
         }
     }
 
+    /** Of these jobs and times, the times of those that the table does not have, whatever their status. */
+    long[] missing(List<long[]> changes) throws SQLException {
+        busy();
+        try (PreparedStatement s = prepared("SELECT ms FROM (SELECT DISTINCT job, ms FROM unnest(?::bigint[], ?::bigint[]) AS of (job, ms)) past "
+                + "WHERE NOT EXISTS (SELECT FROM " + TABLE + " WHERE job_id = past.job AND status_time = to_timestamp(past.ms / 1000.0))")) {
+            s.setArray(1, db.createArrayOf("bigint", changes.stream().map(c -> c[0]).toArray(Long[]::new)));
+            s.setArray(2, db.createArrayOf("bigint", changes.stream().map(c -> c[1]).toArray(Long[]::new)));
+            try (ResultSet r = s.executeQuery()) {
+                List<Long> times = new ArrayList<>();
+                while (r.next()) times.add(r.getLong(1));
+                return times.stream().mapToLong(Long::longValue).toArray();
+            }
+        } finally {
+            busy = false;
+        }
+    }
+
+    private PreparedStatement prepared(String statement) throws SQLException {
+        open();
+        return db.prepareStatement(statement);
+    }
+
     /**
      * Drops the partitions whose whole day is more than `keepDays` days ago.
      *
