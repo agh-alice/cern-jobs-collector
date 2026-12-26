@@ -12,8 +12,8 @@ import java.util.Map;
 
 /**
  * What CERN's library makes of the settings that MonalisaSource writes, without a connection: its own processResult on a
- * Main whose constructor never ran, and its own reading of the filters and of the subscriptions, and which of those a
- * result of a user would pass. Nothing is started. args: a directory for the settings, then settings as NAME=value.
+ * Main whose constructor never ran, its own reading of the filters and of the subscriptions, which of those a result
+ * of a user would pass, and how many values it would keep in memory. Nothing is started. args: a directory for the settings, then settings as NAME=value.
  */
 public final class CollectorLibrary {
     public static void main(String[] args) throws Exception {
@@ -45,6 +45,12 @@ public final class CollectorLibrary {
                 if (DataSelect.matchResult(ofUsers(node), p) != null) System.out.println("passes: " + p.Cluster + " " + node);
             }
         }
+        // the limit that its store in memory goes by, which it works out from the heap if no setting says one
+        Class<?> store = Class.forName("lia.Monitor.Store.Fast.TempMemWriter3");
+        store.getMethod("reloadConf").invoke(null);
+        Field limit = store.getDeclaredField("iHardLimit");
+        limit.setAccessible(true);
+        System.out.println("values in memory: " + limit.getInt(null));
         System.exit(0);
     }
 
