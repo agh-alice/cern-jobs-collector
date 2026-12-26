@@ -239,6 +239,18 @@ spec:
               need be, and nothing is lost before JobsCollectorDrops. What to do: look after the database; the log names its
               answer. Do not restart the programs meanwhile: what waits would be gone.
             runbook_url: {{ $runbook }}
+        # The least of half an hour is about what is left after a cleaning. With an empty queue that is 100 to 200 MB; 2,000,000
+        # changes that wait for the database add some 200.
+        - alert: JobsCollectorMemory
+          expr: min_over_time(jobs_collector_heap_used_bytes{{ $sel }}[30m]) > 0.7 * jobs_collector_heap_max_bytes{{ $sel }}
+          labels: {severity: warning}
+          annotations:
+            summary: The memory of a new collector is nearly full
+            description: >-
+              {{`{{ $labels.pod }}`}} has had more than 70% of its memory taken for half an hour. If changes wait
+              (jobs_collector_changes_waiting), the database is away: look after that, and do not restart the program. If none
+              wait, something grows that should not: delete this pod if the other one hears, and write down how fast it grew.
+            runbook_url: {{ $runbook }}
         # A new pod counts its gap before Prometheus first looks, so there is no increase to see: hence the second half.
         - alert: JobsCollectorGap
           expr: >-
