@@ -32,6 +32,17 @@ tests:
       - {eval_time: 38m, alertname: JobDetailsSlowedDown, exp_alerts: []}
       - {eval_time: 100m, alertname: JobDetailsSlowedDown, exp_alerts: []}
       - {eval_time: 100m, alertname: JobDetailsGivenUp, exp_alerts: []}
+  - name: a-course-that-the-database-does-not-take-is-told-for-an-hour
+    interval: 1m
+    input_series:
+      - {series: 'job_details_usage_refused_total{namespace="jobs",job="job-details-fetcher"}', values: '0x20 3x120'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: JobDetailsCoursesRefused, exp_alerts: []}
+      - eval_time: 40m
+        alertname: JobDetailsCoursesRefused
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: jobs}
+      - {eval_time: 100m, alertname: JobDetailsCoursesRefused, exp_alerts: []}
   - name: a-few-jobs-that-are-not-listed-are-nothing
     interval: 1m
     input_series:

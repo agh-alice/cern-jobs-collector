@@ -343,12 +343,11 @@ final class Fetcher {
     private void details(List<Work.Job> one, Kind kind, Jalien cern) throws Rows.Nothing, IOException, ServerException, InterruptedException {
         long job = one.get(0).id;
         Object[] row;
-        Usage course = null;
+        String text = null; // of a trace
         if (kind == Kind.JDL) row = rows.jdl(job, cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL());
         else {
-            String text = cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog();
+            text = cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog();
             row = rows.trace(job, text);
-            if (usage && row != null) course = course(job, text);
         }
         // Read again: without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
         // And while a later run goes on that the log does not call a resubmission, the row would be a mixture of the two.
@@ -357,6 +356,8 @@ final class Fetcher {
             if (row == null) throw new Rows.Nothing("no row can be made of this trace");
             if (Rows.goesOn(row)) throw new Rows.Nothing("the trace has no end yet: a run goes on");
         }
+        // only now: a trace of which a run goes on is not read for its course
+        Usage course = kind == Kind.TRACE && usage && row != null ? course(job, text) : null;
         writer.write(new Writer.Answer(cern.lease(), cern.sent(), kind, one, row, course, null));
     }
 
@@ -368,7 +369,6 @@ final class Fetcher {
             return course;
         } catch (RuntimeException | StackOverflowError e) {
             Log.line("trace of %d: its course cannot be read: %s", job, e);
-            metrics.coursesRefused(1);
             return Usage.NONE;
         }
     }

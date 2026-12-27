@@ -5,6 +5,7 @@ seconds are told, is tested in tests/java/Units.java."""
 from __future__ import annotations
 
 import dataclasses
+import subprocess
 import time
 from decimal import Decimal
 
@@ -196,9 +197,9 @@ def test_a_table_that_cannot_be_written_costs_no_row_of_trace(image, key, landin
 
 def test_a_course_that_the_database_refuses_leaves_the_row_of_trace(image, key, landing, tmp_path):
     """Its own row of trace is written, with its flag, and empty lists in place of the course, which also replace what an
-    earlier run has left; the courses of the others are written. Where even the empty row is refused, the row of trace is
-    written alone. A row of trace that is refused takes no course with it, and leaves the old one."""
-    refused, fine, again, kept, never = JOB, JOB + 1, JOB + 2, JOB + 3, JOB + 4
+    earlier run has left; the courses of the others are written. A row of trace that is refused takes no course with it, and
+    leaves the old one."""
+    refused, fine, again, kept = JOB, JOB + 1, JOB + 2, JOB + 3
     now = int(time.time())
     first = world.Run(end=now - 7200, state="ERROR_E", host="first.example", wall=1000)
 
@@ -206,16 +207,14 @@ def test_a_course_that_the_database_refuses_leaves_the_row_of_trace(image, key, 
         return with_lines(world.ran(job_id, *runs), *lines_of(runs[-1], *seconds))
 
     landing.execute("ALTER TABLE trace_usage ADD CONSTRAINT refused CHECK (core_seconds[1] <> 7)")  # an empty list passes
-    landing.execute(f"ALTER TABLE trace_usage ADD CONSTRAINT never CHECK (job_id <> {never})")
     landing.execute("ALTER TABLE trace ADD CONSTRAINT refused CHECK (host <> 'second.example')")
-    jobs = [ran(refused, 7), ran(fine, 10), job(again, first, seconds=(10,)), job(kept, first, seconds=(10,)), ran(never, 10)]
-    stub = rig.Stub(image, key, jobs, tmp_path)
-    record(landing, refused, fine, again, kept, never)
+    stub = rig.Stub(image, key, [ran(refused, 7), ran(fine, 10), job(again, first, seconds=(10,)), job(kept, first, seconds=(10,))], tmp_path)
+    record(landing, refused, fine, again, kept)
     fetcher = fetching(image, key, stub, landing, tmp_path)
-    rig.wait_for(lambda: all(trace(landing, j) for j in (refused, fine, again, kept, never)), 60)
-    rig.wait_for(lambda: all(noted(landing, j)[0] for j in (refused, fine, again, kept, never)), 10)
+    rig.wait_for(lambda: all(trace(landing, j) for j in (refused, fine, again, kept)), 60)
+    rig.wait_for(lambda: all(noted(landing, j)[0] for j in (refused, fine, again, kept)), 10)
     assert courses(landing) == {refused: EMPTY, **{j: expected(10) for j in (fine, again, kept)}}
-    rig.wait_for(lambda: counts(fetcher)[3] == 2, 20)
+    rig.wait_for(lambda: counts(fetcher)[3] == 1, 20)
     rig.wait_for(lambda: noted(landing, again) == (True, True, "ERROR_E") and noted(landing, kept) == (True, True, "ERROR_E"), 10)
 
     runs_again(stub, landing, job(again, first, world.Run(end=now - 3600, host="third.example", wall=1000), seconds=(7,)))
@@ -223,8 +222,52 @@ def test_a_course_that_the_database_refuses_leaves_the_row_of_trace(image, key, 
     rig.wait_for(lambda: read_again(fetcher) == [1, 0, 1], 60)
     assert trace(landing, again)["host"] == "third.example" and courses(landing)[again] == EMPTY
     assert trace(landing, kept)["host"] == "first.example" and courses(landing)[kept] == expected(10)
-    assert counts(fetcher)[3] == 3
+    assert counts(fetcher)[3] == 2
     assert asked(stub, "GetTraceLog", kept) == 2
+    fetcher.kill()
+
+
+#: by what every row of trace_usage can be refused: each for itself, so that no statement says it is the table
+EVERY_ROW_REFUSED = {
+    "a new column that has to be filled": ["ALTER TABLE trace_usage ADD COLUMN one_more int NOT NULL"],
+    "a constraint for some, a trigger for the others": [
+        "ALTER TABLE trace_usage ADD CONSTRAINT refused CHECK (cardinality(run_seconds) = 0)",
+        "CREATE FUNCTION no() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF cardinality(NEW.run_seconds) = 0 THEN RAISE ''no''; END IF; RETURN NEW; END'",
+        "CREATE TRIGGER no BEFORE INSERT ON trace_usage FOR EACH ROW EXECUTE FUNCTION no()",
+    ],
+}
+
+
+@pytest.mark.parametrize("trouble", EVERY_ROW_REFUSED)
+def test_a_table_that_refuses_every_row_is_left_alone_and_each_trace_is_counted_once(image, server, landing, tmp_path, trouble):
+    """A batch of 40 is not taken apart to its last trace, but until one has shown that it is the table. Of the next batch
+    nothing is refused any more. Every trace written without its row is counted, once, with lines and without; one that is
+    written no more is not."""
+    for harm in EVERY_ROW_REFUSED[trouble]:
+        landing.execute(harm)
+    record(landing, *range(JOB, JOB + 80))
+    process = image.java("OneBatch", server.port, landing.name, tmp_path / "parser", JOB, 40, stdout=subprocess.PIPE, text=True)
+    said = process.communicate(timeout=120)[0]
+    assert process.returncode == 0, said
+    after = [x[x.index(" written ") + 1 :] for x in said.splitlines() if " written " in x and " refused " in x]
+    assert after == ["written 40 refused 40", "written 40 refused 80", "written 0 refused 80"], said
+    assert landing.rows("SELECT count(*), (SELECT count(*) FROM trace_usage), (SELECT count(*) FROM job_info WHERE trace_set) FROM trace") == [(80, 0, 80)]
+    errors = [x for x in (server.root / "log").read_text().splitlines() if "ERROR:" in x]
+    assert 1 <= len(errors) <= 8, errors
+
+
+def test_a_trace_of_which_a_run_goes_on_is_not_read_for_its_course(image, key, landing, tmp_path):
+    now = int(time.time())
+    first = world.Run(end=now - 7200, state="ERROR_E", wall=1000)
+    going = world.Run(end=now - 3600, resubmitted=False, ends=False, seen=False)  # assigned again, and not watched yet
+    stub = rig.Stub(image, key, [with_lines(world.ran(JOB, first), *lines_of(first, 10))], tmp_path)
+    record(landing, JOB)
+    fetcher = fetching(image, key, stub, landing, tmp_path)
+    rig.wait_for(lambda: trace(landing, JOB), 60)
+    rig.wait_for(lambda: noted(landing, JOB) == (True, True, "ERROR_E") and counts(fetcher) == [1, 1, 0, 0], 20)
+    runs_again(stub, landing, world.ran(JOB, first, going))
+    rig.wait_for(lambda: asked(stub, "GetTraceLog", JOB) >= 3, 60)
+    assert counts(fetcher) == [1, 1, 0, 0] and courses(landing) == {JOB: expected(10)}
     fetcher.kill()
 
 

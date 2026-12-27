@@ -30,9 +30,14 @@ fi
 answer=$(ask "$(dirname "$0")/sql/earlier-run.sql")
 IFS='|' read -r finished earlier <<<"$answer"
 echo "Of ${finished:-?} DONE jobs of the last day with a trace, ${earlier:--} % have one that ended more than an hour before their last report"
-answer=$(ask "$(dirname "$0")/sql/usage.sql")
-IFS='|' read -r traces followed empty <<<"$answer"
-echo "Of ${traces:-?} traces read in the last day, ${followed:--} % have their row in trace_usage; ${empty:--} % of those rows hold no line"
+there=$(ask "$(dirname "$0")/sql/usage-table.sql")
+if [ "$there" = t ]; then
+  answer=$(ask "$(dirname "$0")/sql/usage.sql")
+  IFS='|' read -r traces followed empty <<<"$answer"
+  echo "Of ${traces:-?} traces read in the last day, ${followed:--} % have their row in trace_usage; ${empty:--} % of those rows hold no line"
+else
+  echo "There is no table trace_usage here: the fetcher that makes it has not started yet, or is older"
+fi
 gone=$(ask "$(dirname "$0")/sql/without-end.sql")
 echo "Jobs whose last report is 1 to 2 days old and that have no end, so that nobody asks about them any more: ${gone:-?}"
 unnamed=$(ask "$(dirname "$0")/sql/unnamed-sites.sql")

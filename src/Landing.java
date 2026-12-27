@@ -46,7 +46,7 @@ final class Landing implements Closeable {
     private boolean only;
     private BooleanSupplier allowed = () -> false;
     private Usage.Counts usage; // null: trace_usage is not written
-    private long usageAgain = System.nanoTime();
+    private long usageAgain = System.nanoTime(); // until then the statements do not name trace_usage
 
     /** @param patience seconds after which a silent database counts as away */
     Landing(String url, Properties login, double patience) {
@@ -200,64 +200,28 @@ final class Landing implements Closeable {
     int writeDetails(Kind kind, Map<Long, Object[]> unordered, Map<Long, Instant> sent, Map<Long, Usage> courses, LongConsumer kept)
             throws SQLException, InterruptedException, Dropped {
         Map<Long, Object[]> rows = new TreeMap<>(unordered); // see writeStatuses
-        boolean withUsage = kind == Kind.TRACE && usage != null;
-        if (withUsage && System.nanoTime() - usageAgain < 0) {
-            usage.coursesRefused(courses.size());
-            withUsage = false;
-        }
-        return details(kind, rows, sent, withUsage ? courses : null, kept);
+        return details(kind, rows, sent, kind == Kind.TRACE && usage != null ? courses : null, kept);
     }
 
-    /** @param courses for trace_usage, as of writeDetails; null: the statement does not name that table */
+    /** @param courses of traces where trace_usage is kept, as of writeDetails; else null */
     private int details(Kind kind, Map<Long, Object[]> rows, Map<Long, Instant> sent, Map<Long, Usage> courses, LongConsumer kept)
             throws SQLException, InterruptedException, Dropped {
+        boolean named = courses != null && System.nanoTime() - usageAgain >= 0; // whether the statement names trace_usage
         try {
-            Long[] jobs = rows.keySet().toArray(new Long[0]);
-            List<Object[]> columns = new ArrayList<>(); // the parameters, see Rows: what the flags need, then the rows
-            columns.add(jobs);
-            if (kind == Kind.TRACE) {
-                columns.add(rows.keySet().stream().map(job -> sent.get(job).toString()).toArray(String[]::new));
-                columns.add(rows.values().stream().map(Rows::element).toArray(String[]::new));
-            }
-            Object[][] full = rows.values().stream().filter(Objects::nonNull).toArray(Object[][]::new);
-            if (full.length == 0) {
-                write(kind == Kind.JDL ? Rows.JDL_FLAGS : Rows.TRACE_FLAGS, columns.toArray(new Object[0][]));
+            if (rows.values().stream().allMatch(Objects::isNull)) {
+                write(kind == Kind.JDL ? Rows.JDL_FLAGS : Rows.TRACE_FLAGS, parameters(kind, rows, sent));
                 return 0;
             }
-            for (int c = 0; c < full[0].length; c++) {
-                int column = c;
-                columns.add(Arrays.stream(full).map(row -> row[column]).toArray(full[0][column] instanceof Long ? Long[]::new : String[]::new));
-            }
-            if (courses == null) return (int) write(kind == Kind.JDL ? Rows.JDLS : Rows.TRACES, columns.toArray(new Object[0][]))[0];
-            Long[] with = rows.keySet().stream().filter(job -> rows.get(job) != null).toArray(Long[]::new);
-            columns.add(with);
-            for (int c = 0; c < Usage.COLUMNS; c++) {
-                int column = c;
-                columns.add(Arrays.stream(with).map(job -> courses.getOrDefault(job, Usage.NONE).lists[column]).toArray(String[]::new));
-            }
-            long[] written = write(Rows.TRACES_AND_USAGE, columns.toArray(new Object[0][]));
-            usage.courses(written[1], written[2]);
-            return (int) written[0];
+            return named ? withUsage(rows, sent, courses) : withoutUsage(kind, rows, sent, courses != null);
         } catch (SQLException e) {
-            if (courses != null && refusesTheStatement(e)) {
-                // The table is not there, or this user may not write it: every trace would fail like this one.
-                Log.line("trace_usage cannot be written, so traces are written without their course, for %.0f s: %s", USAGE_AGAIN, e.getMessage());
-                usageAgain = System.nanoTime() + Time.nanos(USAGE_AGAIN);
-                usage.coursesRefused(courses.keySet().stream().filter(rows::containsKey).count());
-                return details(kind, rows, sent, null, kept);
+            if (named && refusesTheStatement(e)) {
+                pauseUsage(e); // every trace would fail like this one
+                return details(kind, rows, sent, courses, kept);
             }
             List<Long> jobs = new ArrayList<>(rows.keySet());
             if (jobs.size() == 1) {
-                long job = jobs.get(0);
-                if (rows.get(job) == null) throw e;
-                if (courses != null) return withoutItsCourse(job, rows, sent, courses, kept, e);
-                if (kept != null) {
-                    Log.line("%s of %d: the database refuses the new row, the old one stays: %s", kind.label, job, e.getMessage());
-                    kept.accept(job);
-                    return 0;
-                }
-                Log.line("%s of %d: noted as done without a row, as the collector does with one it cannot write", kind.label, job);
-                return details(kind, Collections.singletonMap(job, null), sent, null, null);
+                if (rows.get(jobs.get(0)) == null) throw e;
+                return named ? withoutItsCourse(jobs.get(0), rows, sent, courses, kept, e) : refused(kind, jobs.get(0), sent, kept, e);
             }
             Map<Long, Object[]> half = new LinkedHashMap<>(rows);
             half.keySet().retainAll(jobs.subList(0, jobs.size() / 2));
@@ -268,19 +232,86 @@ final class Landing implements Closeable {
         }
     }
 
+    /** What the statements of Rows want: what the flags need, then the columns of the rows that are there. */
+    private static Object[][] parameters(Kind kind, Map<Long, Object[]> rows, Map<Long, Instant> sent) {
+        List<Object[]> columns = new ArrayList<>();
+        columns.add(rows.keySet().toArray(new Long[0]));
+        if (kind == Kind.TRACE) {
+            columns.add(rows.keySet().stream().map(job -> sent.get(job).toString()).toArray(String[]::new));
+            columns.add(rows.values().stream().map(Rows::element).toArray(String[]::new));
+        }
+        Object[][] full = rows.values().stream().filter(Objects::nonNull).toArray(Object[][]::new);
+        for (int c = 0; full.length > 0 && c < full[0].length; c++) {
+            int column = c;
+            columns.add(Arrays.stream(full).map(row -> row[column]).toArray(full[0][column] instanceof Long ? Long[]::new : String[]::new));
+        }
+        return columns.toArray(new Object[0][]);
+    }
+
+    /** Traces with their rows of trace_usage: empty lists for a job that has none in `courses`. */
+    private int withUsage(Map<Long, Object[]> rows, Map<Long, Instant> sent, Map<Long, Usage> courses)
+            throws SQLException, InterruptedException, Dropped {
+        List<Object[]> columns = new ArrayList<>(Arrays.asList(parameters(Kind.TRACE, rows, sent)));
+        Long[] with = rows.keySet().stream().filter(job -> rows.get(job) != null).toArray(Long[]::new);
+        columns.add(with);
+        for (int c = 0; c < Usage.COLUMNS; c++) {
+            int column = c;
+            columns.add(Arrays.stream(with).map(job -> courses.getOrDefault(job, Usage.NONE).lists[column]).toArray(String[]::new));
+        }
+        long[] written = write(Rows.TRACES_AND_USAGE, columns.toArray(new Object[0][]));
+        usage.courses(written[1], written[2]);
+        return (int) written[0];
+    }
+
+    /** @param lacking whether trace_usage is kept all the same: then the rows written here have none there, and are counted */
+    private int withoutUsage(Kind kind, Map<Long, Object[]> rows, Map<Long, Instant> sent, boolean lacking)
+            throws SQLException, InterruptedException, Dropped {
+        int written = (int) write(kind == Kind.JDL ? Rows.JDLS : Rows.TRACES, parameters(kind, rows, sent))[0];
+        if (lacking) usage.coursesRefused(written);
+        return written;
+    }
+
     /**
-     * For one trace that the database has refused together with its row of trace_usage: perhaps it is that one. So first with
-     * empty lists in place of the course, which still replaces what an earlier run has left there; and if even that is refused,
-     * the statement that does not name trace_usage. Only what that one refuses too is the row of trace's own fault.
+     * For one trace that the database has refused together with its row of trace_usage. Perhaps it is the course: then empty
+     * lists go in its place, which still replace what an earlier run has left there. If those are refused too, or were what
+     * was refused, the trace is written without naming trace_usage. Is it taken then, it was that table that refused.
      */
     private int withoutItsCourse(long job, Map<Long, Object[]> row, Map<Long, Instant> sent, Map<Long, Usage> courses, LongConsumer kept, SQLException why)
             throws SQLException, InterruptedException, Dropped {
-        boolean had = courses.getOrDefault(job, Usage.NONE).lines > 0;
-        Log.line("trace of %d: the database refuses it %s: %s", job, had ? "with its course, trying with empty lists" : "as it is, trying without naming trace_usage",
-                why.getMessage());
-        int written = details(Kind.TRACE, row, sent, had ? Collections.singletonMap(job, Usage.NONE) : null, kept);
-        if (had) usage.coursesRefused(written);
-        return written;
+        if (courses.getOrDefault(job, Usage.NONE).lines > 0) {
+            try {
+                int written = withUsage(row, sent, Collections.emptyMap());
+                Log.line("trace of %d: the database refuses its course, written with empty lists: %s", job, why.getMessage());
+                usage.coursesRefused(written);
+                return written;
+            } catch (SQLException e) {
+                why = e;
+            }
+        }
+        try {
+            int written = withoutUsage(Kind.TRACE, row, sent, true);
+            pauseUsage(why);
+            return written;
+        } catch (SQLException e) {
+            return refused(Kind.TRACE, job, sent, kept, e); // the row of trace itself
+        }
+    }
+
+    /** For one row that the database refuses for what is in it. */
+    private int refused(Kind kind, long job, Map<Long, Instant> sent, LongConsumer kept, SQLException why)
+            throws SQLException, InterruptedException, Dropped {
+        if (kept != null) {
+            Log.line("%s of %d: the database refuses the new row, the old one stays: %s", kind.label, job, why.getMessage());
+            kept.accept(job);
+            return 0;
+        }
+        Log.line("%s of %d: noted as done without a row, as the collector does with one it cannot write", kind.label, job);
+        return details(kind, Collections.singletonMap(job, null), sent, null, null);
+    }
+
+    private void pauseUsage(SQLException why) {
+        Log.line("trace_usage cannot be written, so traces are written without it for %.0f s: %s", USAGE_AGAIN, why.getMessage());
+        usageAgain = System.nanoTime() + Time.nanos(USAGE_AGAIN);
     }
 
     /** Bad or too much data, or a constraint. */

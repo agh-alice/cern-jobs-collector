@@ -122,19 +122,22 @@ SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS
   further goes by what was written.
 - Only the lines of the last run count, only whole ones, and at most the last 1,100.
 - **It never costs a row of `trace`.** What the database will not take with its course is written with empty lists, or if
-  that fails too without a row here. Where the table is missing or may not be written, every trace is written without,
-  and the table is tried again after a minute. The log says why, `job_details_usage_refused_total` counts them, and
-  `make verify` shows the share of the day's traces that have a row. Those courses are not made up for: the traces would
-  have to be read again.
+  that fails too without a row here. Where the table is missing or may not be written, or refuses even the row with empty
+  lists, every trace is written without, and the table is tried again after a minute. The log says why,
+  `job_details_usage_refused_total` counts the traces written without their lines or their row, `JobDetailsCoursesRefused`
+  warns, and `make verify` shows the share of the day's traces that have a row. Those courses are not made up for: the
+  traces would have to be read again.
 - **Switching it off:** `fetcher.usage: false`. The fetcher then does what it did before it had this and does not touch the
   table. What is there stays.
 - **After a time without it** (switched off, or the table could not be written), the row of a job that ran again meanwhile
   is of its earlier run. Every write of a trace moves `trace_read_at`, so this empties all of those, and some that are
-  still right:
+  still right. Run it **after** it is written again, with the time when that began as its end, or it takes what has been
+  written since:
 
   ```sql
   UPDATE trace_usage u SET run_seconds = '{}', core_seconds = '{}', cpu_percent = '{}', cpu_seconds = '{}', memory_percent = '{}', rss_mb = '{}', virtual_mb = '{}', disk_mb = '{}'
-  FROM job_info j WHERE j.job_id = u.job_id AND j.trace_read_at > 'when it began';
+  FROM job_info j WHERE j.job_id = u.job_id AND j.trace_read_at > 'when it began' AND j.trace_read_at < 'when it ended'
+    AND cardinality(u.run_seconds) > 0;
   ```
 
 ### Before it starts
@@ -315,6 +318,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `JobDetailsWithoutStatus` | CERN's lists lack more than a sixth of our jobs. If nearly all: `GetPS` does not work for us, go back to MLClient's loops |
 | `JobDetailsStatusFails` | most questions about the status (`GetPS`) fail. Jobs get JDL and trace, but no status, and nothing else shows it. The log says why; if our library cannot read the answers any more, go back |
 | `JobDetailsGivenUp` | CERN answers, but without what was asked for, for more than 5% of the jobs |
+| `JobDetailsCoursesRefused` | in the last hour traces were written without the lines of their course, or without a row in `trace_usage`: the database would not take them. The log says why |
 | `JobDetailsIncomplete` | for half an hour, more than 5 in 100 of the jobs of the last hour have lacked a detail; the label `what` says which. A job is asked about for a day after its last report, then the detail is lost |
 | `JobDetailsNotMeasured` | how complete the work is has not been measured for an hour: the fetcher's log says why |
 

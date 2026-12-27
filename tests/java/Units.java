@@ -855,6 +855,8 @@ final class Units {
         check(read(rows, log).equals("7 72000"), "the first whole message", read(rows, log));
         String again = log + "400 [state     ]: Job resubmitted (back to WAITING)\n";
         check(read(rows, again).equals("7 -1"), "the last run says nothing", read(rows, again));
+        String future = log + "999999999999 [state     ]: Job resubmitted (back to WAITING)\n";
+        check(read(rows, future).equals("7 72000"), "a line from the future", read(rows, future));
         again += "600 [trace     ]: Job asks for a TTL of 1 seconds\n500 [trace     ]: Job asks for a TTL of 3600 seconds\n";
         check(read(rows, again).equals("7 3600"), "the first of the last run, whatever the order of the lines", read(rows, again));
         String old = "100 [trace     ]: Job 1 inserted from central.example [Master Job is 7]\n";
@@ -896,6 +898,8 @@ final class Units {
         check(String.join(" ", Usage.of(unknown).lists).equals(all), "with empty fields", course(unknown));
         String nulls = proc(100, 28).replace(" 6 2000 1.00 ", " null null  ");
         check(String.join(" ", Usage.of(nulls).lists).equals(all), "with null", course(nulls));
+        String first = proc(100, 28).replace("00:00:01", "null").replace(" 3 4\n", " 3 null\n"); // FRUNTIME and DISKMAX
+        check(String.join(" ", Usage.of(first).lists).equals(all), "with null at both ends", course(first));
         Usage two = Usage.of(proc(100, 28) + proc(700, 628));
         check(two.lines == 2 && two.lists[0].equals("{0,600}") && two.lists[1].equals("{28,628}") && two.lists[7].equals("{3,3}"), "one value a line",
                 String.join(" ", two.lists));
@@ -983,6 +987,33 @@ final class Units {
         check(course(proc(100, 40) + state(100, "Job state transition from RUNNING to SAVING") + proc(100, 40)).equals("{40,40}"), "another state");
         // two lines of the same second, in the order they happened to arrive
         check(course(proc(100, 40) + proc(700, 642) + proc(700, 640)).equals("{40,640,642}"), "one run", course(proc(700, 642) + proc(700, 640)));
+    }
+
+    static void twoLinesStampedTheWrongWayRoundAreOfOneRun(Path dir) {
+        // two of CERN's servers, whose clocks differ: the earlier line has the later time, by a second
+        String log = started(100) + proc(100, 0) + proc(3701, 36000) + proc(3700, 36008);
+        check(course(log).equals("{0,36008,36000}") && seconds(log).equals("{0,3600,3601}"), "one run", course(log), seconds(log));
+        // ten seconds apart still; further, and a fall says that a run has begun, as it does to less than half
+        check(course(proc(700, 642) + proc(710, 640)).equals("{642,640}"), "ten seconds apart");
+        check(course(proc(700, 642) + proc(711, 640)).equals("{640}"), "eleven seconds apart");
+        check(course(proc(700, 642) + proc(701, 321)).equals("{642,321}"), "half");
+        check(course(proc(700, 642) + proc(701, 320)).equals("{320}"), "less than half");
+    }
+
+    static void aLineFromTheFutureCutsNothingAway(Path dir) {
+        for (String said : new String[] {"Job ASSIGNED to: ALICE::Made-Up::ARC", "Job resubmitted (back to WAITING)", "Job state transition to STARTED"}) {
+            String log = started(100) + proc(110, 40) + state(999_999_999_999L, said);
+            check(course(log).equals("{40}") && seconds(log).equals("{10}"), "from the future", said, course(log));
+        }
+    }
+
+    static void anEarlierRunThatOnlyTheStartTellsApartIsLeftOut(Path dir) {
+        // 5 core seconds before a run that begins with 80: nothing falls, and no line says assigned or resubmitted
+        String log = started(100) + proc(110, 5) + started(1000) + proc(1010, 80) + proc(1610, 4880);
+        check(course(log).equals("{80,4880}") && seconds(log).equals("{10,610}"), "only the last run", course(log), seconds(log));
+        // a run's first line can come a minute before its change to STARTED is noted, and no more
+        check(course(started(1000) + proc(940, 5) + proc(1010, 80)).equals("{5,80}"), "a minute before");
+        check(course(started(1000) + proc(939, 5) + proc(1010, 80)).equals("{80}"), "more than a minute before");
     }
 
     private static String numbers(int from, int to) {

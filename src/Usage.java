@@ -38,15 +38,19 @@ final class Usage {
      * the last one has what the job has used in all.
      */
     static final int MOST_LINES = 1100;
+    /** Seconds by which the clocks of CERN's central servers can differ: two lines that close can come the wrong way round. */
+    private static final long CLOCKS = 10;
+    /** A run's first line can come this long before the change to STARTED is noted; a line from before that is of an earlier run. */
+    private static final long BEFORE_STARTED = 60;
 
     private static final String WHOLE = "(\\d{1,9})"; // fits an integer
     private static final String DECIMAL = "(\\d{1,12}(?:\\.\\d{1,6})?)"; // neither too large nor too small for a real
     private static final String ANY = " [^ \\n]*";
     /** The groups: when, then RUNTIME, CPUUSAGE, MEMUSAGE, CPUTIME, RMEM, VMEM, DISK. As in Rows: only \n ends a line. */
-    private static final Pattern LINE = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[proc[ \\t]*\\]: (?:\\d{1,9}:\\d\\d:\\d\\d)? "
+    private static final Pattern LINE = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[proc[ \\t]*\\]: [^ \\n]* " // FRUNTIME
             + WHOLE + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL
             + ANY + ANY + ANY + ANY + ANY + ANY // NOCPUS, CPUFAMILY, CPUMHZ, RESOURCEUSAGE, RMEMMAX, VMEMMAX
-            + " " + WHOLE + " \\d{1,9}[ \\t\\r]*$");
+            + " " + WHOLE + " [^ \\n]+[ \\t\\r]*$"); // DISK, DISKMAX
     /**
      * For each column of trace_usage after job_id and run_seconds the group of LINE: core_seconds, cpu_percent, cpu_seconds,
      * memory_percent, rss_mb, virtual_mb, disk_mb. The first and the last are whole numbers.
@@ -107,11 +111,13 @@ final class Usage {
     /** @return the course of the job's last run; NONE where the text has no line of it */
     static Usage of(String text) {
         long begins = Math.max(Rows.lastResubmission(text), latest(ASSIGNED, text));
-        long notYet = System.currentTimeMillis() / 1000 + 3600; // a line from the future is nobody's, as for the image's parser
+        long notYet = notYet();
         PriorityQueue<Line> newest = new PriorityQueue<>(Line.IN_TIME);
         for (Matcher m = LINE.matcher(text); m.find();) {
             long at = Long.parseLong(m.group(1));
             if (at < begins || at > notYet) continue;
+            // before anything is made of it: a text can have millions of lines
+            if (newest.size() == MOST_LINES && at < newest.peek().at) continue;
             newest.add(new Line(at, m));
             if (newest.size() > MOST_LINES) newest.poll(); // the oldest
         }
@@ -120,7 +126,7 @@ final class Usage {
         course.sort(Line.IN_TIME);
         // Where nothing says that a job has run again, its core seconds do: they begin anew.
         int first = 0;
-        for (int i = 1; i < course.size(); i++) if (course.get(i).coreSeconds() < course.get(i - 1).coreSeconds()) first = i;
+        for (int i = 1; i < course.size(); i++) if (beginsAnew(course.get(i - 1), course.get(i))) first = i;
         // The run's change to STARTED: after what an earlier run has left, and no later than the last line. Without one, the
         // run's first line stands for it.
         long after = first == 0 ? begins : course.get(first - 1).at + 1;
@@ -132,13 +138,31 @@ final class Usage {
             started = at;
             noted = true;
         }
+        // An earlier run can have ended with fewer core seconds than this one's first line, and nothing else to tell them apart.
+        while (noted && course.get(first).at < started - BEFORE_STARTED) first++;
         return new Usage(course.subList(first, course.size()), started);
     }
 
-    /** The latest of the times that the pattern's first group finds; 0 where it finds none. */
+    /**
+     * Falling core seconds say that a new run has begun; but not where two servers, whose clocks differ, have stamped two
+     * lines of one run the wrong way round: those are seconds apart and have nearly the same.
+     */
+    private static boolean beginsAnew(Line before, Line line) {
+        return line.coreSeconds() < before.coreSeconds() && (line.at - before.at > CLOCKS || 2L * line.coreSeconds() < before.coreSeconds());
+    }
+
+    /** A line from after this is nobody's, as for the image's parser: the central services' clock gives its time. */
+    private static long notYet() {
+        return System.currentTimeMillis() / 1000 + 3600;
+    }
+
+    /** The latest of the times, none from the future, that the pattern's first group finds; 0 where it finds none. */
     static long latest(Pattern pattern, String text) {
-        long latest = 0;
-        for (Matcher m = pattern.matcher(text); m.find();) latest = Math.max(latest, Long.parseLong(m.group(1)));
+        long latest = 0, notYet = notYet();
+        for (Matcher m = pattern.matcher(text); m.find();) {
+            long at = Long.parseLong(m.group(1));
+            if (at <= notYet) latest = Math.max(latest, at);
+        }
         return latest;
     }
 }

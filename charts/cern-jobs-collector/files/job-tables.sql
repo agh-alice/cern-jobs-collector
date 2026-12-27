@@ -57,27 +57,26 @@ $$;
 
 -- Ours: how each job's use of CPU, memory and disk went, from the lines of its trace. The fetcher writes a row in every
 -- statement that writes a row of trace, and deletes none (docs/decisions/0011). No foreign key: rows are deleted table by
--- table.
-CREATE TABLE IF NOT EXISTS trace_usage (
-  job_id bigint PRIMARY KEY,
-  run_seconds integer[] NOT NULL,
-  core_seconds integer[] NOT NULL,
-  cpu_percent real[] NOT NULL,
-  cpu_seconds real[] NOT NULL,
-  memory_percent real[] NOT NULL,
-  rss_mb real[] NOT NULL,
-  virtual_mb real[] NOT NULL,
-  disk_mb integer[] NOT NULL
-);
-
--- A comment locks its table: only where there is none yet.
+-- table. The table and its comments come in one step, and only where the table is missing: so it is never there without
+-- them, and where it is there, nothing is locked.
 DO $$
 BEGIN
-  IF obj_description('trace_usage'::regclass) IS NULL THEN
+  IF to_regclass('trace_usage') IS NULL THEN
+    CREATE TABLE trace_usage (
+      job_id bigint PRIMARY KEY,
+      run_seconds integer[] NOT NULL,
+      core_seconds integer[] NOT NULL,
+      cpu_percent real[] NOT NULL,
+      cpu_seconds real[] NOT NULL,
+      memory_percent real[] NOT NULL,
+      rss_mb real[] NOT NULL,
+      virtual_mb real[] NOT NULL,
+      disk_mb integer[] NOT NULL
+    );
     COMMENT ON TABLE trace_usage IS
       'How a job used CPU, memory and disk in its last run, from the lines its agent at CERN writes into the trace: at the start, every 10 minutes, at changes of state and at the end. One row a job, written with every write of its row of trace; with empty lists where the trace has no such line. All lists of a row have the same length and order, one value for each line; no list and no value is ever NULL';
     COMMENT ON COLUMN trace_usage.job_id IS 'As in trace and job_info';
-    COMMENT ON COLUMN trace_usage.run_seconds IS 'Seconds of the clock since the job''s last run started, at each line: when the central services got the line, less when they noted the change to STARTED (the run''s first line where they noted none). Never negative, never falls';
+    COMMENT ON COLUMN trace_usage.run_seconds IS 'Seconds of the clock since the job''s last run started, at each line: when the central services got the line, less when they noted the change to STARTED (the first line kept where they noted none). Never negative, never falls';
     COMMENT ON COLUMN trace_usage.core_seconds IS 'CERN''s RUNTIME at each line: the time the job had run multiplied by the cores it was given, as trace.wallTime. trace.requestedCPUs is not always that number';
     COMMENT ON COLUMN trace_usage.cpu_percent IS 'cpu_seconds in percent of core_seconds: of the job''s own cores, as a mean since the start; 100 when all were busy all the time, and can be above (CERN CPUUSAGE)';
     COMMENT ON COLUMN trace_usage.cpu_seconds IS 'CPU time used since the start, of all cores together, in seconds (CERN CPUTIME)';
