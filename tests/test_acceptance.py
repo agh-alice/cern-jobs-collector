@@ -106,6 +106,34 @@ class Stream(threading.Thread):
             time.sleep(0.1)
 
 
+def about_the_late(late, requests, complete, last_report, begin) -> dict:
+    """Where the time of the jobs went that were not complete in time, so that a run that fails says more than a share."""
+    first: dict[tuple[str, int], float] = {}
+    asked_before = set()  # about its status, before its last report: seen to run
+    wanted = {j.id for j in late}
+    for r in requests:
+        for job in wanted.intersection(r.jobs):
+            if r.at > last_report[job]:
+                first.setdefault((r.kind, job), r.at - last_report[job])
+            elif r.kind == "GetPS":
+                asked_before.add(job)
+
+    def middle(values) -> float | None:
+        values = sorted(values)
+        return round(values[len(values) // 2], 1) if values else None
+
+    return {
+        "jobs": len(late),
+        "by the second of their last report": dict(sorted(collections.Counter(int(last_report[j.id] - begin) // 10 * 10 for j in late).items())),
+        "asked about their status before their last report": len(asked_before),
+        "never asked about their status afterwards": sum(("GetPS", j.id) not in first for j in late),
+        "median seconds from their last report to GetPS, GetTraceLog, complete": [
+            middle(first[kind, j.id] for j in late if (kind, j.id) in first) for kind in ("GetPS", "GetTraceLog")
+        ]
+        + [middle(complete[j.id] - last_report[j.id] for j in late if j.id in complete)],
+    }
+
+
 class Watch(threading.Thread):
     """Notes when each job was first seen with all its details, by asking the database, not the fetcher."""
 
@@ -221,6 +249,13 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
         "asked again for a JDL or trace": sum(n - 1 for (kind, job), n in asks.items() if kind != "GetPS" and n > 1),
         "CPUs in use, most memory in MB (heap limit 1 GB)": [round(cpu, 2), memory],
         "events": events,
+        "not complete in time": about_the_late(
+            [j for j in recorded if watch.complete.get(j.id, float("inf")) - collector.last_report[j.id] > ALLOWED],
+            requests,
+            watch.complete,
+            collector.last_report,
+            begin,
+        ),
     }
     print(json.dumps(result, indent=1))
     if os.environ.get("RESULT"):
