@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import random
 import re
 import shutil
@@ -320,3 +321,42 @@ def test_secrets_does_not_trust_half_a_history(copy, tmp_path):
     result = make(tmp_path / "shallow", tmp_path, "secrets")
     assert result.returncode == 2 and "only a part of the history" in result.stderr
     assert gitleaks.calls == []
+
+
+def chart_lint(there, tmp_path, kubeconform: str):
+    """scripts/chart-lint.sh with a ct and a helm that say yes, and this for kubeconform."""
+    tools = tmp_path / "bin"
+    StandIn(tools, "ct")
+    StandIn(tools, "helm", {"'template '*": "echo 'kind: ConfigMap'"})
+    StandIn(tools, "sleep")
+    calls = StandIn(tools, "kubeconform", {"*": kubeconform})
+    env = {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+    result = subprocess.run([there / "scripts/chart-lint.sh", "charts/cern-jobs-collector"], cwd=there, env=env, capture_output=True, text=True, timeout=60)
+    return result, calls.calls
+
+
+CHECKS = 2 * len(list((REPO / "charts/cern-jobs-collector/ci").glob("*-values.yaml")))  # two versions of Kubernetes for each
+NOT_FETCHED = "stdin - Deployment x failed validation: failed downloading schema at https://example.org/x.json: giving up after 3 attempt(s)"
+
+
+def test_a_schema_that_could_not_be_fetched_is_tried_again(copy, tmp_path):
+    """GitHub's runners do not always reach them. The first check fails twice, then all pass."""
+    fails_twice = f'if [ "$(grep -c . "{tmp_path}/bin/kubeconform.log")" -le 2 ]; then echo "{NOT_FETCHED}"; exit 1; fi'
+    result, calls = chart_lint(copy, tmp_path, fails_twice)
+    assert result.returncode == 0 and len(calls) == CHECKS + 2, result.stdout + result.stderr
+    assert result.stdout.count("again in 5 s") == 2
+    assert all(f"-cache {copy}/build/bin/../schemas " in call for call in calls), calls[0]
+
+
+@pytest.mark.parametrize("says, tries", [(NOT_FETCHED, 5), ("stdin - Deployment x is invalid: problem validating schema", 1)], ids=["never fetched", "invalid"])
+def test_what_stays_wrong_fails(copy, tmp_path, says, tries):
+    """A download is tried five times, and what Kubernetes would not take once."""
+    result, calls = chart_lint(copy, tmp_path, f'echo "{says}"; exit 1')
+    assert result.returncode != 0 and len(calls) == tries and says in result.stdout, result.stdout + result.stderr
+
+
+def test_each_kind_has_one_place_for_its_schema(copy, tmp_path):
+    """kubeconform keeps no 404: a first place without a schema would be asked in every run, whatever has been kept."""
+    result, calls = chart_lint(copy, tmp_path, "true")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [call.split().count("-schema-location") for call in calls] == [1] * CHECKS

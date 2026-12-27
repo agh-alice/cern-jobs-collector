@@ -20,6 +20,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
+      # The schemas that kubeconform has fetched (scripts/chart-lint.sh), from an earlier run: then this one asks for none,
+      # or only for those of a kind that is new.
+      - uses: actions/cache@v6
+        with:
+          path: build/schemas
+          key: schemas-${{ hashFiles('scripts/chart-lint.sh', 'charts/*/templates/*') }}
+          restore-keys: schemas-
       - run: make check
   test:
     strategy:
