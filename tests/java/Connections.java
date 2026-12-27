@@ -73,6 +73,11 @@ final class Connections {
         t.start();
     }
 
+    /** One question, and waits for its answer until the test ends this. */
+    static void asksAndWaits() throws Exception {
+        ask(connection(), Connections::jdl).get(60, TimeUnit.SECONDS);
+    }
+
     /** While it is being put into bytes, the program stands still for so long that the lease is over. */
     static final class StandsStill extends GetJDL {
         private static final long serialVersionUID = 1;

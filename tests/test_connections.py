@@ -44,6 +44,27 @@ def test_the_end_of_the_lease_is_not_held_against_cern(image, key, run, tmp_path
     assert run("theEndOfTheLeaseIsNotHeldAgainstCern", stub.port, 0.1).wait(30) == 0
 
 
+def test_the_stand_in_says_at_once_that_a_connection_has_ended(image, key, run, tmp_path):
+    """Also while its answer is under way, else a test counts the client's next connection as one more than there are. And
+    once for each, whoever ends it."""
+    stub = rig.Stub(image, key, [], tmp_path)
+    stub.tell("delay 30000")
+
+    def lines(kind: str) -> list[str]:
+        return [line.split("\t")[2] for line in stub.log.read_text().splitlines() if line.split("\t")[1] == kind]
+
+    client = run("asksAndWaits", stub.port)
+    rig.wait_for(lambda: len(lines("GetJDL")) == 1, 30)
+    client.kill()
+    rig.wait_for(lambda: len(lines("closed")) == 1, 5)
+    run("asksAndWaits", stub.port)
+    rig.wait_for(lambda: len(lines("GetJDL")) == 2, 30)
+    stub.tell("drop")
+    rig.wait_for(lambda: len(lines("closed")) >= 2, 5)
+    time.sleep(1)
+    assert sorted(lines("closed")[:2]) == sorted(lines("connect")[:2]) and len(set(lines("closed"))) == len(lines("closed"))
+
+
 class Door(rig.SlowRoad):
     """A way to the server. While it is `busy`, packets that ask for a connection get lost, and are sent again after a second."""
 
