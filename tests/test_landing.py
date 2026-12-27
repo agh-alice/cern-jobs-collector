@@ -142,6 +142,25 @@ def test_the_tables_are_made_where_mlclient_never_was(server):
         holder.close()
 
 
+def test_a_new_text_reaches_a_table_that_is_there(server):
+    says = "SELECT col_description('trace_usage'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'trace_usage'::regclass AND attname = 'cpu_seconds'"
+    with server.database(tables=False) as landing:
+        rig.psql(landing, rig.TABLES)
+        ((right,),) = landing.rows(says)
+        assert "the last value less the first" in right
+        landing.execute("INSERT INTO trace_usage VALUES (1, '{5}', '{5}', '{90}', '{4.5}', '{1}', '{100}', '{100}', '{0}')")
+        landing.execute("COMMENT ON COLUMN trace_usage.cpu_seconds IS 'as an older version said'")
+        # somebody holds the table: the old text stays for this time, and the step goes on
+        holder = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user")
+        holder.cursor().execute("LOCK TABLE trace_usage IN ACCESS EXCLUSIVE MODE")
+        began = time.monotonic()
+        rig.psql(landing, rig.TABLES)
+        assert time.monotonic() - began < 5 and landing.rows(says) == [("as an older version said",)]
+        holder.close()
+        rig.psql(landing, rig.TABLES)
+        assert landing.rows(says) == [(right,)] and landing.rows("SELECT job_id, cpu_seconds FROM trace_usage") == [(1, [4.5])]
+
+
 @contextlib.contextmanager
 def used(landing):
     """Reads and writes job_info all the time, as the collector does, and notes the longest any of it has taken."""
