@@ -11,6 +11,8 @@ Six questions, the same for all programs. **"Missing" means: nobody can answer i
 | How much room is left? | `changes_waiting`, `oldest_waiting_seconds`, `heap_used_bytes` | queue and busy threads: only in its log | `allowed_requests_per_second` against what is asked; `allowance_requests`, what is left for peaks |
 | Is it healthy? | `last_change_timestamp_seconds`, `writes_failed_total`, `reconnects_total`, `/healthz` | rows arriving; the rest **missing** | `/healthz`, `looks_failed_total`, `answer_seconds` |
 
+**The course of a job's CPU, memory and disk** (table `trace_usage`, unless `fetcher.usage` is off): `job_details_usage_rows_total` and `_lines_total` say what gets through; `_without_lines_total` and `_refused_total` what does not; `make verify` the share of the last day's traces that have a row.
+
 **job_info**, where the new collector writes it (`JOB_INFO` on): `job_info_rows_written_total`, how many rows; `job_info_jobs_owed`, what it has not got, which is 0 on a good day; `job_info_writes_failed_total`; `job_info_changes_left_out_total`, what is missing from it for good unless the job changes again.
 
 `make status` and `make verify` read them for you; the alerts and what to do then are in the [runbooks](operations/).

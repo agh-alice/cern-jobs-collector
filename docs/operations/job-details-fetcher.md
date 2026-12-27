@@ -16,7 +16,7 @@ connection, and go up in steps, each decided by what the one before has shown (s
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
 | a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. Where MLClient is off, one that is seen to run is left alone for an hour instead, unless it reports |
-| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)) |
+| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)); row in `trace_usage` ([the course](#the-course-of-cpu-memory-and-disk)) |
 | it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
@@ -97,6 +97,31 @@ give it its name, which is the one MonALISA's pages and `job_counts.site` use:
    A pair that was wrong is corrected with an `UPDATE` of its row, which no start undoes.
 3. Jobs whose trace was read meanwhile have a NULL `site` until it is filled in:
    `UPDATE job_info j SET site = n.site FROM trace t, site_names n WHERE t.job_id = j.job_id AND n.trace_site = t.site AND j.site IS NULL;`
+
+### The course of CPU, memory and disk
+
+The job's agent at CERN writes into the trace what the job uses, when it starts to watch the job, every 10 minutes, at
+changes of state and at the end. `trace_usage` keeps that, one row a job, with a list for each quantity: `run_seconds`
+(since the job's start on its machine), `cpu_percent` (of one core), `cpu_seconds`, `memory_percent` (of the machine),
+`rss_mb` (the PSS), `virtual_mb` (PSS and swap PSS, not the address space), `disk_mb`
+([decision 11](../decisions/0011-the-course-of-cpu-memory-and-disk.md)). One line of the trace is one place in every list:
+
+```sql
+SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS l (run_seconds, cpu_percent, rss_mb) WHERE job_id = ...;
+```
+
+- Written in the statement that writes the row of `trace`, replaced with it and left alone with it. A trace with no such
+  line of the last run has no row, and the one of an earlier run goes.
+- Only the lines of the last run count, only whole ones, and at most the last 1,100.
+- **It never costs a row of `trace`.** What the database will not take with its course is written without, and where the
+  table is missing or may not be written, every trace is, and the table is tried again after a minute. The log says why,
+  `job_details_usage_refused_total` counts them, and `make verify` shows the share of the day's traces that have a row.
+  Those courses are not made up for: the traces would have to be read again.
+- **Switching it off:** `fetcher.usage: false`. The fetcher then does what it did before it had this and does not touch the
+  table. What is there stays.
+- **After a time without it** (switched off, or the table could not be written), a row of a job that ran again meanwhile is
+  of its earlier run. Every write of a trace moves `trace_read_at`, so this takes all of those away, and some that are still
+  right: `DELETE FROM trace_usage u USING job_info j WHERE j.job_id = u.job_id AND j.trace_read_at > 'when it began';`
 
 ### Before it starts
 
@@ -235,6 +260,9 @@ And it counts the jobs that have dropped out without an end: their last report i
 and no final status, and nobody asks about them any more ([`without-end.sql`](../../scripts/sql/without-end.sql)). It does
 not fail on it.
 
+And it says which share of the traces read in the last day have their course in `trace_usage`
+([`usage.sql`](../../scripts/sql/usage.sql)). It does not fail on it.
+
 It also looks whether `GetPS` gives submit times in the same unit as the `GetJob` of MLClient's loops did: a job cannot be submitted
 after it was started, nor months before ([`submitted.sql`](../../scripts/sql/submitted.sql)).
 
@@ -255,6 +283,9 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
 | `traces_read_again_total{result}` | jobs that had a trace and were asked about once more. `replaced`: the row is now of a later run. `the_same`: the answer was not later than the row: the report was only late, or we asked before CERN's log had the new run. `gone`: nothing that could take the row's place, the old one stays |
 | `traces_replaced_total` | rows in `trace` replaced by a later run's |
+| `usage_rows_total`, `usage_lines_total` | rows written into `trace_usage`, and the lines of CPU, memory and disk in them |
+| `usage_without_lines_total` | traces read that have no such line of the job's last run |
+| `usage_refused_total` | traces written without their course, which the database would not take. 0 on a good day; the log says why |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
 | `recent_jobs` | the jobs whose last report is 7 to 60 minutes old: those that `make verify` looks at |
 | `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |
