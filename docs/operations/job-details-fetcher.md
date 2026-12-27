@@ -75,10 +75,12 @@ memory and host. It shows by the job's reports.
 - **Which rows may be out of date:** `make traces-out-of-date NAMESPACE=... CONTEXT=...` prints the numbers of the jobs, one
   a line.
 - **Rows from before `trace_read_at`:** where the job's last report came more than 30 minutes after the trace ended, the
-  trace is asked for once, without the status: of the last five days, as CERN keeps a trace that long, the longest silent
-  first, and behind everything else. About 48,000 rows in our installation on 2026-12-25. Where the job had only reported
-  late, the row stays. This writes rows of jobs older than a day: if the database fails over or is restored before the next
-  nightly has read them, run that one with `INGEST_REREAD_SINCE` six days back.
+  status is asked for once and, if it is a final one, the trace; where CERN no longer lists the job, the trace at once. A
+  job that has started again after that looks the same, and is asked for no trace while its status says that it runs. Of
+  the last five days, as CERN keeps a trace that long, the longest silent first, and behind everything else. About 48,000
+  rows in our installation on 2026-12-25. Where the job had only reported late, the row in `trace` stays. This writes rows
+  of jobs older than a day: if the database fails over or is restored before the next nightly has read them, run that one
+  with `INGEST_REREAD_SINCE` six days back.
 
 ### The site of a job
 

@@ -79,7 +79,7 @@ def test_the_look_for_rows_from_before_on_the_day_of_the_change(image, key, serv
     def look(name: str) -> None:
         before = len(log.read_text())
         fetcher = rig.Fetcher(image, key, rig.free_port(), landing, tmp_path, name, 0, 0, 10)  # it looks, and asks nobody
-        rig.wait_for(lambda: fetcher.metrics().get('job_details_jobs_waiting{kind="trace",backlog="true"}') == 50_000, 240)
+        rig.wait_for(lambda: fetcher.metrics().get('job_details_jobs_waiting{kind="status",backlog="true"}') == 50_000, 240)
         assert fetcher.metrics()["job_details_looks_failed_total"] == 0
         fetcher.kill()
         lines = log.read_text()[before:].splitlines()

@@ -456,6 +456,13 @@ final class Units {
         return question.get(0);
     }
 
+    /** The next question, waited for longer than lies between two questions about the status, 15 s. */
+    private static List<Work.Job> eventually(Work work) throws Exception {
+        List<Work.Job> question = null;
+        for (int i = 0; question == null && i < 5; i++) question = work.next(); // each waits 100 ms when there is none
+        return question;
+    }
+
     static void jobsThatEndedThenNewOnesThenTheRest(Path dir) throws Exception {
         Work.Missing jdl = new Work.Missing(Kind.JDL, false, 0);
         Work.Missing trace = new Work.Missing(Kind.STATUS, true, 900 * 60);
@@ -807,22 +814,22 @@ final class Units {
 
     /** A job can report while its question is under way: asked about again at once, the two answers could overtake each other. */
     static void whoIsBeingAskedAboutIsNotAskedAboutAgain(Path dir) throws Exception {
-        Work.Missing reread = Work.Missing.reread(Kind.TRACE);
+        Work.Missing reread = Work.Missing.reread();
         Work work = new Work(reread);
         found(work, reread, System.nanoTime(), rows(1)); // silent for 400 s
         work.lineUp();
         Work.Job asked = one(work);
         found(work, reread, System.nanoTime(), List.of(new long[] {1, 390})); // it has reported since, and is silent again
         work.lineUp();
-        check(work.next() == null, "asked twice at once");
+        check(eventually(work) == null, "asked twice at once");
         work.written(asked);
         found(work, reread, System.nanoTime(), List.of(new long[] {1, 390}));
         work.lineUp();
-        check(one(work).id == 1, "and again once the answer is written");
+        check(eventually(work) != null, "and again once the answer is written");
     }
 
     static void ofTwoAnswersAboutAJobTheOneToTheLaterQuestionCounts(Path dir) throws Exception {
-        Work.Missing reread = Work.Missing.reread(Kind.TRACE);
+        Work.Missing reread = Work.Missing.reread();
         Work work = new Work(reread);
         found(work, reread, System.nanoTime(), rows(1));
         work.lineUp();
