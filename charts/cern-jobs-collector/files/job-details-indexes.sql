@@ -72,16 +72,23 @@ END
 $$;
 
 -- The comments on trace, after the columns and by themselves: they are not worth waiting for, and whoever holds trace must
--- keep neither the columns nor the fetcher away. What is not written now, the next start writes.
+-- keep neither the columns nor the fetcher away. Written where they are missing or say something else, so that a new text
+-- reaches a table that is there; what is not written now, the next start writes.
 DO $$
+DECLARE
+  one record;
 BEGIN
-  IF col_description('trace'::regclass, (SELECT attnum FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attname = 'walltime')) IS NULL THEN
-    SET LOCAL lock_timeout = '2s';
-    COMMENT ON COLUMN trace.requestedTTL IS
-      'The time to live, in seconds, that the job asked for, in its last run. -1: not known here; the job''s description has it';
-    COMMENT ON COLUMN trace.masterJobID IS 'The job that this one is a part of. -1: not known here; the job''s description has it';
-    COMMENT ON COLUMN trace.wallTime IS 'Core-seconds, not elapsed time';
-  END IF;
+  SET LOCAL lock_timeout = '2s';
+  FOR one IN SELECT known.name, known.says FROM (VALUES
+    ('requestedttl', 'The time to live, in seconds, that the job asked for, in its last run. -1: not known here; the job''s description has it'),
+    ('masterjobid', 'The job that this one is a part of. -1: not known here; the job''s description has it'),
+    ('walltime', 'Core-seconds, not elapsed time'),
+    ('maxrss', 'Bytes: the greatest memory (PSS) in the lines of the course in the trace. A line comes every 10 minutes, and the peak between two lines can be higher: trace_usage.rss_max_mb'),
+    ('maxvirt', 'Bytes: the greatest memory with what is swapped out (PSS and swap PSS) in the lines of the course in the trace. A line comes every 10 minutes, and the peak between two lines can be higher: trace_usage.virtual_max_mb')
+  ) AS known (name, says) JOIN pg_attribute a ON a.attrelid = 'trace'::regclass AND a.attname = known.name
+  WHERE col_description(a.attrelid, a.attnum) IS DISTINCT FROM known.says LOOP
+    EXECUTE format('COMMENT ON COLUMN trace.%I IS %L', one.name, one.says);
+  END LOOP;
 EXCEPTION WHEN lock_not_available THEN
   RAISE NOTICE 'trace is held: its comments are not written now';
 END
