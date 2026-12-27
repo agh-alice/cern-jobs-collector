@@ -318,7 +318,7 @@ spec:
             or (sum by (namespace) (rate(jobs_collector_changes_total{namespace="{{ .Release.Namespace }}", job="{{ $name }}", status=~"STARTED|RUNNING|SAVING"}[10m])) > 0
               unless sum by (namespace) (rate(jobs_collector_job_info_rows_written_total{{ $sel }}[10m])) > 0)
           for: 10m
-          labels: {severity: warning}
+          labels: {severity: {{ ternary "warning" "critical" .Values.mlclient.enabled }}}  # without MLClient nobody else writes it
           annotations:
             summary: The jobs do not get into job_info, from which the fetcher takes its work
             description: >-

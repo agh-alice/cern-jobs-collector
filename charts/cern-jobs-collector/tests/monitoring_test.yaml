@@ -26,6 +26,21 @@ tests:
     documentSelector: {path: kind, value: PrometheusRule, matchMany: true}
     set: {monitoring.prometheusRule.enabled: true}
     asserts: [{matchRegex: {path: "spec.groups[0].rules[*].annotations.runbook_url", pattern: ^https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/operations/}}]
+  - it: says that job_info is not written only where the new collector writes it
+    template: collector.yaml
+    documentSelector: {path: kind, value: PrometheusRule}
+    set: {monitoring.prometheusRule.enabled: true}
+    asserts: [{notExists: {path: 'spec.groups[0].rules[?(@.alert == "JobsCollectorJobInfo")]'}}]
+  - it: only warns while MLClient writes job_info, too
+    template: collector.yaml
+    documentSelector: {path: kind, value: PrometheusRule}
+    set: {monitoring.prometheusRule.enabled: true, collector.settings.JOB_INFO: "on", mlclient.enabled: true}
+    asserts: [{equal: {path: 'spec.groups[0].rules[?(@.alert == "JobsCollectorJobInfo")].labels.severity', value: warning}}]
+  - it: is critical where nobody else writes job_info
+    template: collector.yaml
+    documentSelector: {path: kind, value: PrometheusRule}
+    set: {monitoring.prometheusRule.enabled: true, collector.settings.JOB_INFO: "on", mlclient.enabled: false}
+    asserts: [{equal: {path: 'spec.groups[0].rules[?(@.alert == "JobsCollectorJobInfo")].labels.severity', value: critical}}]
   - it: has no network policy unless it is asked for
     template: network-policy.yaml
     asserts: [{hasDocuments: {count: 0}}]

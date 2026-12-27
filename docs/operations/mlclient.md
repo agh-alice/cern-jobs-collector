@@ -119,7 +119,7 @@ The newest report has to be seconds old. `job_info` grows first, because MonALIS
 
 ## 7. In datalake-v2
 
-Our installation. It runs from this chart, a dependency of `envs/prod/orchestration` in [datalake-v2](https://github.com/agh-alice/datalake-v2). There are its version (`Chart.yaml`), its settings (`cern-jobs-collector` in `values.yaml`) and its Secrets; which repository holds what, for whoever is called at night: [its page](https://github.com/agh-alice/datalake-v2/blob/main/docs/runbooks/mlclient.md).
+Our installation, for as long as MLClient runs there: `cern-jobs-collector.mlclient.enabled` in its values says whether it does. It runs from this chart, a dependency of `envs/prod/orchestration` in [datalake-v2](https://github.com/agh-alice/datalake-v2). There are its version (`Chart.yaml`), its settings (`cern-jobs-collector` in `values.yaml`) and its Secrets; which repository holds what, for whoever is called at night: [its page](https://github.com/agh-alice/datalake-v2/blob/main/docs/runbooks/mlclient.md).
 
 ```bash
 make status NAMESPACE=datalake-orchestration CONTEXT=...
