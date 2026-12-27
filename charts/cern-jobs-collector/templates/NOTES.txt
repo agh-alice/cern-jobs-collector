@@ -6,7 +6,7 @@ after its start the newest last_update in job_info has to be seconds old.
 {{- end }}
 {{- if .Values.collector.enabled }}
 
-The new collector:
+The new collector{{ if eq (toString .Values.collector.settings.JOB_INFO) "on" }}, which writes job_info in {{ .Values.database.name }} on {{ .Values.database.host }}{{ end }}:
 
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "cern-jobs-collector.name" (list . "collector") }}
 {{- end }}

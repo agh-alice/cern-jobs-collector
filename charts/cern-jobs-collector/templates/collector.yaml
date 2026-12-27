@@ -1,6 +1,8 @@
 {{- /*
-The new collector, ours: it hears from MonALISA which jobs run, and takes MLClient's place once it has shown that it misses
-nothing that MLClient hears (docs/decisions/0004-replace-the-inherited-collector.md). Until then both run side by side.
+The new collector, ours: it hears from MonALISA every change of status of every job, and takes MLClient's place
+(docs/decisions/0004-replace-the-inherited-collector.md). With JOB_INFO "on" it writes job_info, from which the fetcher
+takes its work, so that MLClient can be off (docs/decisions/0010-the-new-collector-writes-job-info.md); both may run side
+by side.
 
 Two pods, always side by side. After a break MonALISA repeats only the last 5,000 changes, at high load some 20 seconds:
 one program alone cannot close its own gap. Both write the same rows, and the table's key makes that harmless. Hence a new
@@ -210,7 +212,7 @@ spec:
             description: >-
               There is no such silence at CERN: the longest pause measured was 11 seconds. Each program has tried other proxies of
               MonALISA by itself. What to do: look into the logs whether they connect at all; if they do, MonALISA itself
-              is silent, which MLClient or ALICE's own monitoring pages show, too. Then ask there.
+              is silent, which ALICE's own monitoring pages show, too. Then ask there.
             runbook_url: {{ $runbook }}
         {{- if gt (int $c.replicas) 1 }}
         - alert: JobsCollectorAlone
@@ -306,6 +308,35 @@ spec:
               cannot read, perhaps its divisor has changed; full: too many wait for the database; user: something about a user
               has come, which is never asked for: look at the subscription at once.
             runbook_url: {{ $runbook }}
+        {{- if eq (toString $c.settings.JOB_INFO) "on" }}
+        # Owed: the last try has failed. And no row at all while changes are written: then the rule of which jobs get one
+        # names none, or CERN's numbers of the states are others now.
+        - alert: JobsCollectorJobInfo
+          expr: >-
+            max by (namespace) (jobs_collector_job_info_jobs_owed{{ $sel }}) > 0
+            or (sum by (namespace) (rate(jobs_collector_job_info_rows_written_total{{ $sel }}[10m])) == 0
+              and sum by (namespace) (rate(jobs_collector_rows_written_total{{ $sel }}[10m])) > 0)
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: The jobs do not get into job_info, from which the fetcher takes its work
+            description: >-
+              The changes are written, job_info is not: the fetcher learns of no new job and of no end. The jobs wait in the
+              memory of the programs (jobs_collector_job_info_jobs_owed). What to do: the log of the pods says what the
+              database answers. Somebody holds the table, or it lacks something: the fetcher's init container `indexes`
+              lets site be NULL. Do not restart the programs meanwhile: what waits would be gone.
+            runbook_url: {{ $runbook }}
+        - alert: JobsCollectorJobInfoDrops
+          expr: increase(jobs_collector_job_info_changes_left_out_total{{ $sel }}[10m]) > 0
+          labels: {severity: critical}
+          annotations:
+            summary: Jobs are left out of job_info
+            description: >-
+              {{`{{ $labels.pod }}`}} remembers as many jobs as it may for job_info, and leaves out the rest: the fetcher will
+              know of them only if they change again. What to do: get job_info written again (see JobsCollectorJobInfo). Their
+              changes are in job_status_changes.
+            runbook_url: {{ $runbook }}
+        {{- end }}
         - alert: JobsCollectorDrops
           expr: increase(jobs_collector_changes_dropped_total{{ $sel }}[10m]) > 0
           labels: {severity: critical}

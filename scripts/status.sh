@@ -20,12 +20,15 @@ for part in mlclient collector fetcher; do
     --output='custom-columns=:metadata.name,:status.phase,:status.containerStatuses[*].restartCount,:status.startTime' | sed 's/^/  /'
 done
 
-if [ -n "${deployments[mlclient]-}" ]; then
+# job_info is written by MLClient, by the new collector with JOB_INFO=on, or both; the fetcher takes its work from it.
+if [ -n "${deployments[mlclient]-}" ] || [ -n "${deployments[fetcher]-}" ]; then
   echo
   answer=$(ask "$(dirname "$0")/sql/newest.sql")
   IFS='|' read -r age heard <<<"$answer"
   echo "job_info: newest report ${age:-never} s ago; $heard jobs heard of in the last minute"
-  if [ -z "$age" ] || above "$age" 60; then problem "nobody has written a report into job_info for ${age:-a long time} s: docs/operations/mlclient.md, section 6"; fi
+  runbook="docs/operations/collector.md"
+  if [ -n "${deployments[mlclient]-}" ]; then runbook="docs/operations/mlclient.md, section 6"; fi
+  if [ -z "$age" ] || above "$age" 60; then problem "nobody has written a report into job_info for ${age:-a long time} s: $runbook"; fi
 fi
 
 if [ -n "${deployments[collector]-}" ]; then
@@ -82,6 +85,9 @@ if [ -n "${deployments[collector]-}" ]; then
     silent=$(awk -v now="$now" -v heard="$heard" -v started="$started" 'BEGIN {printf "%d", now - (heard > started ? heard : started)}')
     if above "$heard" 0; then last="last change heard $silent s ago"; else last="no change heard since its start $silent s ago"; fi
     echo "  $pod: $last; $waiting wait, the oldest for ${oldest%.*} s; $dropped dropped and $reconnects other proxies since its start"
+    # Only there with JOB_INFO=on.
+    owed=$(value jobs_collector_job_info_jobs_owed 2>/dev/null) || owed=0
+    if above "$owed" 0; then problem "$pod cannot write job_info: $owed jobs wait for it. Its log says why; do not restart the pod"; fi
     if above "$silent" 120; then
       deaf+=("$pod has heard nothing for $silent s")
     elif above "$heard" 0; then

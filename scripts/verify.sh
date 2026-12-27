@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Whether the jobs are complete, by what is in the database. Fails if less than MINIMUM percent of those that fell silent in
-# the last hour have what they should have, or if a submit time cannot be right.
+# the last hour have what they should have, or if a submit time cannot be right. It also says how many jobs the fetcher has
+# stopped asking about without an end.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/cluster.sh"
@@ -28,6 +29,8 @@ fi
 answer=$(ask "$(dirname "$0")/sql/earlier-run.sql")
 IFS='|' read -r finished earlier <<<"$answer"
 echo "Of ${finished:-?} DONE jobs of the last day with a trace, ${earlier:--} % have one that ended more than an hour before their last report"
+gone=$(ask "$(dirname "$0")/sql/without-end.sql")
+echo "Jobs whose last report is 1 to 2 days old and that have no end, so that nobody asks about them any more: ${gone:-?}"
 wrong=$(ask "$(dirname "$0")/sql/submitted.sql")
 echo "Submit times that cannot be, in the last hour: ${wrong:-?}"
 [ "$wrong" = 0 ] || problem "${wrong:-?} jobs were submitted after they started, or months before: has CERN changed the unit?"

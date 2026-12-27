@@ -119,7 +119,7 @@ def test_the_alerts_ask_for_metrics_that_the_fetcher_has():
 
 def test_the_new_collector_reads_every_setting_the_chart_gives_it_and_no_other():
     # a setting under a wrong name would be left to its default without a word
-    read = set(re.findall(r'(?:need|number|getOrDefault)\("([A-Z_]+)"', (REPO / "src/JobsCollector.java").read_text()))
+    read = set(re.findall(r'(?:need|number|onOrOff|getOrDefault)\("([A-Z_]+)"', (REPO / "src/JobsCollector.java").read_text()))
     given = {e["name"] for e in container(render(CHART, PRODUCTION, "collector.enabled=true"), "jobs-collector", "collector")["env"]}
     assert given == read
 

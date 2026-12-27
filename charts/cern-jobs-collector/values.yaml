@@ -83,9 +83,10 @@ mlclient:
       # kubectl reads the whole API discovery on start; 64Mi was a guess.
       limits: {memory: 256Mi}
 
-# collector is the new collector, ours, which is to take mlclient's place (docs/decisions/0004). It only listens: it needs no
-# certificate. It writes tables of its own, job_status_changes and job_counts; until it writes job_info, too, the fetcher
-# needs mlclient. Off until it stands; both may run side by side.
+# collector is the new collector, ours, which takes mlclient's place (docs/decisions/0004). It only listens: it needs no
+# certificate. It writes tables of its own, job_status_changes and job_counts, and with settings.JOB_INFO "on" job_info, from
+# which the fetcher takes its work, so that mlclient can be off (docs/decisions/0010). Off until it is switched on; both may
+# run side by side.
 collector:
   enabled: false
   # fullnameOverride: a name of its own even beside others, so that nobody mistakes it for mlclient
@@ -111,6 +112,10 @@ collector:
     MAX_CHANGES_IN_MEMORY: 2000000
     # COUNTS: CERN's own counts of jobs by site, every two minutes, into job_counts and its views; "on" or "off", quoted
     COUNTS: "on"
+    # JOB_INFO: the jobs that run get their rows in job_info, too, "on" or "off", quoted. It needs fetcher.enabled, whose pod
+    # makes the tables where they are not there and lets job_info.site be NULL. To go from MLClient to this: "on" here and
+    # mlclient.enabled false, in one change (docs/operations/collector.md).
+    JOB_INFO: "off"
     # COUNTS_HISTORY_SECONDS of them it asks for when it connects. For all jobs the hour comes whole. For the sites it is
     # more than CERN delivers: 10,000 values for each predicate, so 10,000 / (68 sites x 6 names) sets of 2 minutes, some
     # 49 minutes, for the widest one.

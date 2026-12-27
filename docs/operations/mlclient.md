@@ -93,7 +93,7 @@ The last two are there so that silence never means "fine": a missing file gives 
 
 First the Secrets, then the chart: without them the pod waits (`CreateContainerConfigError`), and `GridCertificateNotMonitored` fires. How to install: the [chart's README](../../charts/cern-jobs-collector/README.md). A healthy start logs that it has found MonALISA and subscribed.
 
-Stopping it is `mlclient.enabled: false`, and then also `fetcher.enabled: false`. The tables stay. Scaling the Deployment to 0 does not last where something like Argo CD puts it back.
+Stopping it is `mlclient.enabled: false`. The fetcher takes its work from `job_info`, so something else has to write that: the new collector with `JOB_INFO` on ([collector.md](collector.md#in-mlclients-place)). Without it the fetcher has to go, too (`fetcher.enabled: false`); the chart refuses anything else. The tables stay. Scaling the Deployment to 0 does not last where something like Argo CD puts it back.
 
 ```bash
 make mlclient-restart NAMESPACE=... CONTEXT=... CONFIRM=yes     # restart it now
@@ -195,6 +195,6 @@ What follows from it:
 
 ### Switching it off
 
-Set `cern-jobs-collector.mlclient.enabled: false`, and the fetcher's with it, in `envs/prod/orchestration/values.yaml` **only**. Switched off in the storage chart as well, the user's password goes back to that of `landing-app`: at once or at the next restart of the instance manager, depending on what that remembers. Do not rely on either; if anything still uses the password of `landing-mon-user`, change that first.
+Set `cern-jobs-collector.mlclient.enabled: false`, and either the new collector's `JOB_INFO` to `"on"` or the fetcher off, in `envs/prod/orchestration/values.yaml` **only**. Switched off in the storage chart as well, the user's password goes back to that of `landing-app`: at once or at the next restart of the instance manager, depending on what that remembers. Do not rely on either; if anything still uses the password of `landing-mon-user`, change that first.
 
 What is switched off is removed, the two Secrets with it (`creationPolicy: Owner`). The tables stay.
