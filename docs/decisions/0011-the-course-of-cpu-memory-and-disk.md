@@ -46,6 +46,8 @@ Beside it, the row of `trace` is some 220 bytes, and writing it with its flag so
 
 A large statement takes nearly twice as long. 500 jobs in 81 ms are still many times what the fetcher can ask CERN for, and it is one statement as before. Reading the lines out of a trace costs the fetcher some 0.3 ms of CPU.
 
+**The last line often repeats the one before it.** When the payload has ended, the job's agent sends once more what it measured last; so `core_seconds`, `cpu_seconds` and the rest stand still at the end while `run_seconds` goes on. In 9 of 250 real traces (27 December 2026) that made more than 5% at the last line; the three looked at were jobs that had failed. Cores used are therefore `core_seconds` by `run_seconds` between two lines that differ, not at the last one.
+
 **Consequences**
 
 - A job's course is there only after it has ended and its trace is read. Who needs it while the job runs needs MonALISA.

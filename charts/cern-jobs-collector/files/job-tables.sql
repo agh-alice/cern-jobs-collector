@@ -77,7 +77,7 @@ BEGIN
       'How a job used CPU, memory and disk in its last run, from the lines its agent at CERN writes into the trace: at the start, every 10 minutes, at changes of state and at the end. One row a job, written with every write of its row of trace; with empty lists where the trace has no such line. All lists of a row have the same length and order, one value for each line; no list and no value is ever NULL';
     COMMENT ON COLUMN trace_usage.job_id IS 'As in trace and job_info';
     COMMENT ON COLUMN trace_usage.run_seconds IS 'Seconds of the clock since the job''s last run started, at each line: when the central services got the line, less when they noted the change to STARTED (the first line kept where they noted none). Never negative, never falls';
-    COMMENT ON COLUMN trace_usage.core_seconds IS 'CERN''s RUNTIME at each line: the time the job had run multiplied by the cores it was given, as trace.wallTime. trace.requestedCPUs is not always that number';
+    COMMENT ON COLUMN trace_usage.core_seconds IS 'CERN''s RUNTIME at each line: the time the job had run multiplied by the cores it was given, as trace.wallTime. trace.requestedCPUs is not always that number. The last lines can repeat the one before, as where a job failed: its agent had nothing newer then, and only run_seconds goes on';
     COMMENT ON COLUMN trace_usage.cpu_percent IS 'cpu_seconds in percent of core_seconds: of the job''s own cores, as a mean since the start; 100 when all were busy all the time, and can be above (CERN CPUUSAGE)';
     COMMENT ON COLUMN trace_usage.cpu_seconds IS 'CPU time used since the start, of all cores together, in seconds (CERN CPUTIME)';
     COMMENT ON COLUMN trace_usage.memory_percent IS 'Memory used, in percent of the machine''s (CERN MEMUSAGE)';
