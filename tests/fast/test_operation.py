@@ -174,6 +174,56 @@ def test_status_fails_when_something_is_not_well(tmp_path, trouble, says):
     assert result.returncode == 2 and "NOT WELL" in result.stdout and says in result.stdout, result.stdout + result.stderr
 
 
+def with_an_allowance(tmp_path, allowed, ceiling, left) -> Cluster:
+    """200 in a second and 60 on average: with the allowance used up it asks 50."""
+    cluster = Cluster(tmp_path)
+    page = PAGE.format(allowed=allowed, trace=300).replace("limit_requests_per_second 120", "limit_requests_per_second 200")
+    (tmp_path / "page").write_text(
+        f"{page}job_details_mean_limit_requests_per_second 60\njob_details_ceiling_requests_per_second {ceiling}\njob_details_allowance_requests {left}\n"
+    )
+    return cluster
+
+
+def test_status_does_not_take_a_spent_allowance_for_a_slow_down(tmp_path):
+    result = with_an_allowance(tmp_path, allowed=50, ceiling=50, left=0).make("status", *HERE)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "may ask 50 times a second of at most 200" in result.stdout and "on average over a day at most 60: 0 left" in result.stdout, result.stdout
+
+
+def test_status_sees_a_slow_down_below_what_a_spent_allowance_leaves(tmp_path):
+    result = with_an_allowance(tmp_path, allowed=20, ceiling=50, left=0).make("status", *HERE)
+    assert result.returncode == 2 and "less than half its speed" in result.stdout, result.stdout + result.stderr
+
+
+def test_status_says_why_nothing_is_asked_when_what_is_left_cannot_be_written(tmp_path):
+    cluster = with_an_allowance(tmp_path, allowed=0, ceiling=200, left=5000)
+    page = tmp_path / "page"
+    page.write_text(page.read_text() + "job_details_allowance_unwritable 1\n")
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 2 and "cannot write down what is left of its allowance" in result.stdout, result.stdout + result.stderr
+    assert "less than half its speed" not in result.stdout, "one reason, the right one"
+
+
+def test_status_says_nothing_of_an_allowance_with_a_mean_of_0(tmp_path):
+    cluster = with_an_allowance(tmp_path, allowed=0, ceiling=0, left="NaN")
+    page = tmp_path / "page"
+    page.write_text(page.read_text().replace("mean_limit_requests_per_second 60", "mean_limit_requests_per_second 0"))
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 0 and "on average over a day" not in result.stdout, result.stdout + result.stderr
+
+
+def test_status_takes_a_quiet_hour_after_a_slow_one_for_what_it_is(tmp_path):
+    """Half speed or less and nothing to ask: only answers make it faster again, and there are none. As the alert."""
+    cluster = Cluster(tmp_path)
+    page = tmp_path / "page"
+    page.write_text(re.sub(r"(job_details_jobs_waiting\{[^}]*\}) \d+", r"\1 0", PAGE.format(allowed=30.0, trace=0)))
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 0 and "All is well." in result.stdout, result.stdout + result.stderr
+    page.write_text(page.read_text().replace('jobs_waiting{kind="trace",backlog="true"} 0', 'jobs_waiting{kind="trace",backlog="true"} 1'))
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 2 and "less than half its speed" in result.stdout, "one job that waits is enough: " + result.stdout
+
+
 def test_status_does_not_take_a_missing_number_for_a_good_one(tmp_path):
     lines = PAGE.format(allowed=120, trace=300).splitlines()
     for missing in lines:

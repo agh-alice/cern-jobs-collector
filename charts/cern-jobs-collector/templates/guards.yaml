@@ -1,6 +1,7 @@
 {{- /*
 Renders nothing. Fails, before anything reaches a cluster, rather than let two programs ask CERN for the same jobs, or
-nobody ask at all. values.schema.json refuses limits above what CERN has been told, and so does the program.
+nobody ask at all, or a mean over a day be above the most in a second. values.schema.json refuses limits above what CERN has
+been told, and so does the program.
 
 MLClient and the new collector may both be on: they only listen, and run side by side until the new one has shown that it
 misses nothing. Only MLClient counts here: the new one writes a table of its own, job_status_changes, and not job_info,
@@ -8,7 +9,12 @@ from which the fetcher takes its work. That changes once the new one writes job_
 (docs/decisions/0004-replace-the-inherited-collector.md).
 */}}
 {{- $f := .Values.fetcher }}
-{{- $asks := and $f.enabled (gt (float64 $f.maxRequestsPerSecond) 0.0) (gt (int $f.maxConnections) 0) }}
+{{- $meanOfNone := and (hasKey $f "meanRequestsPerSecond") (eq (float64 $f.meanRequestsPerSecond) 0.0) }}
+{{- $asks := and $f.enabled (gt (float64 $f.maxRequestsPerSecond) 0.0) (gt (int $f.maxConnections) 0) (not $meanOfNone) }}
+{{- /* Not with a most of 0: the way back, and nobody asking, must not stumble over a mean that is left in the values. */}}
+{{- if and (hasKey $f "meanRequestsPerSecond") (gt (float64 $f.maxRequestsPerSecond) 0.0) (gt (float64 $f.meanRequestsPerSecond) (float64 $f.maxRequestsPerSecond)) }}
+{{- fail "fetcher.meanRequestsPerSecond is above fetcher.maxRequestsPerSecond: the mean over a day cannot be more than the most in a second" }}
+{{- end }}
 {{- if and $asks .Values.mlclient.detailLoops }}
 {{- fail "the fetcher has limits above 0 and MLClient's own loops are on (mlclient.detailLoops): both would ask CERN for the same jobs" }}
 {{- end }}

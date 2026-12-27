@@ -78,12 +78,38 @@ release:** without the columns the fetcher writes nothing.
 
 ## 2. The limits
 
-`fetcher.maxRequestsPerSecond` and `fetcher.maxConnections` in the chart's values, for
-all connections together. Opening a connection counts as a request. 0 in either: it asks nothing.
+In the chart's values, for all connections together. Opening a connection counts as a request. 0 in any of them: it asks
+nothing.
+
+| Setting | At most | |
+|---|---|---|
+| `fetcher.maxRequestsPerSecond` | 200 | in a second |
+| `fetcher.meanRequestsPerSecond` | 120 | on average over a day. Unset: 120, or the most in a second if that is less |
+| `fetcher.maxConnections` | 8 | at CERN's 48 ms they reach some 165 requests a second |
+
+CERN has been told of 120 requests a second and 8 connections. We read the 120 as a mean over a day
+([decision 8](../decisions/0008-the-limit-is-a-mean.md)).
 
 - A request is sent while holding a lock, and the next one waits its turn, so there are no bursts.
-- It starts at a quarter of the limit. It halves its speed when answers take three times as long as usual
-  or more than 1% fail, down to 1/64, and goes back up by half every 30 seconds.
+- **What goes out above the mean comes from an allowance**, where the most in a second is above the mean. It begins full,
+  what is not asked fills it again, and in any 24 hours no more leave than the mean allows. It holds six hours of the
+  difference, at most four hours of the mean; with 200 and 120 that is 1,728,000 requests, filled with 100 a second.
+  **When it is empty, what fills it is the speed**: 100, and no longer 120. A full one lasts 5 to 7 hours of the fastest
+  peak; from empty it takes 4.8 hours without a request to fill.
+- What is left is written into `/run/fetcher/allowance` once a minute, less the most that can go out until the next time.
+  So a crash gives nothing back, and costs up to a minute of the most (12,000 requests at 200). Time is counted from the
+  start of the machine (`/proc/uptime`), which nobody sets and which goes on while the machine is suspended.
+  **Only no file at all means full.** A file that cannot be read, is broken or is from later than now means that nothing
+  is saved up.
+- While it cannot be written, nothing is asked, and `/healthz` fails after ten minutes: the kubelet starts the container
+  again, which empties the directory but for this file.
+- **A new pod begins with a full allowance**: a release, a change of values, `make fetcher-restart`, a drained node, and a
+  restart of the node, because the directory is in memory. Each can add up to a whole allowance to that day. So do not
+  replace the pod over and over.
+- It starts at a quarter of what the two limits leave: the most in a second, or what fills the allowance while that is
+  empty. It halves its speed when answers take three times as long as usual or more than 1% fail, down to 1/64 of what the
+  limits leave, and goes back up by half every 30 seconds. It halves what it really asks: with the allowance empty, half
+  of what fills it.
 - An answer has a minute, a new connection 20 seconds, 3 of them to reach the server; until it has, nobody else asks.
   Then it hangs up.
 - After a connection that failed, or never brought an answer, the next is opened after 1, 2, 4 ... seconds, up
@@ -98,8 +124,10 @@ all connections together. Opening a connection counts as a request. 0 in either:
   one replica with `Recreate`, and Kubernetes replaces the pod of a node it cannot reach after 300 seconds. This is from documentation
   and settings; nobody has cut off a primary to see it. **So never run two replicas, and after losing a node do not delete the
   fetcher's pod by force in the first three minutes.**
-- More than 120 requests a second or 8 connections, the most CERN has been told of, are refused twice: by
-  `values.schema.json` and by the program. Limits above 0 while MLClient's own loops are on do not render.
+- More than 200 requests a second, a mean above 120 or more than 8 connections are refused twice: by
+  `values.schema.json` and by the program. So is a mean above 0 and below 1 (by the program only where the most in a
+  second is above it). A mean above the most in a second does not render (the program itself would only save nothing up).
+  Limits above 0 while MLClient's own loops are on do not render.
 
 ## 3. Stop it
 
@@ -135,13 +163,19 @@ in them until the retention deletes them, and every flag that is set changes an 
 | 2. In place of MLClient's loops, with no more than they ask | 15 and 1, the chart's default; `mlclient.detailLoops: false` | answers as fast as on the first day, under 1% failed; `make verify` finds `status` and submit time above 95%, and no submit time that cannot be |
 | 3 | 25 and 2 | the same, and `job_details_allowed_requests_per_second` stays at the limit |
 | 4 | 50 and 4 | the same; the backlog of the last day shrinks; `make verify` is content |
-| 5 | 120 and 8, the most the program allows | |
+| 5 | 120 and 8, the most on average | the same for some days |
+| 6. Peaks | 150 and 8; `meanRequestsPerSecond` stays unset, so 120 | for some days, also in the busiest hours: answers as fast, under 1% failed, and `job_details_allowance_requests` comes back up every day |
+| 7 | 200 and 8, the most the program allows | |
 
 **If answers get slower or fail with a higher limit, go back one step**, also when the brake has already slowed down by
 itself: then CERN has shown what it can take.
 
-A job needs two requests, so a limit of 120 is enough for 57 new jobs a second, and 15 for 7. When more come, traces go first and
-JDLs fall behind, the backlog grows, and `JobDetailsLate` fires.
+**Back from the peaks:** `fetcher.maxRequestsPerSecond: 120`, or less, and no `meanRequestsPerSecond` above it. Then there is
+no allowance, and it behaves as before there was one. To lower only the mean, set `fetcher.meanRequestsPerSecond`. Either is
+a change of values, so a new pod: with a lower mean and peaks left on, that pod begins with a full allowance.
+
+A job needs two requests, so 120 a second without peaks is enough for 57 new jobs a second, and 15 for 7. When more come,
+traces go first and JDLs fall behind, the backlog grows, and `JobDetailsLate` fires.
 
 Step 2 restarts MLClient. Its log then says `the collector's own three loops are switched off`. How: each loop has a thread of its
 own, and `CollectorWithoutLoops` gives that thread a task that never ends before it starts MLClient. **It still opens one
@@ -177,7 +211,11 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `jobs_later{kind, backlog}` | jobs that lack something and are not due yet: they still run, or the last answer was of no use. No sign of trouble |
 | `jobs_given_up{kind}` | not asked about any more, until the next restart. Some 100 always: a machine at CERN reports made-up jobs with the numbers 3456789000 to 3456789099 |
 | `oldest_unasked_seconds{kind, backlog}` | the longest any job has waited for its first question: about its JDL since it was first seen, about its status since its last report, about its trace since CERN has said that it has ended |
-| `limit_requests_per_second`, `allowed_requests_per_second` | the limit, and what the brake allows now |
+| `limit_requests_per_second`, `mean_limit_requests_per_second` | the limits: the most in a second, and on average over a day |
+| `allowed_requests_per_second` | what the brake allows now, an empty allowance included |
+| `ceiling_requests_per_second` | what the two limits leave, however well CERN answers: the most in a second, or what fills the allowance while that is used up |
+| `allowance_requests` | what may still go out above the mean; `NaN` where the most in a second is not above the mean |
+| `allowance_unwritable` | 1 while what is left cannot be written down, and so nothing is asked |
 | `answers_unwritten` | at 500 the database is too slow or away, and the questions wait for it |
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
 | `traces_read_again_total{result}` | jobs that had a trace and were asked about once more. `replaced`: the row is now of a later run. `the_same`: the answer was not later than the row: the report was only late, or we asked before CERN's log had the new run. `gone`: nothing that could take the row's place, the old one stays |
@@ -191,8 +229,9 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | Alert | Means |
 |---|---|
 | `JobDetailsLate` | jobs wait for more than 20 minutes for a first question that is due: more arrive or end than the limit allows; twice the number of new jobs a second is needed. Jobs that still run do not count |
+| `JobDetailsAllowanceSpent` | for two hours more than 1,000 jobs have waited with the allowance used up (`ceiling_requests_per_second` below the limit): we cannot keep up within what is allowed. After an outage it goes away by itself; else the need is above what fills the allowance |
 | `JobDetailsLooksFail` | the fetcher cannot read the database, or not one of its three queries, and does not see new jobs. Its log names the query. A measurement of completeness that fails is counted here, too |
-| `JobDetailsSlowedDown` | half an hour at less than half speed: CERN is slow or failing, or somebody has stopped it, or the database is away |
+| `JobDetailsSlowedDown` | half an hour at less than half of `ceiling_requests_per_second`, while jobs wait: CERN is slow or failing, or somebody has stopped it, or the database is away, or the allowance cannot be written. An empty allowance alone does not fire it, nor a quiet hour after a slow one |
 | `JobDetailsWithoutStatus` | CERN's lists lack more than a sixth of our jobs. If nearly all: `GetPS` does not work for us, go back to MLClient's loops |
 | `JobDetailsStatusFails` | most questions about the status (`GetPS`) fail. Jobs get JDL and trace, but no status, and nothing else shows it. The log says why; if our library cannot read the answers any more, go back |
 | `JobDetailsGivenUp` | CERN answers, but without what was asked for, for more than 5% of the jobs |
@@ -205,7 +244,8 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 |---|---|
 | connections break, answers fail or are slow | slower at once, then back by itself; the jobs concerned are asked about again |
 | CERN is away | one attempt every 5 minutes at most; afterwards the newest jobs first |
-| the program or its node dies | the next one starts with what the database says is missing |
+| the program or its node dies | the next one starts with what the database says is missing. In the same pod it has no more of the allowance than the one before; a new pod has a full one |
+| the allowance cannot be written (the directory, which the traces share, is full) | nothing is asked until it can be; the log and `make status` say so; after ten minutes the kubelet starts the container again, which empties the directory but for the allowance |
 | the database fails over | no requests until 20 seconds after it is back; answers not yet written are dropped and asked for again, like what the new primary has lost |
 | one of its threads hangs | after ten minutes the kubelet restarts it (`/healthz`). Not because CERN or the database is away |
 | one of its looks at the database fails | the others go on; the log and `looks_failed_total` say so |
@@ -266,7 +306,7 @@ make verify NAMESPACE=datalake-orchestration CONTEXT=...
 | 2. In place of MLClient's loops, with no more than they ask | `mlclient.detailLoops: false`, 15 requests a second, 1 connection | answers as fast as on the first day (below), under 1% failed; of the first query of `make verify` `status` and `submitted` above 95, and the second one finds no difference |
 | 3 | 25 and 2 | the same, and `job_details_allowed_requests_per_second` stays at the limit |
 | 4 | 50 and 4 | the same; the backlog of the last day shrinks; of the first query of `make verify` `jdl`, `status`, `submitted` and `trace_of_ended` above 95 |
-| 5 | 120 and 8, the most the program allows | the retention fits `landing`: at 40 jobs a second with all details, 14 days do not (`docs/capacity/`) |
+| 5 | 120 and 8, the most the program allowed then | the retention fits `landing`: at 40 jobs a second with all details, 14 days do not (`docs/capacity/`) |
 
 What was measured on 2026-12-23. The owner decided to go up without waiting for CERN's answer, and without a day at every
 stage; stage 3 was left out.

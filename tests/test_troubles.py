@@ -23,7 +23,7 @@ def complete(landing) -> int:
     return landing.rows("SELECT count(*) FROM job_info WHERE jdl_set AND trace_set AND status IS NOT NULL")[0][0]
 
 
-@pytest.mark.parametrize("rate, connections", [("500 ", 4), ("121", 4), ("1e2", 4), ("-1", 4), ("50d", 4), ("50", "20 "), ("50", 9), ("50", 2.5)])
+@pytest.mark.parametrize("rate, connections", [("500 ", 4), ("201", 4), ("1e2", 4), ("-1", 4), ("50d", 4), ("50", "20 "), ("50", 9), ("50", 2.5)])
 def test_a_limit_above_what_cern_was_told_or_not_a_plain_number_stops_it(image, key, landing, some_jobs, tmp_path, rate, connections):
     """The chart checks, too, but reads some texts as 0 that Java reads as a number: "500 " passed it once."""
     stub = rig.Stub(image, key, some_jobs, tmp_path)

@@ -209,7 +209,7 @@ class Stub:
 
 
 class Fetcher:
-    def __init__(self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None):
+    def __init__(self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None, mean=None):
         self.state = work / f"{name}-state"
         self.state.mkdir(exist_ok=True)
         self.metrics_port = free_port()
@@ -220,6 +220,8 @@ class Fetcher:
             "POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": str((road or landing.server).port), "POSTGRES_DB": landing.name,
             "POSTGRES_USER": "mon_user", "POSTGRES_PASSWORD": "unused", **key.env,
         }  # fmt: skip
+        if mean is not None:
+            env["MEAN_REQUESTS_PER_SECOND"] = str(mean)
         options = ["-Xmx1g", f"-Dfetcher.faster={faster}", f"-Djava.io.tmpdir={self.state}", *key.options, *options]
         with self.log.open("a") as log:
             self.process = image.java("Fetcher", options=options, first=first or image.guard, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)

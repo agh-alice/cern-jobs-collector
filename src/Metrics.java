@@ -121,7 +121,11 @@ final class Metrics {
         for (Kind kind : new Kind[] {Kind.TRACE, Kind.JDL}) {
             sample(s, "jobs_given_up", "{kind=\"" + kind.label + "\"}", jobs(kind, false, Work.GIVEN_UP)[0] + jobs(kind, true, Work.GIVEN_UP)[0]);
         }
-        one(s, "limit_requests_per_second", "gauge", "The limit", brake.limit());
+        one(s, "limit_requests_per_second", "gauge", "The limit: the most in a second", brake.limit());
+        one(s, "mean_limit_requests_per_second", "gauge", "The most on average over a day", brake.mean());
+        one(s, "ceiling_requests_per_second", "gauge", "The most a second by both limits now: the first, or what fills the allowance when it is used up", brake.ceiling());
+        one(s, "allowance_requests", "gauge", "Requests that may still go out above the mean; NaN where the first limit is not above it", brake.allowance());
+        one(s, "allowance_unwritable", "gauge", "1 while what is left of the allowance cannot be written down, and so nothing is asked", brake.unwritable() ? 1 : 0);
         one(s, "allowed_requests_per_second", "gauge", "What the brake allows now", brake.inForce());
         one(s, "connections", "gauge", "Open connections to CERN", Jalien.open());
         one(s, "answers_unwritten", "gauge", "Answers waiting for the database", unwritten);

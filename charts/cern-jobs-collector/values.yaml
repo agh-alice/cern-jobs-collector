@@ -129,12 +129,17 @@ collector:
 fetcher:
   enabled: true
   fullnameOverride: ""
-  # maxRequestsPerSecond, for all connections together; opening one counts as a request. It starts where mlclient's own
-  # loops were: go up in steps, each decided by what the one before has shown (docs/operations/job-details-fetcher.md).
-  # A job needs two requests. 0 here or below: it looks at the database and asks CERN nothing. Never more than 120 and 8,
-  # the most CERN has been told of: the schema and the program refuse it.
+  # maxRequestsPerSecond, the most in a second, for all connections together; opening one counts as a request. It starts
+  # where mlclient's own loops were: go up in steps, each decided by what the one before has shown
+  # (docs/operations/job-details-fetcher.md). A job needs two requests. 0 here or below: it looks at the database and asks
+  # CERN nothing. Never more than 200 and 8: the schema and the program refuse it. CERN has been told of 120 and 8, and we
+  # read the 120 as the mean over a day, below.
   maxRequestsPerSecond: 15
   maxConnections: 1
+  # meanRequestsPerSecond, the most on average over a day: 0, or 1 to 120, and not above maxRequestsPerSecond. Unset, as it is
+  # here: 120, or maxRequestsPerSecond if that is less. Where the most in a second is above it, what is not asked is saved
+  # up for the peaks (docs/decisions/0008-the-limit-is-a-mean.md).
+  # meanRequestsPerSecond: 120
   # nobodyAsks: only if CERN wants us to stop altogether. It allows mlclient's loops to be off while the fetcher asks
   # nothing. Job details are lost after a day of that.
   nobodyAsks: false

@@ -4,7 +4,7 @@
 
 **The collector** subscribes to MonALISA, which pushes the measurements of running jobs. From each it takes the job's number and site and writes one row per job into `job_info`; every later event only moves `last_update`. That is how we learn that a job exists.
 
-**The job details fetcher** looks into the database every 5 seconds for jobs that lack something, and asks JAliEn for it: the description as soon as a job appears, the status once it has been silent for 5 minutes, the trace once it has ended.
+**The job details fetcher** looks into the database every 5 seconds for jobs that lack something, and asks JAliEn for it: the description as soon as a job appears, the status once it has been silent for 5 minutes, the trace once it has ended. It asks at most 200 times a second, and 120 a second on average over a day ([decision 8](decisions/0008-the-limit-is-a-mean.md)).
 
 They share nothing but the database. Either can be stopped, restarted or replaced without the other.
 
