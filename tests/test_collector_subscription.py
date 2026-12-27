@@ -24,6 +24,13 @@ def test_collector_settings_leave_the_times_alone_and_subscribe_no_filter(image,
     assert process.returncode == 0
 
 
+def test_collector_settings_limit_what_the_library_keeps_in_memory(image, tmp_path):
+    # else it is worked out from the heap, all of which it may fill: 5.5 million values in operation
+    process = image.java("CollectorLibrary", tmp_path, stdout=subprocess.PIPE, text=True)
+    said, _ = process.communicate(timeout=60)
+    assert "values in memory: 65536" in said.splitlines(), said
+
+
 def subscribed(image, tmp_path, *settings) -> tuple[list[list[str]], list[str]]:
     """The predicates as the library reads them from the settings, and what of the users' cluster would pass them."""
     process = image.java("CollectorLibrary", tmp_path, *settings, stdout=subprocess.PIPE, text=True)

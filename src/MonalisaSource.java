@@ -72,6 +72,9 @@ final class MonalisaSource implements Source {
                 "lia.Monitor.JiniClient.Store.filters=,",
                 // nothing is stored but what we store
                 "lia.Monitor.memory_store_only=true",
+                // It keeps every value it hears, for charts that nobody draws here: without a limit until five sixths of the heap
+                // are full, where the changes wait while the database is away. In thousands of values, some 200 bytes each.
+                "lia.Monitor.Store.MemoryBufferSize=64",
                 "lia.Monitor.JStore.disable_internal_results_logger=true"), StandardCharsets.UTF_8);
         System.setProperty("lia.Monitor.ConfigURL", file.toAbsolutePath().toUri().toString());
         // What the command line may leave out. The library may write beside its user's home: the only place is STATE_DIR.
