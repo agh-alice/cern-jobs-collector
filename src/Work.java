@@ -286,8 +286,8 @@ final class Work {
 
     /**
      * Its status is written. If it has ended, the trace is next. If not, its status is asked for again after 1, 2, 4 minutes
-     * and so on, then every hour; if it is only checked, see Missing. But the look for jobs without a trace does not name one
-     * that was seen to run for an hour (Fetcher), so that it is forgotten here, and comes back as new.
+     * and so on, then every hour; if it is only checked, see Missing. But the look for jobs without a trace may leave out one
+     * that was seen to run (Fetcher): it is then forgotten here, and comes back as new.
      */
     synchronized void status(Job job, boolean ended, boolean done) {
         if (ended && job.wantsTrace) {

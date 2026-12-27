@@ -50,8 +50,8 @@ final class Rows {
             + Arrays.stream(TRACE_COLUMNS.split(", ")).skip(1).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
             + " WHERE t.lastStatusChangeTimestamp IS NULL OR t.lastStatusChangeTimestamp < excluded.lastStatusChangeTimestamp";
     /**
-     * Leaves rows alone that say so already: the nightly reads every row that was written. Those of jobs that have not ended
-     * are written each time, as when one was last seen to run says when to ask again (Fetcher). No submit time (null here, 0 or
+     * Leaves rows alone that say so already: the nightly reads every row that was written. Those of the new collector's jobs
+     * that have not ended are written each time, as when one was last seen to run says when to ask again (Fetcher). No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.
      * The last parameter is when the question was sent: an answer to an earlier one replaces nothing.
      */
@@ -59,7 +59,7 @@ final class Rows {
             + "status_read_at = v.sent FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[]) v (job_id, status, received, sent) "
             + "WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' AND (j.status_read_at IS NULL OR j.status_read_at < v.sent) "
             + "AND ((j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0)) "
-            + "OR v.status NOT IN (" + FINAL + "))";
+            + "OR j.site IS NULL AND v.status NOT IN (" + FINAL + "))";
 
     /**
      * What the image's parser never finds: it throws the [trace ] lines away before it looks for the TTL, and looks for the

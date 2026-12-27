@@ -21,11 +21,12 @@ connection, and go up in steps, each decided by what the one before has shown (s
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
 - Jobs that have just ended come first, then new ones, then the backlog; the newest first.
-- **A job that was seen to run is asked about again after an hour.** Seen to run: its status was read after its last
-  report (`status_read_at` later than `last_update`), less than an hour ago, and was not final. MLClient reports a running
-  job every two minutes; the new collector hears only of changes of status, so there every running job is silent, and its
-  end is a change. So only an end that was never told waits for the hourly question
-  ([decision 10](../decisions/0010-the-new-collector-writes-job-info.md)). With MLClient this is the silent jobs that still run.
+- **A job of the new collector's that was seen to run is asked about again after an hour.** Seen to run: its status was
+  read after its last report (`status_read_at` later than `last_update`), less than an hour ago, and was not final. The new
+  collector hears only of changes of status, so there every running job is silent, and its end is a change: only an end that
+  was never told waits for the hourly question ([decision 10](../decisions/0010-the-new-collector-writes-job-info.md)). Its
+  rows are those without a `site`. MLClient's rows are asked about after 1, 2, 4 minutes and so on: MLClient reports a
+  running job every two minutes, and a silent one may end at any moment without another report.
 - **The database is the only work list.** It is read again every 5 seconds, so a restart or a failover
   loses nothing. A row and its flag are written together or not at all.
 - No connection to CERN waits for the database: one thread writes whatever has arrived, in one statement.
@@ -203,7 +204,7 @@ make metrics PART=fetcher NAMESPACE=... CONTEXT=...
 Ask the database, not the program: `make verify`. Of the jobs that fell silent in the last hour, nearly all should have everything.
 **Silent is not ended**: jobs can go on running for more than an hour after their last report (2026-12-23: a fifth of the silent
 ones, most of them of one batch). They have no trace, and only the last line, about those that ended, says whether traces are
-late. The query: [`scripts/sql/complete.sql`](../../scripts/sql/complete.sql).
+late. With the new collector in MLClient's place every running job is silent, so that the share that still runs is large. The query: [`scripts/sql/complete.sql`](../../scripts/sql/complete.sql).
 
 It also says which share of the DONE jobs of the last day have a trace that ended more than an hour before their last report
 ([`earlier-run.sql`](../../scripts/sql/earlier-run.sql)): traces of an earlier run, and reports that came very late. It does not

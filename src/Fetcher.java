@@ -35,7 +35,7 @@ final class Fetcher {
     private static final String LAST_DAY = "last_update > now() - '1 day'::interval";
     /** Running jobs mostly report every two minutes to MLClient; the new collector hears only when their status changes. */
     private static final double SILENT = 300;
-    /** So long a job that has been seen to run is left alone, unless it reports. */
+    /** So long a job that has been seen to run is left alone, where its end will be told. */
     private static final double RUNS_ON = 3600;
     /**
      * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them, of 1, has each detail. `make verify`
@@ -99,11 +99,13 @@ final class Fetcher {
     private final String longSilent = " AND last_update < now() - interval '" + Time.millis(SILENT) + " ms'";
     private final String silent = longSilent + " AND " + LAST_DAY;
     /**
-     * Its status, read after its last report and lately, was not a final one: it runs. With the new collector nothing tells
-     * that, and nothing has to, as the end is a change of status, which moves last_update. Only an end that is not told is left
-     * to find by asking. So such a job is not asked about again for an hour.
+     * It runs, and its end will be told: the status, read after the last report and lately, was not a final one, and the row
+     * has no site, so it is the new collector's (docs/decisions/0010). That one hears every change of status, so the end moves
+     * last_update; only an end that it does not hear is left to find by asking. So such a job is not asked about again for an
+     * hour. A row of MLClient's has a site and is asked about as ever: its reports stop when a job ends, and may have stopped
+     * long before.
      */
-    private final String seenRunning = "(status_read_at > last_update AND status_read_at > now() - interval '" + Time.millis(RUNS_ON)
+    private final String seenRunning = "(site IS NULL AND status_read_at > last_update AND status_read_at > now() - interval '" + Time.millis(RUNS_ON)
             + " ms' AND status NOT IN (" + Rows.FINAL + "))";
     private final String silentSince = "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info WHERE ";
     /** The first three have a partial index each, which the chart creates. */
