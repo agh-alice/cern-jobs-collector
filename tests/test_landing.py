@@ -61,6 +61,27 @@ def ours(before: list[tuple]) -> list[tuple]:
     return [(name, kind, not_null and name != "site") for name, kind, not_null in before] + ADDED
 
 
+def test_the_names_of_the_sites_are_added_where_missing_and_never_changed(server):
+    with server.database() as landing:
+        rig.psql(landing, rig.TABLES)
+        names = "SELECT trace_site, site FROM site_names ORDER BY 1"
+        all_names = landing.rows(names)
+        assert len(all_names) == 68 and ("ALICE::FZK::HTC", "FZK_HTC") in all_names
+        landing.execute("DELETE FROM site_names WHERE trace_site = 'ALICE::UiB::SLURM'")
+        landing.execute("UPDATE site_names SET site = 'by hand' WHERE trace_site = 'ALICE::FZK::HTC'")
+        # somebody who reads and changes it meanwhile keeps the step no longer than it takes
+        other = landing.connect()
+        other.autocommit = False
+        other.cursor().execute("UPDATE site_names SET site = site WHERE trace_site = 'ALICE::Bari::HTC'")
+        began = time.monotonic()
+        rig.psql(landing, rig.TABLES)
+        assert time.monotonic() - began < 2
+        other.rollback()
+        other.close()
+        assert landing.rows(names) == sorted({**dict(all_names), "ALICE::FZK::HTC": "by hand"}.items())
+        assert landing.rows("SELECT obj_description('site_names'::regclass) LIKE 'The site of each computing element%%'") == [(True,)]
+
+
 def holding(server, landing, name="the-nightly"):
     """Somebody who reads job_info in a transaction that stays open, as the nightly does."""
     reader = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user", application_name=name)
@@ -108,7 +129,7 @@ def test_the_tables_are_made_where_mlclient_never_was(server):
             columns = COLUMNS.replace("'job_info'", f"'{table}'")
             assert empty.rows(columns) == mlclients.rows(columns), table
         indexes = "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1"
-        assert set(empty.rows(indexes)) == set(mlclients.rows(indexes)) | {("mon_jdls_job_id_idx",)}
+        assert set(empty.rows(indexes)) == set(mlclients.rows(indexes)) | {("mon_jdls_job_id_idx",), ("site_names_pkey",)}
         # where the tables are there, the step takes no lock on them
         holder = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=empty.name, user="mon_user")
         holder.cursor().execute("LOCK TABLE job_info, mon_jdls, trace IN ACCESS EXCLUSIVE MODE")

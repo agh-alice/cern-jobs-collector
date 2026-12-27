@@ -48,8 +48,9 @@ def empty(server):
 
 @pytest.fixture()
 def landing(server):
-    """The collector's tables with our indexes."""
+    """The collector's tables, as the fetcher's first step leaves them."""
     with server.database() as db:
+        rig.psql(db, rig.TABLES)
         rig.psql(db, rig.INDEXES)
         yield db
 

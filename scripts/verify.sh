@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Whether the jobs are complete, by what is in the database. Fails if less than MINIMUM percent of those that fell silent in
 # the last hour have what they should have, or if a submit time cannot be right. It also says how many jobs the fetcher has
-# stopped asking about without an end.
+# stopped asking about without an end, and which computing elements have no site's name.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/cluster.sh"
@@ -31,6 +31,9 @@ IFS='|' read -r finished earlier <<<"$answer"
 echo "Of ${finished:-?} DONE jobs of the last day with a trace, ${earlier:--} % have one that ended more than an hour before their last report"
 gone=$(ask "$(dirname "$0")/sql/without-end.sql")
 echo "Jobs whose last report is 1 to 2 days old and that have no end, so that nobody asks about them any more: ${gone:-?}"
+unnamed=$(ask "$(dirname "$0")/sql/unnamed-sites.sql")
+echo "Jobs of the last day whose trace names a computing element that site_names does not have, so that job_info.site is NULL: $(awk -F'|' '{n += $2} END {print n + 0}' <<<"$unnamed")"
+awk -F'|' 'NF > 1 {printf "  %6d  %s\n", $2, $1}' <<<"$unnamed"
 wrong=$(ask "$(dirname "$0")/sql/submitted.sql")
 echo "Submit times that cannot be, in the last hour: ${wrong:-?}"
 [ "$wrong" = 0 ] || problem "${wrong:-?} jobs were submitted after they started, or months before: has CERN changed the unit?"

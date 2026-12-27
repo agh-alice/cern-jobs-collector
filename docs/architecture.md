@@ -72,6 +72,7 @@ flowchart LR
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
 | `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
+| `site_names` | the site of one computing element, as MonALISA names it: what the fetcher makes `job_info.site` of ([decision 10](decisions/0010-the-new-collector-writes-job-info.md)) | the fetcher's first step; a person, for a new element |
 | `job_counts` | CERN's counts of jobs at one time and site, or of all jobs: `at`, `site`, running, waiting, ..., and how many entered each state. Never deleted. Its columns are documented in the database | new collector |
 
 The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of each job, for some hours).

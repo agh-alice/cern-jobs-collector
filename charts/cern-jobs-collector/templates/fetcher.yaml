@@ -3,8 +3,8 @@ The job details fetcher (source in src/, docs/operations/job-details-fetcher.md)
 and trace of the jobs that have been recorded, over several connections, and writes the rows MLClient's own loops would
 write. With limits of 0 it only looks at the database. What must not be combined: guards.yaml.
 
-Before it starts, psql makes what it needs in the database: the tables, where MLClient has not (files/job-tables.sql), and
-its indexes and columns (files/job-details-indexes.sql).
+Before it starts, psql makes what it needs in the database: the tables, where MLClient has not, and the names of the sites
+(files/job-tables.sql), and its indexes and columns (files/job-details-indexes.sql).
 
 One pod: the limit is per program. Recreate ends the old one first. Should there be two all the same, a lease in the
 program lets only one of them ask (src/Fetcher.java, hold).

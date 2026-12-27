@@ -13,6 +13,7 @@ def rate(image, key, server, tmp_path, name, write_takes: float, limit, connecti
     jobs = world.make(4000, time.time() - 3600, 2, (10, 20), troubles={})
     stub = rig.Stub(image, key, jobs, tmp_path, f"stub-{name}")
     with server.database() as landing:
+        rig.psql(landing, rig.TABLES)
         rig.psql(landing, rig.INDEXES)
         landing.execute("INSERT INTO job_info (job_id, site, last_update) SELECT unnest(%s), 'Made-Up', now() - interval '20 min'", ([j.id for j in jobs],))
         road = rig.SlowRoad(server, write_takes)

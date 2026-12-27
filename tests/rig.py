@@ -277,13 +277,22 @@ def but_for_what_we_read(ours: tuple, theirs: tuple) -> tuple:
     return (*theirs[:6], ours[6], *theirs[7:9], ours[9], *theirs[10:])
 
 
+#: the computing element of world.make's traces, and the name a test gives its site in site_names
+MADE_UP = ("ALICE::Made-Up::ARC", "Made-Up-By-Name")
+
+
+def name_the_made_up_element(landing) -> None:
+    landing.execute("INSERT INTO site_names (trace_site, site) VALUES (%s, %s)", MADE_UP)
+
+
 def but_for_the_site(ours: dict[str, dict[int, tuple]], theirs: dict[str, dict[int, tuple]], job: int, before: str | None = "Made-Up") -> tuple:
-    """The collector's row of job_info, as `rows` gives it, with our site. That differs on purpose: ours is of the job's last
-    run, as its trace names it (src/Rows.java); the test gave the collector's row its site. Where our trace names none, ours
-    keeps what was there `before` the fetcher: what whoever recorded the job put into it."""
+    """The collector's row of job_info, as `rows` gives it, with our site. That differs on purpose: ours is the site of the
+    job's last run, by the name that site_names has for the element of its trace (src/Rows.java), NULL for one without a
+    name; the test gave the collector's row its site. Where our trace names none, ours keeps what was there `before` the
+    fetcher: what whoever recorded the job put into it."""
     traced = ours["trace"].get(job)
-    named = traced[15] if traced else None
-    site = named.rsplit("::", 1)[-1] if named else before
+    element = traced[15] if traced else None
+    site = dict([MADE_UP]).get(element) if element else before
     return (*theirs["job_info"][job][:4], site)
 
 

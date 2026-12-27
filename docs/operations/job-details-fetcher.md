@@ -16,7 +16,7 @@ connection, and go up in steps, each decided by what the one before has shown (s
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
 | a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. A job of the new collector's (no `site`) is left alone for an hour instead, unless it reports |
-| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run |
+| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)) |
 | it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
@@ -39,8 +39,8 @@ connection, and go up in steps, each decided by what the one before has shown (s
   then the job is given up; or, if it was about its status, goes on to its trace. While CERN answers nobody, tries do
   not count, and the next comes after 80 seconds, and later up to 10 minutes. A restart forgets who was given up. If one job spoils the answer about the status of 500, the others are
   asked about again at once, in parts, and that does not count either.
-- `job_info.site` is the site of the job's last run, as its trace names it, without what stands before the last `::`
-  (`ALICE::CERN::CERN-MIRAGE` gives `CERN-MIRAGE`); MLClient puts in the site of the first report.
+- `job_info.site` is the site of the job's last run, [by the name MonALISA gives it](#the-site-of-a-job); MLClient puts in
+  the site of the first report.
 - Rows are MLClient's to the last character, backslashes included: `tests/test_rows.py`
   compares them with what MLClient's own code writes. But for `site`, two columns of `trace` differ on purpose: MLClient leaves `requestedTTL`
   and `masterJobID` at -1, and they are read from the log here, from whole lines in CERN's words, the first of each, as any
@@ -79,7 +79,27 @@ memory and host. It shows by the job's reports.
   late, the row stays. This writes rows of jobs older than a day: if the database fails over or is restored before the next
   nightly has read them, run that one with `INGEST_REREAD_SINCE` six days back.
 
-Before the fetcher starts, the container `indexes` makes the three tables where MLClient never was
+### The site of a job
+
+A trace names the computing element a job ran on, `trace.site`: `ALICE::FZK::HTC`. `job_info.site` has the site, as
+MonALISA names it: `FZK_HTC`. No rule gets one from the other, so the fetcher looks it up in the table `site_names`
+(`trace_site`, `site`) when it writes the trace. An element that is not there gives a NULL `site`; a trace that names none
+leaves `site` as it is. Rows written before 2026-12-27's release have the site of the job's first run, from MLClient.
+
+**A new element** shows in `make verify`, which names those that the traces of the last day had and the table has not. To
+give it its name, which is the one MonALISA's pages and `job_counts.site` use:
+
+1. Add the pair to [`files/job-tables.sql`](../../charts/cern-jobs-collector/files/job-tables.sql) and release. At every
+   start of the fetcher the missing pairs are inserted; none that is there is changed.
+2. To have it before the next release, insert it in the database, as the owner of the tables:
+   `INSERT INTO site_names (trace_site, site) VALUES ('ALICE::...', '...');`
+   A pair that was wrong is corrected with an `UPDATE` of its row, which no start undoes.
+3. Jobs whose trace was read meanwhile have a NULL `site` until it is filled in:
+   `UPDATE job_info j SET site = n.site FROM trace t, site_names n WHERE t.job_id = j.job_id AND n.trace_site = t.site AND j.site IS NULL;`
+
+### Before it starts
+
+The container `indexes` makes the tables where MLClient never was, and the names of the sites
 (`files/job-tables.sql`), and then adds the two columns, lets `job_info.site` be NULL and makes its indexes
 (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole table, and everybody queues behind it while it waits, so
 it waits 2 seconds, at most five times, 10 seconds apart. Held for good, the container fails and says who holds the table

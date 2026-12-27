@@ -163,6 +163,7 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     begin = time.time() + 6
     jobs = world.make(PER_SECOND * SECONDS, begin, PER_SECOND, (20, 60), again_after=20)
     stub = rig.Stub(image, key, jobs, tmp_path)
+    rig.name_the_made_up_element(landing)
     collector = Collector(landing, jobs) if recorded_by == "mlclient" else Stream(image, landing, tmp_path, jobs)
     watch = Watch(landing)
     road = rig.SlowRoad(server, WRITE)
@@ -271,7 +272,7 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     for table in ours:
         for job in collectors[table].keys() & {j.id for j in recorded}:
             theirs = collectors[table][job]
-            if table == "job_info":  # the site is of the job's last run, from its trace
+            if table == "job_info":  # the site is of the job's last run, by the element that its trace names
                 theirs = rig.but_for_the_site(ours, collectors, job, "Made-Up" if recorded_by == "mlclient" else None)
             if table == "trace" and job in ours[table]:
                 theirs = rig.but_for_what_we_read(ours[table][job], theirs)  # two columns differ on purpose

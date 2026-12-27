@@ -173,7 +173,7 @@ final class Landing implements Closeable {
             columns.add(jobs);
             if (kind == Kind.TRACE) {
                 columns.add(rows.keySet().stream().map(job -> sent.get(job).toString()).toArray(String[]::new));
-                columns.add(rows.values().stream().map(Rows::site).toArray(String[]::new));
+                columns.add(rows.values().stream().map(Rows::element).toArray(String[]::new));
             }
             Object[][] full = rows.values().stream().filter(Objects::nonNull).toArray(Object[][]::new);
             if (full.length == 0) {

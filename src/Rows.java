@@ -29,11 +29,13 @@ final class Rows {
     static final String JDL_FLAGS = "UPDATE job_info SET jdl_set = true WHERE job_id = ANY(?) AND jdl_set IS FALSE";
     /**
      * A trace can be read again, so here the first three parameters are all the jobs and, for each, when the question was
-     * sent and the site that the trace names (see site): the flag, the note of that moment, unless a later question's answer
-     * is there already, and the site of the job's last run, where the trace says it.
+     * sent and the computing element that the trace names (see element): the flag, the note of that moment, unless a later
+     * question's answer is there already, and the site of the job's last run. That is the name of the element's site in
+     * site_names, and NULL for an element that has none there; where the trace names no element, site stays as it is.
      */
-    static final String TRACE_FLAGS = "UPDATE job_info j SET trace_set = true, trace_read_at = v.sent, site = coalesce(v.site, j.site) "
-            + "FROM unnest(?::bigint[], ?::timestamptz[], ?::text[]) v (job_id, sent, site) "
+    static final String TRACE_FLAGS = "UPDATE job_info j SET trace_set = true, trace_read_at = v.sent, "
+            + "site = CASE WHEN v.element <> '' THEN (SELECT n.site FROM site_names n WHERE n.trace_site = v.element) ELSE j.site END "
+            + "FROM unnest(?::bigint[], ?::timestamptz[], ?::text[]) v (job_id, sent, element) "
             + "WHERE j.job_id = v.job_id AND (j.trace_read_at IS NULL OR j.trace_read_at < v.sent)";
     static final String JDLS = "WITH flagged AS (" + JDL_FLAGS + " RETURNING job_id) INSERT INTO mon_jdls (job_id, LPMJobTypeID, full_jdl) "
             + "SELECT v.* FROM unnest(?::bigint[], ?::text[], ?::text[]) v (job_id, type, jdl) JOIN flagged USING (job_id)";
@@ -171,16 +173,9 @@ final class Rows {
         return new long[] {ttl, master};
     }
 
-    /**
-     * The site of a row of trace as job_info spells it, and MLClient did: what follows the last `::`, so CERN-MIRAGE of
-     * ALICE::CERN::CERN-MIRAGE. Null where there is no row, the row names no site, or job_info.site cannot take it.
-     */
-    static String site(Object[] row) {
-        String site = row == null ? null : (String) row[row.length - 2];
-        if (site == null) return null;
-        int colons = site.lastIndexOf("::");
-        String last = colons < 0 ? site : site.substring(colons + 2);
-        return last.isEmpty() || last.length() > 255 ? null : last;
+    /** Of a row of trace: the computing element that it names, trace.site; null without a row or a name. */
+    static String element(Object[] row) {
+        return row == null ? null : (String) row[row.length - 2];
     }
 
     /** Of a row of trace: whether the status has changed after the final state. Then a later run goes on. */

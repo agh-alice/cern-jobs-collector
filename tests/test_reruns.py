@@ -106,6 +106,22 @@ def test_a_job_that_has_run_again_gets_the_trace_of_its_last_run(image, key, lan
     fetcher.kill()
 
 
+def test_the_site_is_the_name_of_the_element_that_the_trace_names_and_no_guess(image, key, landing, tmp_path):
+    """In rows as MLClient makes them, with the site of the job's first report. A trace that names an element gives the name
+    of its site, and none where site_names has none; one that names no element leaves the row's site."""
+    now = int(time.time())
+    known, unnamed, silent = JOB, JOB + 1, JOB + 2
+    runs = {known: world.Run(end=now - 3600, site="ALICE::FZK::HTC"), unnamed: world.Run(end=now - 3600, site="ALICE::Nowhere::ARC")}
+    runs[silent] = world.Run(end=now - 3600, seen=False)
+    stub = rig.Stub(image, key, [world.ran(job, run) for job, run in runs.items()], tmp_path)
+    record(landing, *runs)  # with the site 'Made-Up'
+    fetcher = fetching(image, key, stub, landing, tmp_path)
+    rig.wait_for(lambda: all(trace(landing, job) for job in runs), 60)
+    assert [trace(landing, job)["site"] for job in runs] == ["ALICE::FZK::HTC", "ALICE::Nowhere::ARC", None]
+    assert dict(landing.rows("SELECT job_id, site FROM job_info")) == {known: "FZK_HTC", unnamed: None, silent: "Made-Up"}
+    fetcher.kill()
+
+
 def test_a_job_that_only_reported_late_costs_one_more_question(image, key, landing, tmp_path):
     stub = rig.Stub(image, key, [world.ran(JOB, world.Run(end=int(time.time()) - 3600))], tmp_path)
     record(landing, JOB)

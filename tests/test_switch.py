@@ -57,10 +57,12 @@ def both(image, key, stub, db, tmp_path) -> tuple[collector_rig.Collector, rig.F
 
 def test_jobs_from_their_first_change_to_their_trace_without_mlclient(image, key, switched, tmp_path):
     now = int(time.time())
-    first = world.Run(end=now - 7200, state="ERROR_E", host="first.example", site="ALICE::One::FIRST-SITE")
-    second = world.Run(end=now - 60, host="second.example", site="ALICE::CERN::CERN-SECOND")
+    # A trace names a computing element. Its site has the name that site_names gives it, which no rule would: a run on one
+    # that is not there leaves no site rather than a guess.
+    first = world.Run(end=now - 7200, state="ERROR_E", host="first.example", site="ALICE::UiB::SLURM")
+    second = world.Run(end=now - 60, host="second.example", site="ALICE::Nowhere::ARC")
     done = world.ran(DONE, world.Run(end=now - 60, site="ALICE::CERN::CERN-MIRAGE"))
-    short = world.ran(SHORT, world.Run(end=now - 10, wall=20, site="ALICE::Short::SHORT-SITE"))
+    short = world.ran(SHORT, world.Run(end=now - 10, wall=20, site="ALICE::FZK::HTC"))
     stub = rig.Stub(image, key, [done, world.ran(FAILED, first), short], tmp_path)
     collector, fetcher = both(image, key, stub, switched, tmp_path)
 
@@ -69,15 +71,15 @@ def test_jobs_from_their_first_change_to_their_trace_without_mlclient(image, key
     tell(collector, DONE, *STARTED, *ENDED)
     tell(collector, SHORT, (7, "wn1.example"), (10, "wn1.example"), (15, "wn1.example"))
     tell(collector, FAILED, *STARTED, (-3, "wn1.example"))
-    for job, status, site in ((DONE, "DONE", "CERN-MIRAGE"), (SHORT, "DONE", "SHORT-SITE"), (FAILED, "ERROR_E", "FIRST-SITE")):
+    for job, status, site in ((DONE, "DONE", "CERN-MIRAGE"), (SHORT, "DONE", "FZK_HTC"), (FAILED, "ERROR_E", "UiB_LHC")):
         rig.wait_for(lambda: row(switched, job) == (True, True, status, site), 30)
     assert traced(switched, DONE)["site"] == "ALICE::CERN::CERN-MIRAGE"
 
-    # It is started again, and ends well on another site.
+    # It is started again, and ends well on an element that has no name.
     stub.tell("job " + world.ran(FAILED, first, second).line())
     time.sleep(0.3)  # the stub reads it in a thread of its own
     tell(collector, FAILED, *STARTED, *ENDED)
-    rig.wait_for(lambda: row(switched, FAILED) == (True, True, "DONE", "CERN-SECOND"), 30)
+    rig.wait_for(lambda: row(switched, FAILED) == (True, True, "DONE", None), 30)
     assert traced(switched, FAILED)["host"] == "second.example"
 
     assert row(switched, NEVER) is None and not asked(stub, NEVER, "GetJDL") and not asked(stub, NEVER)
