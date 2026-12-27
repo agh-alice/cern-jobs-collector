@@ -49,10 +49,17 @@ def asked(stub, job: int, kind: str = "GetPS") -> list[float]:
     return [r.at for r in stub.requests() if job in r.jobs and r.kind == kind]
 
 
-def both(image, key, stub, db, tmp_path) -> tuple[collector_rig.Collector, rig.Fetcher]:
-    collector = collector_rig.Collector(image, db, tmp_path, env=ON, faster=FASTER)
+def fetching(image, key, stub, db, tmp_path, name="fetcher", options=()) -> rig.Fetcher:
+    """As the chart starts it where MLClient is off."""
+    return rig.Fetcher(image, key, stub.port, db, tmp_path, name, 120, 8, FASTER, options, running_ask=3600)
+
+
+def both(image, key, stub, db, tmp_path, zones=(None, None)) -> tuple[collector_rig.Collector, rig.Fetcher]:
+    """`zones`: what the Java machine of each takes for its own."""
+    collectors, fetchers = ([f"-Duser.timezone={zone}"] if zone else [] for zone in zones)
+    collector = collector_rig.Collector(image, db, tmp_path, env=ON, faster=FASTER, options=collectors)
     collector.wait_up(db)
-    return collector, rig.Fetcher(image, key, stub.port, db, tmp_path, "fetcher", 120, 8, FASTER)
+    return collector, fetching(image, key, stub, db, tmp_path, options=fetchers)
 
 
 def test_jobs_from_their_first_change_to_their_trace_without_mlclient(image, key, switched, tmp_path):
@@ -92,6 +99,8 @@ def test_a_job_that_runs_for_hours_is_asked_about_hourly_and_at_once_when_its_en
     begin = time.time()
     end = begin + 2.5 * HOUR
     stub = rig.Stub(image, key, [world.ran(LONG, world.Run(end=int(end), wall=600))], tmp_path)
+    # as MLClient left it at the switch, with a site: nothing in the row says whose it is
+    switched.execute("INSERT INTO job_info (job_id, last_update, site) VALUES (%s, now() AT TIME ZONE 'UTC', 'CERN')", (LONG,))
     collector, fetcher = both(image, key, stub, switched, tmp_path)
     tell(collector, LONG, *STARTED)
     rig.wait_for(lambda: row(switched, LONG) and row(switched, LONG)[2] == "RUNNING", 30)
@@ -135,10 +144,23 @@ def test_a_fetcher_that_starts_anew_does_not_ask_about_all_that_run(image, key, 
     rig.wait_for(lambda: switched.rows("SELECT count(*) FROM job_info WHERE status = 'RUNNING' AND jdl_set")[0][0] == len(jobs), 30)
     fetcher.kill()
     restarted = time.time()
-    again = rig.Fetcher(image, key, stub.port, switched, tmp_path, "again", 120, 8, FASTER)
+    again = fetching(image, key, stub, switched, tmp_path, "again")
     time.sleep(0.5 * HOUR)  # it waits some seconds for its turn, and would then ask at once
     asked_then = [r for r in stub.requests() if r.kind == "GetPS" and r.at > restarted]
     assert not asked_then
     rig.wait_for(lambda: any(r.kind == "GetPS" and r.at > restarted for r in stub.requests()), 1.5 * HOUR)  # their hour is over
     collector.kill()
     again.kill()
+
+
+def test_the_programs_go_by_utc_whatever_their_java_machines_take_for_their_zone(image, key, switched, tmp_path):
+    """job_info.last_update has no zone. A collector 14 hours ahead would write every job into the future, where no look
+    finds it silent; a fetcher 10 hours behind would read it so."""
+    stub = rig.Stub(image, key, [world.ran(DONE, world.Run(end=int(time.time()) - 60))], tmp_path)
+    collector, fetcher = both(image, key, stub, switched, tmp_path, zones=("Pacific/Kiritimati", "Pacific/Honolulu"))
+    tell(collector, DONE, *STARTED, *ENDED)
+    rig.wait_for(lambda: row(switched, DONE) and row(switched, DONE)[1:3] == (True, "DONE"), 30)
+    ((ahead,),) = switched.rows("SELECT abs(extract(epoch FROM last_update - (now() AT TIME ZONE 'UTC'))) FROM job_info")
+    assert ahead < 120
+    collector.kill()
+    fetcher.kill()

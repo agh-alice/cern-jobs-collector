@@ -169,7 +169,8 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     road = rig.SlowRoad(server, WRITE)
 
     def fetcher(name):
-        return rig.Fetcher(image, key, stub.port, landing, tmp_path, name, RATE, CONNECTIONS, FASTER, road=road)
+        ask = 3600 if recorded_by == "stream" else None  # as the chart does where MLClient is off
+        return rig.Fetcher(image, key, stub.port, landing, tmp_path, name, RATE, CONNECTIONS, FASTER, road=road, running_ask=ask)
 
     events = []
 

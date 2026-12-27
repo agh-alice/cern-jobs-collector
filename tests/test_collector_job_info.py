@@ -269,7 +269,7 @@ def test_collector_job_info_says_and_counts_what_it_has_no_room_to_remember(imag
 
 
 def test_collector_job_info_tries_a_deadlock_again_and_refuses_nothing(image, server, switched, tmp_path):
-    """Somebody who writes rows of job_info in the other order, as the fetcher could."""
+    """Somebody who writes rows of job_info in the other order, as the fetcher could. It is tried once more, at once."""
     collector = start(image, switched, tmp_path)
     switched.execute("INSERT INTO job_info (job_id, status) VALUES (1, 'x'), (2, 'x')")
     other = switched.connect()
@@ -286,7 +286,7 @@ def test_collector_job_info_tries_a_deadlock_again_and_refuses_nothing(image, se
     collector_rig.wait_rows(switched, changes, 20)
     rig.wait_for(lambda: moved(switched, 1, since) and moved(switched, 2, since), 30)
     assert "deadlock detected" in (server.root / "log").read_text()
-    assert collector.total("changes_refused_total") == 0 and collector.metrics()["job_info_writes_failed_total"] == 1
+    assert collector.total("changes_refused_total") == 0 and collector.metrics()["job_info_writes_failed_total"] == 0
     collector.kill()
 
 
@@ -298,4 +298,137 @@ def test_collector_job_info_stays_in_step_when_a_change_is_refused(image, switch
     wait_jobs(switched, [c.job for c in changes if c.job != 7_000_500])
     metrics = collector.metrics()
     assert metrics['changes_refused_total{reason="by_database"}'] == 1 and metrics["job_info_writes_failed_total"] == 0
+    collector.kill()
+
+
+def waits_for_a_lock(db) -> bool:
+    query = "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'jobs-collector' AND wait_event_type = 'Lock'"
+    return db.rows(query)[0][0] > 0
+
+
+def test_collector_job_info_is_owed_by_the_one_that_added_the_change_only(image, switched, tmp_path):
+    one, other = (start(image, switched, tmp_path, name) for name in ("one", "other"))
+    changes = collector_rig.lives(100)
+    with held(switched):
+        one.tell(changes)
+        collector_rig.wait_rows(switched, changes, 20)
+        other.tell(changes)  # all of it is there already
+        rig.wait_for(lambda: other.metrics()["rows_repeated_total"] == len(changes), 20)
+        assert (one.metrics()["job_info_jobs_owed"], other.metrics()["job_info_jobs_owed"]) == (100, 0)
+    wait_jobs(switched, range(7_000_000, 7_000_100), 30)
+    for collector in (one, other):
+        collector.kill()
+
+
+def test_collector_job_info_is_not_blamed_for_a_lock_on_the_changes(image, switched, tmp_path):
+    collector = start(image, switched, tmp_path)
+    lock = switched.connect()
+    lock.autocommit = False
+    lock.cursor().execute("LOCK TABLE job_status_changes IN EXCLUSIVE MODE")
+    changes = life(1, *RAN)
+    collector.tell(changes)
+    rig.wait_for(lambda: collector.metrics()["writes_failed_total"] >= 1, 20)
+    assert collector.metrics()["job_info_writes_failed_total"] == 0, collector.log.read_text()
+    lock.rollback()
+    lock.close()
+    collector_rig.wait_rows(switched, changes, 30)
+    wait_jobs(switched, {1})
+    assert collector.metrics()["job_info_writes_failed_total"] == 0
+    collector.kill()
+
+
+def test_collector_job_info_is_not_blamed_for_a_statement_that_is_cancelled(image, switched, tmp_path):
+    """As by statement_timeout. It is thrown on, and the changes are tried again, job_info with them."""
+    collector = start(image, switched, tmp_path)
+    switched.execute("CREATE FUNCTION cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE query_canceled; END $$")
+    switched.execute("CREATE TRIGGER cancel BEFORE INSERT ON job_info FOR EACH ROW EXECUTE FUNCTION cancel()")
+    changes = life(1, *RAN)
+    collector.tell(changes)
+    rig.wait_for(lambda: collector.metrics()["writes_failed_total"] >= 2, 20)
+    assert collector.metrics()["job_info_writes_failed_total"] == 0 and collector_rig.rows(switched) == set()
+    switched.execute("DROP TRIGGER cancel ON job_info")
+    collector_rig.wait_rows(switched, changes, 30)
+    wait_jobs(switched, {1})
+    collector.kill()
+
+
+def test_collector_job_info_is_blamed_for_a_row_of_it_that_stays_held(image, switched, tmp_path):
+    collector = start(image, switched, tmp_path)
+    switched.execute("INSERT INTO job_info (job_id) VALUES (1)")
+    lock = switched.connect()
+    lock.autocommit = False
+    lock.cursor().execute("UPDATE job_info SET status = 'x' WHERE job_id = 1")
+    changes = life(1, *RAN)
+    collector.tell(changes)
+    collector_rig.wait_rows(switched, changes, 20)
+    metrics = collector.metrics()
+    assert metrics["job_info_writes_failed_total"] == 1 and metrics["writes_failed_total"] == 0, collector.log.read_text()
+    lock.rollback()
+    lock.close()
+    rig.wait_for(lambda: collector.metrics()["job_info_jobs_owed"] == 0, 30)
+    collector.kill()
+
+
+def test_collector_job_info_does_not_take_a_lost_connection_for_its_own_trouble(image, switched, tmp_path):
+    """While what is owed is written. Ten times faster: it is tried every second."""
+    collector = collector_rig.Collector(image, switched, tmp_path, env=ON, faster=10)
+    collector.wait_up(switched)
+    with gone(switched):
+        collector.tell(life(1, *RAN))
+        rig.wait_for(lambda: collector.metrics()["job_info_jobs_owed"] == 1, 20)
+        switched.execute("CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(3); RETURN NEW; END $$")
+        switched.execute("CREATE TRIGGER slow BEFORE INSERT ON job_info_elsewhere FOR EACH ROW EXECUTE FUNCTION slow()")
+        failed = collector.metrics()["job_info_writes_failed_total"]
+    sleeping = "SELECT pid FROM pg_stat_activity WHERE application_name = 'jobs-collector' AND wait_event = 'PgSleep'"
+    ((pid,),) = rig.wait_for(lambda: switched.rows(sleeping), 20, 0.05)
+    before = collector.metrics()
+    switched.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    rig.wait_for(lambda: collector.metrics()["writes_failed_total"] > before["writes_failed_total"], 20)
+    assert collector.metrics()["job_info_writes_failed_total"] == before["job_info_writes_failed_total"] >= failed
+    switched.execute("DROP TRIGGER slow ON job_info")
+    wait_jobs(switched, {1}, 30)
+    collector.kill()
+
+
+def test_collector_job_info_that_is_owed_waits_for_a_lock_no_longer_than_a_second(image, switched, tmp_path):
+    """It is written between two batches of changes: what it waits, they wait."""
+    collector = start(image, switched, tmp_path)
+    with gone(switched):
+        collector.tell(life(1, *RAN))
+        rig.wait_for(lambda: collector.metrics()["job_info_jobs_owed"] == 1, 20)
+    lock = switched.connect()
+    lock.autocommit = False
+    lock.cursor().execute("INSERT INTO job_info (job_id) VALUES (1)")  # the next try, ten seconds later, waits for this
+    query = "SELECT extract(epoch FROM clock_timestamp() - query_start) FROM pg_stat_activity WHERE application_name = 'jobs-collector' AND wait_event_type = 'Lock'"
+    seen = []
+
+    def waited_and_gave_up() -> bool:
+        waiting = switched.rows(query)
+        seen.extend(float(seconds) for (seconds,) in waiting)
+        return bool(seen) and not waiting
+
+    rig.wait_for(waited_and_gave_up, 30, 0.05)
+    assert max(seen) < 2.5, seen  # the changes' own wait is five seconds
+    lock.rollback()
+    lock.close()
+    wait_jobs(switched, {1}, 30)
+    collector.kill()
+
+
+def test_collector_job_info_that_is_owed_does_not_keep_the_program_from_ending(image, switched, tmp_path):
+    collector = start(image, switched, tmp_path)
+    with held(switched):
+        changes = life(1, *RAN)
+        collector.tell(changes)
+        collector_rig.wait_rows(switched, changes, 20)
+        assert collector.terminate() == 0
+    assert "ending with 1 jobs that job_info has not got" in collector.log.read_text()
+
+
+def test_collector_job_info_goes_by_utc_whatever_the_java_machine_takes_for_its_zone(image, switched, tmp_path):
+    collector = start(image, switched, tmp_path, options=["-Duser.timezone=Pacific/Kiritimati"])
+    collector.tell(life(1, *RAN))
+    wait_jobs(switched, {1})
+    ((ahead,),) = switched.rows("SELECT abs(extract(epoch FROM last_update - (now() AT TIME ZONE 'UTC'))) FROM job_info")
+    assert ahead < 120
     collector.kill()

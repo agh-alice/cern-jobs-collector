@@ -148,7 +148,7 @@ def test_with_as_many_running_as_we_plan_for_the_ended_are_asked_about_at_once(i
     admin.close()
     arrivals = Arrivals(landing, ended)
     arrivals.start()
-    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", RATE, CONNECTIONS, 1, [HEAP])
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", RATE, CONNECTIONS, 1, [HEAP], running_ask=3600)
     rig.wait_for(lambda: "at full speed" in fetcher.log.read_text(), 300)
     time.sleep(15)
     log = server.root / "log"
