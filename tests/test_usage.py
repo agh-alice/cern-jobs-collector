@@ -15,7 +15,7 @@ import world
 from test_reruns import FASTER, JOB, asked, noted, read_again, record, report, runs_again, trace
 from test_rows import check_metrics
 
-LISTS = ("run_seconds", "core_seconds", "cpu_percent", "cpu_seconds", "memory_percent", "rss_mb", "virtual_mb", "disk_mb")
+LISTS = ("run_seconds", "core_seconds", "cpu_percent", "cpu_seconds", "memory_percent", "rss_mb", "virtual_mb", "disk_mb", "rss_max_mb", "virtual_max_mb", "disk_max_mb")
 EMPTY = {name: [] for name in LISTS}
 
 
@@ -36,6 +36,9 @@ def expected(*run_seconds: int, cores=1, disk=15) -> dict:
         "rss_mb": [1000 + s / 4 for s in core_seconds],
         "virtual_mb": [2000 + s / 4 for s in core_seconds],
         "disk_mb": [disk] * len(run_seconds),
+        "rss_max_mb": [5000.0] * len(run_seconds),
+        "virtual_max_mb": [9000.0] * len(run_seconds),
+        "disk_max_mb": [99] * len(run_seconds),
     }
 
 

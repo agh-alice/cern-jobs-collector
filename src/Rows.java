@@ -54,7 +54,8 @@ final class Rows {
     private static final String FLAGGED = "WITH flagged AS (" + TRACE_FLAGS + " RETURNING j.job_id)";
     static final String TRACES = FLAGGED + " " + TRACE_ROWS;
     private static final String[] USAGE_LISTS = {"run_seconds integer[]", "core_seconds integer[]", "cpu_percent real[]", "cpu_seconds real[]",
-        "memory_percent real[]", "rss_mb real[]", "virtual_mb real[]", "disk_mb integer[]"}; // as Usage and files/job-tables.sql have them
+        "memory_percent real[]", "rss_mb real[]", "virtual_mb real[]", "disk_mb integer[]", "rss_max_mb real[]", "virtual_max_mb real[]",
+        "disk_max_mb integer[]"}; // as Usage and files/job-tables.sql have them
     private static final String USAGE_COLUMNS = Arrays.stream(USAGE_LISTS).map(c -> c.split(" ")[0]).collect(Collectors.joining(", "));
     /**
      * TRACES, and in the same statement, for the rows of trace that it writes and for no others, their rows of trace_usage

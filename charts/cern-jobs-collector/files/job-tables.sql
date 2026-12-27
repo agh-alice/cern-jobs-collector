@@ -55,13 +55,58 @@ BEGIN
 END
 $$;
 
+-- The lists of the greatest memory and disk so far came later than their table (docs/decisions/0011). NULL in the rows
+-- written before, and without a default, which would make those rows look written with them. Without these columns the
+-- fetcher's statement would be refused and no course written, so unlike a comment they are worth a wait, and this step fails
+-- rather than go on without them. As for job_info (job-details-indexes.sql): ALTER TABLE takes the whole table, and while it
+-- waits for that, everybody else waits behind it. So it waits 2 s and no longer, five times at most, 10 s apart, and then
+-- fails and says who holds the table: Kubernetes starts it again, after a growing pause. Where they are there, or there is no
+-- table yet, no lock is taken.
+DO $$
+DECLARE
+  held text[];
+  holders text;
+BEGIN
+  IF to_regclass('trace_usage') IS NULL THEN
+    RETURN;
+  END IF;
+  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'trace_usage'::regclass AND NOT attisdropped
+        AND attname IN ('rss_max_mb', 'virtual_max_mb', 'disk_max_mb')) = 3 THEN
+    RETURN;
+  END IF;
+  SET LOCAL lock_timeout = '2s';
+  FOR try IN 1..5 LOOP
+    BEGIN
+      ALTER TABLE trace_usage ADD COLUMN IF NOT EXISTS rss_max_mb real[], ADD COLUMN IF NOT EXISTS virtual_max_mb real[],
+        ADD COLUMN IF NOT EXISTS disk_max_mb integer[];
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      RAISE NOTICE 'trace_usage is held: try % of 5 to add its columns', try;
+    END;
+    IF try < 5 THEN
+      PERFORM pg_sleep(10);
+    END IF;
+  END LOOP;
+  -- Who holds it: what is still there a second later, so not one of the fetcher's writes. No query texts.
+  SELECT array_agg(virtualtransaction) INTO held FROM pg_locks WHERE relation = 'trace_usage'::regclass AND granted AND pid <> pg_backend_pid();
+  PERFORM pg_sleep(1);
+  SELECT string_agg(DISTINCT format('%s (%s, %s on %s)', coalesce(nullif(application_name, ''), 'a program without a name'),
+      coalesce(state, 'state not shown to this user'), mode, relation::regclass), ', ') INTO holders
+    FROM pg_locks LEFT JOIN pg_stat_activity USING (pid)
+    WHERE relation = 'trace_usage'::regclass AND granted AND virtualtransaction = ANY(held) AND pid <> pg_backend_pid();
+  RAISE EXCEPTION 'could not add the columns rss_max_mb, virtual_max_mb and disk_max_mb to trace_usage: five tries, each waited 2 s for the lock. Held by: %',
+      coalesce(holders, 'nobody any more')
+    USING HINT = 'Kubernetes starts this step again, after a growing pause, and the job details fetcher starts when it has worked. If it goes on like this, see why that program holds the table so long, and end its session if it should not.';
+END
+$$;
+
 -- Ours: how each job's use of CPU, memory and disk went, from the lines of its trace. The fetcher writes a row in every
 -- statement that writes a row of trace, and deletes none (docs/decisions/0011). No foreign key: rows are deleted table by
 -- table. The comments say what each number is, and are written where they are missing or say something else: so a new text
 -- reaches a table that is there. Where nothing is to be written, nothing is locked; and none is worth a wait or a stop.
 DO $$
 DECLARE
-  about text := 'How a job used CPU, memory and disk in its last run, from the lines its agent at CERN writes into the trace: at the start, every 10 minutes, at changes of state and at the end. One row a job, written with every write of its row of trace; with empty lists where the trace has no such line. All lists of a row have the same length and order, one value for each line; no list and no value is ever NULL';
+  about text := 'How a job used CPU, memory and disk in its last run, from the lines its agent at CERN writes into the trace: at the start, every 10 minutes, at changes of state and at the end. One row a job, written with every write of its row of trace; with empty lists where the trace has no such line. All lists of a row have the same length and order, one value for each line, and no value is NULL. No list is NULL either, but rss_max_mb, virtual_max_mb and disk_max_mb in rows written before they were there';
   one record;
 BEGIN
   IF to_regclass('trace_usage') IS NULL THEN
@@ -74,7 +119,10 @@ BEGIN
       memory_percent real[] NOT NULL,
       rss_mb real[] NOT NULL,
       virtual_mb real[] NOT NULL,
-      disk_mb integer[] NOT NULL
+      disk_mb integer[] NOT NULL,
+      rss_max_mb real[],
+      virtual_max_mb real[],
+      disk_max_mb integer[]
     );
   END IF;
   SET LOCAL lock_timeout = '2s';
@@ -90,7 +138,10 @@ BEGIN
     ('memory_percent', 'Memory used, in percent of the machine''s (CERN MEMUSAGE)'),
     ('rss_mb', 'Resident memory in MiB, shared pages counted in proportion: the PSS (CERN RMEM)'),
     ('virtual_mb', 'rss_mb and what is swapped out, in MiB: PSS and swap PSS, not the size of the address space (CERN VMEM)'),
-    ('disk_mb', 'Size of the job''s working directory in MB (CERN DISK)')
+    ('disk_mb', 'Size of the job''s working directory in MB (CERN DISK)'),
+    ('rss_max_mb', 'The greatest rss_mb of the run up to each line, as the job''s agent counts it from what it measures every 30 s, so with the peaks between two lines (CERN RMEMMAX). Where a line does not say it as a number: the greater of the value before and rss_mb. NULL: written before this column was there'),
+    ('virtual_max_mb', 'The greatest virtual_mb of the run up to each line, as the job''s agent counts it from what it measures every 30 s, so with the peaks between two lines (CERN VMEMMAX). Where a line does not say it as a number: the greater of the value before and virtual_mb. NULL: written before this column was there'),
+    ('disk_max_mb', 'The greatest disk_mb of the run up to each line, as the job''s agent counts it from what it measures every 30 s, so with the peaks between two lines (CERN DISKMAX). Where a line does not say it as a number: the greater of the value before and disk_mb. NULL: written before this column was there')
   ) AS known (name, says) JOIN pg_attribute a ON a.attrelid = 'trace_usage'::regclass AND a.attname = known.name
   WHERE col_description(a.attrelid, a.attnum) IS DISTINCT FROM known.says LOOP
     EXECUTE format('COMMENT ON COLUMN trace_usage.%I IS %L', one.name, one.says);

@@ -82,10 +82,10 @@ def test_the_names_of_the_sites_are_added_where_missing_and_never_changed(server
         assert landing.rows("SELECT obj_description('site_names'::regclass) LIKE 'The site of each computing element%%'") == [(True,)]
 
 
-def holding(server, landing, name="the-nightly"):
-    """Somebody who reads job_info in a transaction that stays open, as the nightly does."""
+def holding(server, landing, name="the-nightly", table="job_info"):
+    """Somebody who reads a table in a transaction that stays open, as the nightly does."""
     reader = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user", application_name=name)
-    reader.cursor().execute("LOCK TABLE job_info IN ACCESS SHARE MODE")
+    reader.cursor().execute(f"LOCK TABLE {table} IN ACCESS SHARE MODE")
     return reader
 
 
@@ -161,17 +161,25 @@ def test_a_new_text_reaches_a_table_that_is_there(server):
         assert landing.rows(says) == [(right,)] and landing.rows("SELECT job_id, cpu_seconds FROM trace_usage") == [(1, [4.5])]
 
 
+REPORTS = ("INSERT INTO job_info (job_id, site) VALUES (2, 'x') ON CONFLICT (job_id) DO UPDATE SET last_update = now()", "SELECT count(*) FROM job_info")
+#: a row as the fetcher of 0.7.1 writes it, also over one that is there
+COURSE = (
+    "INSERT INTO trace_usage (job_id, run_seconds, core_seconds, cpu_percent, cpu_seconds, memory_percent, rss_mb, virtual_mb, disk_mb) "
+    "VALUES (2, '{5}', '{5}', '{90}', '{4.5}', '{1}', '{100}', '{100}', '{0}') ON CONFLICT (job_id) DO UPDATE SET run_seconds = excluded.run_seconds"
+)
+
+
 @contextlib.contextmanager
-def used(landing):
-    """Reads and writes job_info all the time, as the collector does, and notes the longest any of it has taken."""
+def used(landing, statements=REPORTS):
+    """Reads and writes a table all the time, as the collector does, and notes the longest any of it has taken."""
     longest, stop = [0.0], threading.Event()
 
     def use():
         with contextlib.closing(landing.connect()) as conn, conn.cursor() as cur:
             while not stop.is_set():
                 began = time.monotonic()
-                cur.execute("INSERT INTO job_info (job_id, site) VALUES (2, 'x') ON CONFLICT (job_id) DO UPDATE SET last_update = now()")
-                cur.execute("SELECT count(*) FROM job_info")
+                for statement in statements:
+                    cur.execute(statement)
                 longest[0] = max(longest[0], time.monotonic() - began)
                 time.sleep(0.05)
 
@@ -226,6 +234,79 @@ def test_with_only_one_of_the_columns_there_the_other_is_added(server, there):
         assert sorted(landing.rows(COLUMNS)) == sorted(ours(before))
 
 
+USAGE_BEFORE = (
+    "CREATE TABLE trace_usage (job_id bigint PRIMARY KEY, run_seconds integer[] NOT NULL, core_seconds integer[] NOT NULL, cpu_percent real[] NOT NULL, "
+    "cpu_seconds real[] NOT NULL, memory_percent real[] NOT NULL, rss_mb real[] NOT NULL, virtual_mb real[] NOT NULL, disk_mb integer[] NOT NULL)"
+)  # as 0.7.1 made it
+GREATEST = [("rss_max_mb", "real[]", False), ("virtual_max_mb", "real[]", False), ("disk_max_mb", "integer[]", False)]
+
+
+def test_a_table_of_courses_that_is_there_gets_the_lists_of_the_greatest_null_in_its_rows(server):
+    """NULL says: written before these columns were there. So there is no default, which would hold rows back in whoever
+    deletes by what a row says."""
+    of_usage = COLUMNS.replace("'job_info'", "'trace_usage'")
+    with server.database(tables=False) as landing:
+        landing.execute(USAGE_BEFORE)
+        landing.execute("COMMENT ON TABLE trace_usage IS 'as an older version said'")
+        landing.execute(COURSE)
+        before = landing.rows(of_usage)
+        for _ in range(2):  # and again, as at every start
+            rig.psql(landing, rig.TABLES)
+        assert landing.rows(of_usage) == before + GREATEST
+        assert landing.rows("SELECT rss_max_mb, virtual_max_mb, disk_max_mb, run_seconds FROM trace_usage") == [(None, None, None, [5])]
+        assert landing.rows("SELECT count(*) FROM pg_attrdef WHERE adrelid = 'trace_usage'::regclass") == [(0,)]
+        described = "SELECT attname FROM pg_attribute WHERE attrelid = 'trace_usage'::regclass AND attnum > 0 AND col_description(attrelid, attnum) IS NULL"
+        assert landing.rows(described) == [] and landing.rows("SELECT obj_description('trace_usage'::regclass) LIKE '%%rss_max_mb%%'") == [(True,)]
+        landing.execute(COURSE)  # the fetcher of before, after a release has been taken back
+        assert landing.rows("SELECT rss_max_mb FROM trace_usage") == [(None,)]
+
+
+def test_a_table_of_courses_that_is_held_for_a_while_gets_the_lists_all_the_same(server):
+    with server.database(tables=False) as landing:
+        landing.execute(USAGE_BEFORE)
+        reader = holding(server, landing, table="trace_usage")
+        release = threading.Timer(5, reader.close)
+        release.start()
+        began = time.monotonic()
+        with used(landing, (COURSE,)) as longest:
+            rig.psql(landing, rig.TABLES)
+        release.join()
+        assert time.monotonic() - began > 5, "it had to wait"
+        assert landing.rows(COLUMNS.replace("'job_info'", "'trace_usage'"))[-3:] == GREATEST
+        assert 1 < longest[0] < 3, "the others queue behind a try, which is 2 s"
+
+
+def test_a_table_of_courses_that_stays_held_ends_the_step_with_who_holds_it(server):
+    """Without the lists the fetcher's statement would be refused and no course written: the step fails, and the pod
+    starts it again."""
+    with server.database(tables=False) as landing:
+        landing.execute(USAGE_BEFORE)
+        before = landing.rows(COLUMNS.replace("'job_info'", "'trace_usage'"))
+        reader = holding(server, landing, table="trace_usage")
+        began = time.monotonic()
+        with used(landing, (COURSE,)) as longest, pytest.raises(subprocess.CalledProcessError) as failed:
+            rig.psql(landing, rig.TABLES)
+        assert 5 * 2 + 4 * 10 <= time.monotonic() - began < 120
+        assert longest[0] < 3, "whoever writes meanwhile is held up for 2 s at most"
+        said = failed.value.stderr
+        assert "could not add the columns rss_max_mb, virtual_max_mb and disk_max_mb to trace_usage" in said, said
+        assert "Held by: the-nightly (idle in transaction, AccessShareLock on trace_usage)" in said and "Kubernetes starts this step again" in said, said
+        assert said.count("try ") == 5 and "LOCK TABLE" not in said, said
+        assert landing.rows(COLUMNS.replace("'job_info'", "'trace_usage'")) == before
+        reader.close()
+
+
+def test_a_new_text_reaches_the_comments_on_trace(server, landing):
+    """The greatest of memory in trace is that of the lines, which the peak between two can be above: the database says so."""
+    says = "SELECT col_description('trace'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attname = %s"
+    for column, list_ in (("maxrss", "trace_usage.rss_max_mb"), ("maxvirt", "trace_usage.virtual_max_mb")):
+        ((note,),) = landing.rows(says, (column,))
+        assert "greatest" in note and "the peak between two lines can be higher" in note and list_ in note, note
+    landing.execute("COMMENT ON COLUMN trace.maxRSS IS 'as an older version said'")
+    rig.psql(landing, rig.INDEXES)
+    assert "trace_usage.rss_max_mb" in landing.rows(says, ("maxrss",))[0][0]
+
+
 def test_whoever_holds_trace_keeps_no_column_away(server):
     """Its comments wait for the next start."""
     comments = "SELECT count(col_description('trace'::regclass, attnum)) FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attnum > 0"
@@ -238,7 +319,7 @@ def test_whoever_holds_trace_keeps_no_column_away(server):
         holder.close()
         assert landing.rows(comments) == [(0,)]
         rig.psql(landing, rig.INDEXES)
-        assert landing.rows(comments) == [(3,)]
+        assert landing.rows(comments) == [(5,)]
 
 
 def test_the_collectors_sign_of_life(server, landing):

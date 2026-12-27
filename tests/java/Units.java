@@ -889,21 +889,55 @@ final class Units {
         return Usage.of(log).lists[0];
     }
 
-    static void theCourseHasTheSevenNumbersOfALineAndItsSecond(Path dir) {
+    static void theCourseHasTheTenNumbersOfALineAndItsSecond(Path dir) {
         Usage one = Usage.of(proc(100, 28));
         String all = String.join(" ", one.lists);
-        check(one.lines == 1 && all.equals("{0} {28} {150.5} {42.0} {0.25} {1000.5} {1200.25} {3}"), "the columns", all);
+        check(one.lines == 1 && all.equals("{0} {28} {150.5} {42.0} {0.25} {1000.5} {1200.25} {3} {1001.0} {1201.0} {4}"), "the columns", all);
         // CERN leaves a field empty, or says null, where it does not know it: the others keep their places
         String unknown = "100 [proc      ]:  28 150.50 0.25 42.00 1000.50 1200.25 8    1001.00 1201.00 3 4\r\n";
         check(String.join(" ", Usage.of(unknown).lists).equals(all), "with empty fields", course(unknown));
         String nulls = proc(100, 28).replace(" 6 2000 1.00 ", " null null  ");
         check(String.join(" ", Usage.of(nulls).lists).equals(all), "with null", course(nulls));
         String first = proc(100, 28).replace("00:00:01", "null").replace(" 3 4\n", " 3 null\n"); // FRUNTIME and DISKMAX
-        check(String.join(" ", Usage.of(first).lists).equals(all), "with null at both ends", course(first));
+        // without a greatest so far, the line's own stands for it
+        check(String.join(" ", Usage.of(first).lists).equals(all.replace("{4}", "{3}")), "with null at both ends", course(first));
         Usage two = Usage.of(proc(100, 28) + proc(700, 628));
         check(two.lines == 2 && two.lists[0].equals("{0,600}") && two.lists[1].equals("{28,628}") && two.lists[7].equals("{3,3}"), "one value a line",
                 String.join(" ", two.lists));
-        check(Usage.NONE.lines == 0 && String.join(" ", Usage.NONE.lists).equals("{} {} {} {} {} {} {} {}"), "empty lists");
+        check(Usage.NONE.lines == 0 && String.join(" ", Usage.NONE.lists).equals("{} {} {} {} {} {} {} {} {} {} {}"), "empty lists");
+    }
+
+    /** A line as proc's, with these for the greatest so far: RMEMMAX, VMEMMAX and DISKMAX. */
+    private static String peaked(long at, int core, String rss, String virtual, String disk) {
+        return proc(at, core).replace(" 1001.00 1201.00 3 4\n", " " + rss + " " + virtual + " 3 " + disk + "\n");
+    }
+
+    /** The lists of the greatest so far: of rss_mb, virtual_mb and disk_mb. */
+    private static String greatest(String log) {
+        Usage usage = Usage.of(log);
+        return usage.lists[8] + " " + usage.lists[9] + " " + usage.lists[10];
+    }
+
+    static void theGreatestSoFarIsTheAgentsAndWhereThatIsNoNumberTheGreaterOfTheOneBeforeAndTheLines(Path dir) {
+        // every line itself has 1000.50 and 1200.25 of memory and 3 of disk; the peaks between two lines are in these only
+        String said = peaked(100, 10, "2000.50", "3000.25", "40") + peaked(700, 610, "5000.00", "6000.00", "50");
+        check(greatest(said).equals("{2000.5,5000.0} {3000.25,6000.0} {40,50}"), "as the agent says it", greatest(said));
+        check(greatest(peaked(100, 10, "0.00", "0.00", "0") + proc(700, 610)).equals("{0.0,1001.0} {0.0,1201.0} {0,4}"), "as it comes, also below the line's own");
+        String backwards = peaked(100, 10, "0", "0", "0") + peaked(700, 610, "5000", "6000", "50") + peaked(1300, 1210, "2000", "3000", "40");
+        check(greatest(backwards).equals("{0.0,5000.0,2000.0} {0.0,6000.0,3000.0} {0,50,40}"), "nothing is made to grow", greatest(backwards));
+        // any user of the Grid can write such a line, and CERN leaves a field empty where it does not know it
+        for (String bad : new String[] {"", "null", "nan", "NaN", "Infinity", "-1.00", "1e5", "150,50", "12345678901234567890", "9".repeat(60)}) {
+            String disk = bad.isEmpty() ? "null" : bad; // a line that ends without its last field is cut off
+            String alone = peaked(100, 10, bad, bad, disk);
+            check(Usage.of(alone).lines == 1 && greatest(alone).equals("{1000.5} {1200.25} {3}"), "still a line, and its own is the greatest", bad, greatest(alone));
+            String later = said + peaked(1300, 1210, bad, bad, disk);
+            check(greatest(later).equals("{2000.5,5000.0,5000.0} {3000.25,6000.0,6000.0} {40,50,50}"), "the one before", bad, greatest(later));
+            String earlier = peaked(100, 10, "0.50", "0.25", "1") + peaked(700, 610, bad, bad, disk) + peaked(1300, 1210, bad, bad, disk);
+            check(greatest(earlier).equals("{0.5,1000.5,1000.5} {0.25,1200.25,1200.25} {1,3,3}"), "the line's own", bad, greatest(earlier));
+        }
+        // nothing of an earlier run goes into the next one's
+        String again = said + state(1000, "Job resubmitted (back to WAITING)") + peaked(2000, 10, "null", "null", "null");
+        check(greatest(again).equals("{1000.5} {1200.25} {3}"), "of the last run", greatest(again));
     }
 
     static void theSecondsAreThoseOfTheClockSinceTheRunStarted(Path dir) {

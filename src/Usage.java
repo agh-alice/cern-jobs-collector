@@ -20,9 +20,14 @@ import java.util.stream.Stream;
  * MonitoredJob), and CPUUSAGE is CPUTIME in percent of it. So it is kept as core_seconds, and run_seconds, the time of the
  * clock, is told by when the line came and when the run started.
  *
+ * The agent measures every 30 s, so a line's memory and disk miss the peaks between two lines. RMEMMAX, VMEMMAX and DISKMAX
+ * have them, the greatest so far: rss_max_mb, virtual_max_mb and disk_max_mb keep those.
+ *
  * Only the lines of the job's last run count. Any user of the Grid can write such a line, and a line can be cut off: only a
- * whole one with its 15 fields counts, and only where the seven we keep are plain numbers that the database takes. One space
- * divides two fields, so a field that CERN leaves empty keeps its place. No list and no value of a list is ever null.
+ * whole one with its 15 fields counts, and only where the seven of each line are plain numbers that the database takes. Where
+ * one of the three greatest is not such a number, the line counts all the same, and the greater of the value before it and
+ * the line's own stands for it. One space divides two fields, so a field that CERN leaves empty keeps its place. No list that
+ * is written here and no value of a list is ever null.
  */
 final class Usage {
     /** Told what becomes of the courses, for Metrics. */
@@ -45,18 +50,28 @@ final class Usage {
 
     private static final String WHOLE = "(\\d{1,9})"; // fits an integer
     private static final String DECIMAL = "(\\d{1,12}(?:\\.\\d{1,6})?)"; // neither too large nor too small for a real
+    private static final Pattern A_WHOLE = Pattern.compile(WHOLE);
+    private static final Pattern A_DECIMAL = Pattern.compile(DECIMAL);
     private static final String ANY = " [^ \\n]*";
-    /** The groups: when, then RUNTIME, CPUUSAGE, MEMUSAGE, CPUTIME, RMEM, VMEM, DISK. As in Rows: only \n ends a line. */
+    private static final String AS_IT_IS = " ([^ \\n]*)"; // any text, kept
+    /**
+     * The groups: when, then RUNTIME, CPUUSAGE, MEMUSAGE, CPUTIME, RMEM, VMEM, RMEMMAX, VMEMMAX, DISK, DISKMAX. As in Rows:
+     * only \n ends a line.
+     */
     private static final Pattern LINE = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[proc[ \\t]*\\]: [^ \\n]* " // FRUNTIME
             + WHOLE + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL
-            + ANY + ANY + ANY + ANY + ANY + ANY // NOCPUS, CPUFAMILY, CPUMHZ, RESOURCEUSAGE, RMEMMAX, VMEMMAX
-            + " " + WHOLE + " [^ \\n]+[ \\t\\r]*$"); // DISK, DISKMAX
+            + ANY + ANY + ANY + ANY // NOCPUS, CPUFAMILY, CPUMHZ, RESOURCEUSAGE
+            + AS_IT_IS + AS_IT_IS // RMEMMAX, VMEMMAX
+            + " " + WHOLE + " ([^ \\n]+)[ \\t\\r]*$"); // DISK, DISKMAX
     /**
      * For each column of trace_usage after job_id and run_seconds the group of LINE: core_seconds, cpu_percent, cpu_seconds,
      * memory_percent, rss_mb, virtual_mb, disk_mb. The first and the last are whole numbers.
      */
-    private static final int[] GROUP = {2, 3, 5, 4, 6, 7, 8};
-    static final int COLUMNS = 1 + GROUP.length;
+    private static final int[] GROUP = {2, 3, 5, 4, 6, 7, 10};
+    /** Then rss_max_mb, virtual_max_mb and disk_max_mb: the groups with the greatest so far of the last three of those. */
+    private static final int[] GREATEST = {8, 9, 11};
+    private static final int OF = GROUP.length - GREATEST.length; // the first column that one of them is the greatest of
+    static final int COLUMNS = 1 + GROUP.length + GREATEST.length;
 
     // Of the next two, only the central services' [state ] lines: a user's program writes [trace ] lines.
     /**
@@ -72,14 +87,24 @@ final class Usage {
         static final Comparator<Line> IN_TIME = Comparator.<Line>comparingLong(line -> line.at).thenComparingInt(Line::coreSeconds);
         final long at; // when the central services got it, in seconds
         final Number[] values = new Number[GROUP.length];
+        final Number[] greatest = new Number[GREATEST.length]; // as the line says it; null where that is no number
 
         Line(long at, Matcher m) {
             this.at = at;
-            for (int column = 0; column < GROUP.length; column++) {
-                String text = m.group(GROUP[column]);
-                if (column == 0 || column == GROUP.length - 1) values[column] = Integer.valueOf(text);
-                else values[column] = Float.valueOf(text);
+            for (int column = 0; column < GROUP.length; column++) values[column] = number(column, m.group(GROUP[column]));
+            for (int i = 0; i < GREATEST.length; i++) {
+                String text = m.group(GREATEST[i]).strip(); // the last of them can end in \r
+                if ((whole(OF + i) ? A_WHOLE : A_DECIMAL).matcher(text).matches()) greatest[i] = number(OF + i, text);
             }
+        }
+
+        private static boolean whole(int column) {
+            return column == 0 || column == GROUP.length - 1;
+        }
+
+        private static Number number(int column, String text) {
+            if (whole(column)) return Integer.valueOf(text);
+            return Float.valueOf(text);
         }
 
         int coreSeconds() {
@@ -102,6 +127,20 @@ final class Usage {
             int c = column;
             lists[c + 1] = array(course.stream().map(line -> line.values[c]));
         }
+        for (int i = 0; i < GREATEST.length; i++) lists[1 + GROUP.length + i] = array(greatest(course, i).stream());
+    }
+
+    /** For each line: what it says is the greatest so far, and else the greater of the one before and the line's own. */
+    private static List<Number> greatest(List<Line> course, int i) {
+        List<Number> greatest = new ArrayList<>(course.size());
+        Number before = null;
+        for (Line line : course) {
+            Number own = line.values[OF + i];
+            if (line.greatest[i] != null) before = line.greatest[i];
+            else if (before == null || own.doubleValue() > before.doubleValue()) before = own;
+            greatest.add(before);
+        }
+        return greatest;
     }
 
     private static String array(Stream<?> values) {

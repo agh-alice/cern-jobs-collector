@@ -112,6 +112,11 @@ changes of state and at the end. `trace_usage` keeps that, one row a job, with a
 | `cpu_seconds` | CPU time of all cores together. **Can begin far above 0,** see below |
 | `memory_percent`, `rss_mb`, `virtual_mb` | memory: of the machine's; the PSS; PSS and swap PSS, not the address space. The last two in MiB, `trace.maxRSS` and `maxVirt` in bytes |
 | `disk_mb` | the job's working directory |
+| `rss_max_mb`, `virtual_max_mb`, `disk_max_mb` | the greatest of the three above so far, **with the peaks between two lines:** the agent measures every 30 s. NULL in rows written before these columns were there |
+
+**The peak of memory or disk of a job is the last value of its `..._max_mb` list.** `trace.maxRSS` and `maxVirt` are the
+greatest of the lines only, as MLClient writes them, and can be far below the peak: on 340 real traces of 27 December 2026
+the peak of the memory was more than 10% above the greatest line in one job in four.
 
 ```sql
 SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS l (run_seconds, cpu_percent, rss_mb) WHERE job_id = ...;
@@ -142,17 +147,21 @@ SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS
   written since:
 
   ```sql
-  UPDATE trace_usage u SET run_seconds = '{}', core_seconds = '{}', cpu_percent = '{}', cpu_seconds = '{}', memory_percent = '{}', rss_mb = '{}', virtual_mb = '{}', disk_mb = '{}'
+  UPDATE trace_usage u SET run_seconds = '{}', core_seconds = '{}', cpu_percent = '{}', cpu_seconds = '{}', memory_percent = '{}', rss_mb = '{}', virtual_mb = '{}', disk_mb = '{}',
+    rss_max_mb = '{}', virtual_max_mb = '{}', disk_max_mb = '{}'
   FROM job_info j WHERE j.job_id = u.job_id AND j.trace_read_at > 'when it began' AND j.trace_read_at < 'when it ended'
     AND cardinality(u.run_seconds) > 0;
   ```
+- **After a release from before the `..._max_mb` lists has been taken back,** a row that it replaced keeps those of the
+  earlier run: they are then of another length than the rest, `cardinality(rss_max_mb) <> cardinality(run_seconds)`. Those of
+  the rows it added are NULL.
 
 ### Before it starts
 
-The container `indexes` makes the tables where MLClient never was, and the names of the sites
-(`files/job-tables.sql`), and then adds the two columns, lets `job_info.site` be NULL and makes its indexes
-(`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole table, and everybody queues behind it while it waits, so
-it waits 2 seconds, at most five times, 10 seconds apart. Held for good, the container fails and says who holds the table
+The container `indexes` makes the tables where MLClient never was, and the names of the sites, adds the three lists of the
+greatest to a `trace_usage` that lacks them (`files/job-tables.sql`), and then adds the two columns, lets `job_info.site`
+be NULL and makes its indexes (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole table, and everybody queues
+behind it while it waits, so it waits 2 seconds, at most five times, 10 seconds apart. Held for good, the container fails and says who holds the table
 (`kubectl logs ... -c indexes`), and Kubernetes starts it again, after a growing pause. When all that is there, no lock is
 taken. **The image needs the chart of the same release:** without the columns the fetcher writes nothing.
 
