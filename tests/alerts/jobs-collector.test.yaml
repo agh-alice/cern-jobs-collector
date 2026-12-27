@@ -217,3 +217,15 @@ tests:
         alertname: JobsCollectorCountsRefused
         exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, job: jobs-collector, pod: a, reason: by_database}}]
       - {eval_time: 40m, alertname: JobsCollectorCountsRefused, exp_alerts: []}
+
+  - name: memory-that-stays-full
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_heap_max_bytes{namespace="jobs",job="jobs-collector",pod="a"}', values: '1000x120'}
+      - {series: 'jobs_collector_heap_max_bytes{namespace="jobs",job="jobs-collector",pod="b"}', values: '1000x120'}
+      # one fills up and is cleaned every ten minutes, as a healthy one does; the other one is not empty any more after that
+      - {series: 'jobs_collector_heap_used_bytes{namespace="jobs",job="jobs-collector",pod="a"}', values: '150+80x9 150+80x9 150+80x9 150+80x9 150+80x9 150+80x9 150+80x9 150+80x9'}
+      - {series: 'jobs_collector_heap_used_bytes{namespace="jobs",job="jobs-collector",pod="b"}', values: '150x30 750x80'}
+    alert_rule_test:
+      - {eval_time: 55m, alertname: JobsCollectorMemory, exp_alerts: []}
+      - {eval_time: 70m, alertname: JobsCollectorMemory, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, job: jobs-collector, pod: b}}]}
