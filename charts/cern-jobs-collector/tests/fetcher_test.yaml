@@ -12,6 +12,7 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_REQUESTS_PER_SECOND, value: "15"}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_CONNECTIONS, value: "1"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: KEEP_USAGE, value: "true"}}
   - it: hands the limits to the program
     documentSelector: {path: kind, value: Deployment}
     set: {fetcher.maxRequestsPerSecond: 120, fetcher.maxConnections: 8}
@@ -50,6 +51,10 @@ tests:
     documentSelector: {path: kind, value: Deployment}
     asserts:
       - equal: {path: "spec.template.spec.initContainers[0].command", value: [psql, --no-psqlrc, --set=ON_ERROR_STOP=1, --file=/sql/tables.sql, --file=/sql/indexes.sql]}
+  - it: keeps no course of the jobs where that is switched off
+    documentSelector: {path: kind, value: Deployment}
+    set: {fetcher.usage: false}
+    asserts: [{contains: {path: "spec.template.spec.containers[0].env", content: {name: KEEP_USAGE, value: "false"}}}]
   - it: asks ever more seldom about a job that goes on while MLClient runs
     documentSelector: {path: kind, value: Deployment}
     asserts: [{notContains: {path: "spec.template.spec.containers[0].env", content: {name: RUNNING_ASK_SECONDS}, any: true}}]

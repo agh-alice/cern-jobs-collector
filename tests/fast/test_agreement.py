@@ -54,6 +54,11 @@ def test_the_chart_adds_the_seq_that_the_tests_run_with():
 def test_without_mlclient_the_chart_makes_the_same_tables_but_for_a_site_that_may_be_null():
     ours, theirs = created_tables(without_comments(TABLES)), created_tables(without_comments(SCHEMA))
     assert ours.pop("site_names") == "trace_site text primary key,site text not null"  # ours, not MLClient's
+    # ours, as agreed with whoever reads it further: a change of a name or a type needs a word with them first
+    assert ours.pop("trace_usage") == (
+        "job_id bigint primary key,run_seconds integer[] not null,core_seconds integer[] not null,cpu_percent real[] not null,cpu_seconds real[] not null,"
+        "memory_percent real[] not null,rss_mb real[] not null,virtual_mb real[] not null,disk_mb integer[] not null"
+    )
     assert ",site varchar(255)not null" in theirs["job_info"]
     assert ours == {**theirs, "job_info": theirs["job_info"].replace(",site varchar(255)not null", ",site varchar(255)")}
     # the column and the index that MLClient's own step adds

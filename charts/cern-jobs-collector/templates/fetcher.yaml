@@ -106,6 +106,7 @@ spec:
             - {name: RUNNING_ASK_SECONDS, value: "3600"}
             {{- end }}
             - {name: JALIEN_SERVER, value: {{ $f.server | quote }}}
+            - {name: KEEP_USAGE, value: {{ $f.usage | quote }}}
             - {name: METRICS_PORT, value: "9404"}
             # Traces on their way to the parser; the brake, a file named `stop`; and what is left of the allowance.
             - {name: STATE_DIR, value: /run/fetcher}
@@ -318,6 +319,19 @@ spec:
               CERN answers, but five times without what was asked for. Perhaps the
               form of the answers has changed, or details appear later than an hour
               after a job has ended. A restart of the fetcher tries them all again.
+            runbook_url: {{ $runbook }}
+        # A trace written without the lines of its course, or without a row in trace_usage: whoever loads that table further
+        # counts on a row for every trace.
+        - alert: JobDetailsCoursesRefused
+          expr: sum by (namespace) (increase(job_details_usage_refused_total{{ $sel }}[1h])) > 0
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: The database has not taken the course of some jobs
+            description: >-
+              In the last hour traces have been written without the lines of their course, or without a row in
+              trace_usage, because the database would not take them. The fetcher's log says why (the runbook,
+              section 1). Those courses are not made up for.
             runbook_url: {{ $runbook }}
         # How complete its work is, by the rows. Too few jobs say little, and a share that is not a number says nothing.
         - alert: JobDetailsIncomplete

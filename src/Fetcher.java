@@ -130,6 +130,8 @@ final class Fetcher {
     private final Work work = new Work(runningAsk, Arrays.stream(looks).map(look -> look.missing).toArray(Work.Missing[]::new));
     private final Brake brake = new Brake(number("MAX_REQUESTS_PER_SECOND"), mean(), Paths.get(need("STATE_DIR"), "stop"));
     private final Metrics metrics = new Metrics(brake);
+    /** Whether the course of each job's CPU, memory and disk is kept (Usage). On unless it says false. */
+    private final boolean usage = unlessFalse("KEEP_USAGE");
     private final Writer writer;
     private final Rows rows = new Rows(Paths.get(need("STATE_DIR"), "traces"));
     private final String url = "jdbc:postgresql://" + need("POSTGRES_HOST") + ":" + need("POSTGRES_PORT") + "/" + need("POSTGRES_DB");
@@ -141,6 +143,7 @@ final class Fetcher {
         login.setProperty("password", need("POSTGRES_PASSWORD"));
         Landing answers = new Landing(url, login, 10); // as in hold(): a database this slow ends the lease, too
         if (runningAsk > 0) answers.noteWhenSeenRunning();
+        if (usage) answers.keepUsage(metrics);
         writer = new Writer(answers, work, brake, metrics);
     }
 
@@ -154,6 +157,13 @@ final class Fetcher {
     private double number(String name) {
         if (!need(name).matches("\\d+(\\.\\d+)?")) throw new IllegalArgumentException(name + " is not a number: '" + need(name) + "'");
         return Double.parseDouble(need(name));
+    }
+
+    /** A switch that is on: "true" or "false", nothing else, so that a mistake does not pass for one of them. Unset is on. */
+    private boolean unlessFalse(String name) {
+        String value = env.getOrDefault(name, "");
+        if (!value.matches("|true|false")) throw new IllegalArgumentException(name + " is not true or false: '" + value + "'");
+        return !value.equals("false");
     }
 
     /** The most requests a second on average over a day. Unset: as many as may be, or the most in a second if that is less. */
@@ -332,9 +342,13 @@ final class Fetcher {
 
     private void details(List<Work.Job> one, Kind kind, Jalien cern) throws Rows.Nothing, IOException, ServerException, InterruptedException {
         long job = one.get(0).id;
-        Object[] row = kind == Kind.JDL
-                ? rows.jdl(job, cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL())
-                : rows.trace(job, cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog());
+        Object[] row;
+        String text = null; // of a trace
+        if (kind == Kind.JDL) row = rows.jdl(job, cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL());
+        else {
+            text = cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog();
+            row = rows.trace(job, text);
+        }
         // Read again: without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
         // And while a later run goes on that the log does not call a resubmission, the row would be a mixture of the two.
         // (A first reading keeps such a row: better than none.)
@@ -342,7 +356,21 @@ final class Fetcher {
             if (row == null) throw new Rows.Nothing("no row can be made of this trace");
             if (Rows.goesOn(row)) throw new Rows.Nothing("the trace has no end yet: a run goes on");
         }
-        writer.write(new Writer.Answer(cern.lease(), cern.sent(), kind, one, row, null));
+        // only now: a trace of which a run goes on is not read for its course
+        Usage course = kind == Kind.TRACE && usage && row != null ? course(job, text) : null;
+        writer.write(new Writer.Answer(cern.lease(), cern.sent(), kind, one, row, course, null));
+    }
+
+    /** The course in the trace. Nothing that is wrong with reading it may cost the job its row of trace. */
+    private Usage course(long job, String text) {
+        try {
+            Usage course = Usage.of(text);
+            if (course.lines == 0) metrics.noCourse();
+            return course;
+        } catch (RuntimeException | StackOverflowError e) {
+            Log.line("trace of %d: its course cannot be read: %s", job, e);
+            return Usage.NONE;
+        }
     }
 
     private void statuses(List<Work.Job> jobs, Jalien cern) throws Rows.Nothing, IOException, ServerException, InterruptedException {
@@ -356,6 +384,6 @@ final class Fetcher {
         metrics.listed(listed.get(true).size(), listed.get(false).size());
         if (listed.get(true).isEmpty() && jobs.size() > 1) throw new Rows.Nothing("CERN lists none of these jobs");
         work.notListed(listed.get(false));
-        if (!listed.get(true).isEmpty()) writer.write(new Writer.Answer(cern.lease(), cern.sent(), Kind.STATUS, listed.get(true), null, known));
+        if (!listed.get(true).isEmpty()) writer.write(new Writer.Answer(cern.lease(), cern.sent(), Kind.STATUS, listed.get(true), null, null, known));
     }
 }

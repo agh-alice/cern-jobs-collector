@@ -14,3 +14,4 @@ Why things are as they are, one page each, in the form of [architecture decision
 | [8](0008-the-limit-is-a-mean.md) | The fetcher's limit is a mean over a day, with room for peaks | accepted |
 | [9](0009-read-a-trace-again.md) | A job that reports again has its trace read again | accepted |
 | [10](0010-the-new-collector-writes-job-info.md) | The new collector writes job_info | accepted |
+| [11](0011-the-course-of-cpu-memory-and-disk.md) | The course of a job's CPU, memory and disk comes from its trace | accepted |

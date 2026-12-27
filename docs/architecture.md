@@ -10,6 +10,8 @@ They share nothing but the database. Either can be stopped, restarted or replace
 
 A job can be started again under the same number. So one that reports after its trace was read is asked about once more, and the trace of its last run replaces the earlier one ([decision 9](decisions/0009-read-a-trace-again.md)).
 
+A trace also says how the job's use of CPU, memory and disk went, a line every 10 minutes. The fetcher writes those of the last run into `trace_usage`, in the statement that writes the row of `trace`: every write of one writes the other ([decision 11](decisions/0011-the-course-of-cpu-memory-and-disk.md)).
+
 ## The new collector
 
 It takes the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). It is on trial beside it since 2026-12-25; `collector.enabled` is off unless someone turns it on, and nothing loads its table further yet. With `JOB_INFO=on` it also writes `job_info`, so that the old one can go ([decision 10](decisions/0010-the-new-collector-writes-job-info.md)).
@@ -71,6 +73,7 @@ flowchart LR
 | `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set`; the fetcher's own `status_read_at`, `trace_read_at`: as of when the status and the trace are | MLClient, or the new collector with `JOB_INFO` on; and the fetcher |
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
+| `trace_usage` | how that went in the job's last run: a list each of the seconds, the core seconds, CPU, CPU time, memory and disk, one value for each line of the trace, none where it has no line. Its columns and units are documented in the database | fetcher, unless `fetcher.usage` is off |
 | `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
 | `site_names` | the site of one computing element, as MonALISA names it: what the fetcher makes `job_info.site` of ([decision 10](decisions/0010-the-new-collector-writes-job-info.md)) | the fetcher's first step; a person, for a new element |
 | `job_counts` | CERN's counts of jobs at one time and site, or of all jobs: `at`, `site`, running, waiting, ..., and how many entered each state. Never deleted. Its columns are documented in the database | new collector |
