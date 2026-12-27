@@ -139,6 +139,11 @@ def test_a_table_as_the_release_before_left_it_gets_the_columns_of_what_the_queu
         assert longest[0] < 3, "the others queue behind a try, which is 2 s"
         assert landing.rows(COLUMNS) == ours(before)
         assert landing.rows(UNCOMMENTED, ([name for name, _, _ in ADDED],)) == []
+        # no default, as for every column added later: NULL says that a row was written before
+        defaults = (
+            "SELECT attname FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum WHERE adrelid = 'job_info'::regclass AND attname = ANY(%s)"
+        )
+        assert landing.rows(defaults, ([name for name, _, _ in ADDED],)) == []
         ((note,),) = landing.rows("SELECT col_description('job_info'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname = 'status_read_at'")
         assert "resubmissions, error_code, priority and price" in note
         landing.execute(insert, (1,))

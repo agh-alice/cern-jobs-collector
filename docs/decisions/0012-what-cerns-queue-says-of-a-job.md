@@ -4,7 +4,7 @@
 
 **Situation.** `GetPS`, which gives the fetcher the status of up to 500 jobs at once, answers with the jobs' whole rows of CERN's queue (JAliEn, `TaskQueueUtils.getPS`: `SELECT * FROM QUEUE`). We kept the status and the time of submission and dropped the rest. What may be of use and costs no further request is worth keeping.
 
-**Decision.** Four columns of `job_info`, NULL for rows from before:
+**Decision.** Four columns of `job_info`, NULL for rows from before and without a default, as every column added later ([decision 11](0011-the-course-of-cpu-memory-and-disk.md#the-greatest-of-memory-and-disk)):
 
 | Column | CERN's | Where CERN has none, our library says (`Job`, 2022) |
 |---|---|---|
