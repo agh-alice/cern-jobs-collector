@@ -16,6 +16,8 @@
 | `last_update` | when the last report was written, every two minutes while it runs | when the last change of status was written, by the database's clock. Every change of a job that has a row moves it, also after a new start. **It stands still while a job runs** |
 | `site` | of the first report | of the **last** run, as its trace names it, without what stands before the last `::`. NULL until the trace is read, and for good where no trace can be had |
 
+`last_update` has no time zone, so the writers' sessions and the fetcher's have to agree on one. They do: neither the inherited image nor the collector's base sets a zone (read from their configs, 2026-12-27), nor does the chart, so all are in UTC.
+
 So `site` may be NULL; the step before the fetcher starts lets it, and makes the tables where MLClient never was. The fetcher writes `site` whoever made the row, so also into MLClient's rows.
 
 **The changes come first.** Somebody who holds `job_info`, or a table that is gone or not ours, is found within a second by a `LOCK TABLE ... IN ROW EXCLUSIVE MODE` before the statement; the statement itself waits for locks as long as the changes alone do, as it may have to wait for the other collector. If it fails and the changes alone succeed, it was `job_info`: the changes are written without it, the jobs that have run are remembered (a million at most, more than five hours at 50 a second), and `job_info` is tried every ten seconds. A collector that ends meanwhile loses what it remembers; such a job gets its row with its next change. Only jobs with a change that says they ran are remembered: an end that names no host, of a job that has its row, moves nothing if it comes while `job_info` cannot be written, and is found by the hourly question.

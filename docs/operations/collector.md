@@ -15,7 +15,7 @@ collector: {enabled: true, settings: {JOB_INFO: "on"}}
 mlclient: {enabled: false}
 ```
 
-MLClient and its daily restart go. The fetcher's pod is made anew, with a container `ask` from which `make` asks the database, as it did from MLClient's. Until its first step has run, the collectors cannot write `job_info` where it is MLClient's: they remember the jobs and write them when it has (`jobs_collector_job_info_writes_failed_total` counts the tries). What no program hears while the pods change is not brought back.
+MLClient and its daily restart go, and with them its watch and liveness probe. No alert of this chart goes with it, as it had none of its own; the certificate watch and its alerts stay, as the fetcher keeps using the certificate; `JobsCollectorJobInfo` and `JobsCollectorJobInfoDrops` watch what MLClient's watch did. The fetcher's pod is made anew, with a container `ask` from which `make` asks the database, as it did from MLClient's. Until its first step has run, the collectors cannot write `job_info` where it is MLClient's: they remember the jobs and write them when it has (`jobs_collector_job_info_writes_failed_total` counts the tries). What no program hears while the pods change is not brought back.
 
 Then look:
 
@@ -24,7 +24,7 @@ make status NAMESPACE=... CONTEXT=...   # job_info's newest report is seconds ol
 make verify NAMESPACE=... CONTEXT=...   # an hour later: are the jobs complete?
 ```
 
-**Back**, at any time: `mlclient.enabled: true`. Nothing has to be converted: MLClient writes its rows as it did, into a table whose `site` may now be NULL. `JOB_INFO` may stay `on`, then both write, or go `off`. While the new collector writes `job_info`, MLClient's watch sees rows arriving whether or not MLClient writes any: it would not restart a dead one, and nobody would depend on it.
+**Back**, at any time: `mlclient.enabled: true`. Nothing has to be converted: MLClient writes its rows as it did, into a table whose `site` may now be NULL. `JOB_INFO` may stay `on`, then both write, or go `off`. While the new collector writes `job_info`, MLClient's watch sees rows arriving whether or not MLClient writes any: it would not restart a dead one, and nobody would depend on it. Jobs that got their rows from the new collector have no `site`: with `JOB_INFO` off again, one of them that was seen to run and then ends is found up to an hour late.
 
 **When job_info cannot be written**, the changes go on without it, and the jobs wait in the memory of the pods, a million in each at most. The log says once what the database answers, and again when the table is written again. Somebody who holds the table, a right that is missing, a `site` that may not be NULL: see to that, and leave the pods running.
 
@@ -87,5 +87,7 @@ The metrics are `jobs_collector_*`, on port 9405, with `/healthz` (its threads t
 It has two switches, changed together: `cern-jobs-collector.collector.enabled` in `envs/prod/orchestration/values.yaml`, and `collector.enabled` in `envs/prod/storage/values.yaml`, which lets it into the database. Its image is named by its digest under `cern-jobs-collector.collector.image`, apart from the other two programs', so a new one does not restart them. Argo CD puts back what is changed by hand.
 
 **The switch to it there** is a release with this chart and then, in `envs/prod/orchestration/values.yaml`, `cern-jobs-collector.collector.settings.JOB_INFO: "on"` and `cern-jobs-collector.mlclient.enabled: false`. All three programs need images of that release: the fetcher writes `site` and leaves running jobs alone for an hour. **Leave `mlclient.enabled` in `envs/prod/storage/values.yaml` as it is:** it declares the database user and its password ([mlclient.md, Switching it off](mlclient.md#switching-it-off)).
+
+The storage chart's `LandingWritesStalled` goes by `last_update` and so holds for the new collector, too, but its text speaks of MLClient ([two alerts that watch from the database](job-details-fetcher.md#two-alerts-that-watch-from-the-database)).
 
 Until then MLClient stays on, and the fetcher takes its work from what MLClient writes.

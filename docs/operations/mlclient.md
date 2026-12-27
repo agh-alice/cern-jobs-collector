@@ -48,7 +48,7 @@ openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic database --fro
 
 The driver in the image is PostgreSQL 42.4.0. It speaks SCRAM-SHA-256, but refuses a password stored with fewer than 4,096 rounds, and MLClient then stops without a word.
 
-**After changing either one, restart the programs:** they read them only when they start.
+**After changing either one, restart the programs:** they read them only when they start. The certificate is read by MLClient and the fetcher; the password by these two and the new collector (`make collector-restart`).
 
 ```bash
 make mlclient-restart NAMESPACE=... CONTEXT=... CONFIRM=yes
@@ -85,7 +85,7 @@ The last two are there so that silence never means "fine": a missing file gives 
    ```
    If something else fills the Secret (External Secrets, for instance), it refuses: do the same with the Secret that one reads.
 3. The watch notices by itself, within a minute or two, and the alert ends.
-4. Restart **both** programs, as in section 3. Nothing else restarts the fetcher.
+4. Restart MLClient, where it runs, and the fetcher, as in section 3. Nothing else restarts the fetcher.
 5. `make certificate` again: it says so if one still uses the old one.
 6. Tell whoever else uses the same certificate.
 

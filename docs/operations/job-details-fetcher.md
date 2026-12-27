@@ -15,7 +15,7 @@ connection, and go up in steps, each decided by what the one before has shown (s
 | When | Question to CERN | Then |
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
-| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, it is left alone for an hour, unless it reports again |
+| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. A job of the new collector's (no `site`) is left alone for an hour instead, unless it reports |
 | its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run |
 | it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
@@ -222,7 +222,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `requests_total{kind, result}` | `ok`; `in_vain`: an answer without what was asked for; `failed` |
 | `answer_seconds` | how long CERN takes, by kind |
 | `jobs_waiting{kind, backlog}` | jobs that lack something and whose turn has come. If it grows, the limit is too low |
-| `jobs_later{kind, backlog}` | jobs that lack something and are not due yet: the last answer was of no use, or a job run again still runs. Jobs seen to run are not counted: the program has forgotten them until their hour is over. No sign of trouble |
+| `jobs_later{kind, backlog}` | jobs that lack something and are not due yet: the last answer was of no use, or a job run again still runs. Running jobs of the new collector's are not counted: the program has forgotten them until their hour is over. No sign of trouble |
 | `jobs_given_up{kind}` | not asked about any more, until the next restart. Some 100 always: a machine at CERN reports made-up jobs with the numbers 3456789000 to 3456789099 |
 | `oldest_unasked_seconds{kind, backlog}` | the longest any job has waited for its first question: about its JDL since it was first seen, about its status since its last report, about its trace since CERN has said that it has ended |
 | `limit_requests_per_second`, `mean_limit_requests_per_second` | the limits: the most in a second, and on average over a day |
@@ -293,7 +293,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 
 `make build test test-acceptance` runs all tests, in a network namespace without a way out, with the image's own
 Java and library, a stub of CERN's server and a real PostgreSQL. **Never point it at a CERN host.** The
-acceptance test (`test_acceptance.py`, about six minutes) plays 40 new jobs a second through slow answers,
+acceptance test (`test_acceptance.py`, about six minutes, once as MLClient reports and once as the new collector does) plays 40 new jobs a second through slow answers,
 errors, broken connections, a restart and a failover, with writes that take 50 ms and all waiting times six times
 shorter. `test_two_fetchers.py` runs two at once through failovers, `test_backlog.py` measures the rate and the memory
 with a million jobs waiting, and after a day without CERN at five times the load of 2026-12-23. A merged change
@@ -354,7 +354,7 @@ They are in the storage chart, and see also what the fetcher cannot say itself.
 | Alert | Means |
 |---|---|
 | `LandingFetchesStalled` | no rows arrive, whoever should fetch them |
-| `LandingWritesStalled` | MLClient hangs. With the fetcher on it counts, among the newest 100,000 jobs, those whose `last_update`, which only MLClient writes, is less than a minute old. The probe that restarts MLClient goes by the same. If the database gives no answer for ten minutes, the probe restarts MLClient once, and again every quarter of an hour. If MLClient is well all the same, look whether the metric `cnpg_landing_collector_jobs_heard_of` is there: it needs `GRANT SELECT ON job_info TO pg_monitor`, which the fetcher's init container gives at every start |
+| `LandingWritesStalled` | nobody writes reports: MLClient hangs, or, without it, the new collector does not write `job_info` (the alert's text still speaks of MLClient). With the fetcher on it counts, among the newest 100,000 jobs, those whose `last_update`, which only MLClient writes, is less than a minute old. The probe that restarts MLClient goes by the same. If the database gives no answer for ten minutes, the probe restarts MLClient once, and again every quarter of an hour. If MLClient is well all the same, look whether the metric `cnpg_landing_collector_jobs_heard_of` is there: it needs `GRANT SELECT ON job_info TO pg_monitor`, which the fetcher's init container gives at every start |
 
 ### Two primaries at once
 

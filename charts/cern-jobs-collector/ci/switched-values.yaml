@@ -1,0 +1,26 @@
+# The new collector in MLClient's place: MLClient is off, the new one writes job_info, and every object the chart then makes.
+database:
+  host: postgresql.example.org
+  name: jobs
+  user: collector
+  existingSecret: database
+
+certificate:
+  existingSecret: grid-certificate
+
+mlclient:
+  enabled: false
+
+collector:
+  enabled: true
+  settings:
+    JOB_INFO: "on"
+
+monitoring:
+  serviceMonitor:
+    enabled: true
+  prometheusRule:
+    enabled: true
+
+networkPolicy:
+  enabled: true

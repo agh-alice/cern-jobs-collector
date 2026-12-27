@@ -117,7 +117,7 @@ test-collector: $(TEST) $(TOOLS)/promtool ## The new collector's tests against i
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 JDK_IMAGE="$(IMAGE)" tests/run.sh "$(IMAGE)-collector" -v -s -k "test_collector_" $(ARGS)
 
 .PHONY: test-acceptance
-test-acceptance: $(TEST) $(TOOLS)/promtool ## The long ones: a day with all its troubles, a million jobs waiting; 8 minutes
+test-acceptance: $(TEST) $(TOOLS)/promtool ## The long ones: a day with all its troubles, a million jobs waiting; 20 minutes
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "$(LONG)" $(ARGS)
 
 .PHONY: lock

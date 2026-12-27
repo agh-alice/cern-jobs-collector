@@ -228,8 +228,8 @@ spec:
               has {{`{{ $value | humanizeDuration }}`}} of validity left (negative
               means it has expired: JAliEn calls are failing and no new rows are
               written). Renew it on the CERN CA portal (same DN), replace it in the
-              Secret {{ $secret }}, then restart the collector and the fetcher: they
-              read it only when they start. Steps: the runbook, sections 3 and 4.
+              Secret {{ $secret }}, then restart the fetcher, and MLClient where it
+              runs: they read it only when they start. Steps: the runbook, sections 3 and 4.
               {{- with $w.renewalNote }}
               {{ . }}
               {{- end }}
