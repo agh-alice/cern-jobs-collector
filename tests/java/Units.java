@@ -863,44 +863,83 @@ final class Units {
 
     // --- Usage
 
-    /** A line of what a job uses, as CERN's agent writes it (JobAgent.sendProcessResources); `seconds` is its RUNTIME. */
-    private static String proc(long at, int seconds) {
-        return at + " [proc      ]: 00:00:01 " + seconds + " 150.50 0.25 42.00 1000.50 1200.25 8 6 2000 1.00 1001.00 1201.00 3 4\n";
+    /** A line of what a job uses, as CERN's agent writes it (JobAgent.sendProcessResources); `core` is its RUNTIME, the core seconds. */
+    private static String proc(long at, int core) {
+        return at + " [proc      ]: 00:00:01 " + core + " 150.50 0.25 42.00 1000.50 1200.25 8 6 2000 1.00 1001.00 1201.00 3 4\n";
     }
 
     private static String state(long at, String what) {
         return at + " [state     ]: " + what + "\n";
     }
 
-    /** The run times of the lines that count, or "none". */
-    private static String course(String log) {
-        Usage usage = Usage.of(log);
-        return usage == null ? "none" : usage.lists[0];
+    private static String started(long at) {
+        return state(at, "Job state transition from ASSIGNED to STARTED |=| procinfotime: " + at);
     }
 
-    static void theCourseHasTheSevenNumbersOfALine(Path dir) {
+    /** The core seconds of the lines that count, which say which lines these are; or "none". */
+    private static String course(String log) {
+        Usage usage = Usage.of(log);
+        return usage.lines == 0 ? "none" : usage.lists[1];
+    }
+
+    /** The seconds of the clock at each line. */
+    private static String seconds(String log) {
+        return Usage.of(log).lists[0];
+    }
+
+    static void theCourseHasTheSevenNumbersOfALineAndItsSecond(Path dir) {
         Usage one = Usage.of(proc(100, 28));
         String all = String.join(" ", one.lists);
-        check(one.lines == 1 && all.equals("{28} {150.5} {42.0} {0.25} {1000.5} {1200.25} {3}"), "the columns", all);
+        check(one.lines == 1 && all.equals("{0} {28} {150.5} {42.0} {0.25} {1000.5} {1200.25} {3}"), "the columns", all);
         // CERN leaves a field empty, or says null, where it does not know it: the others keep their places
         String unknown = "100 [proc      ]:  28 150.50 0.25 42.00 1000.50 1200.25 8    1001.00 1201.00 3 4\r\n";
         check(String.join(" ", Usage.of(unknown).lists).equals(all), "with empty fields", course(unknown));
         String nulls = proc(100, 28).replace(" 6 2000 1.00 ", " null null  ");
         check(String.join(" ", Usage.of(nulls).lists).equals(all), "with null", course(nulls));
         Usage two = Usage.of(proc(100, 28) + proc(700, 628));
-        check(two.lines == 2 && two.lists[0].equals("{28,628}") && two.lists[6].equals("{3,3}"), "one value a line", two.lists[0], two.lists[6]);
+        check(two.lines == 2 && two.lists[0].equals("{0,600}") && two.lists[1].equals("{28,628}") && two.lists[7].equals("{3,3}"), "one value a line",
+                String.join(" ", two.lists));
+        check(Usage.NONE.lines == 0 && String.join(" ", Usage.NONE.lists).equals("{} {} {} {} {} {} {} {}"), "empty lists");
+    }
+
+    static void theSecondsAreThoseOfTheClockSinceTheRunStarted(Path dir) {
+        // a job of 8 cores: its core seconds go eight times as fast as the clock. Its first line can come before the change.
+        String eight = started(1000) + proc(998, 0) + proc(1010, 80) + proc(1610, 4880);
+        check(seconds(eight).equals("{0,10,610}") && course(eight).equals("{0,80,4880}"), "eight cores", seconds(eight), course(eight));
+        // the change to STARTED as the central services note it
+        for (String said : new String[] {"Job state transition to STARTED |=| procinfotime: 1000", "Job state transition from ASSIGNED to STARTED"}) {
+            check(seconds(state(1000, said) + proc(1010, 80)).equals("{10}"), "since STARTED", said);
+        }
+        // and nothing else; without it, the run's first line stands for it
+        for (String other : new String[] {"FAILED: Job state transition from ASSIGNED to STARTED", "Job state transition from STARTED to RUNNING",
+            "Job state transition to STARTEDX"}) {
+            check(seconds(state(1000, other) + proc(1010, 80) + proc(1610, 4880)).equals("{0,600}"), "not the start", other);
+        }
+        check(seconds("1000 [trace     ]: Job state transition to STARTED\n" + proc(1010, 80)).equals("{0}"), "a user's line");
+        // an earlier run's STARTED is not this one's: after a resubmission,
+        String again = started(100) + proc(110, 80) + state(500, "Job resubmitted (back to WAITING)");
+        check(seconds(again + started(1000) + proc(1010, 80)).equals("{10}"), "its own");
+        check(seconds(again + proc(1010, 80)).equals("{0}"), "none of its own after a resubmission");
+        // and where only the core seconds tell the runs apart
+        String told = started(100) + proc(110, 80) + proc(710, 4880);
+        check(seconds(told + started(1000) + proc(1010, 80)).equals("{10}"), "its own, told by the core seconds");
+        check(seconds(told + proc(1010, 80) + proc(1610, 4880)).equals("{0,600}"), "none of its own, told by the core seconds");
+        // nor is that of a later run of which there is no line yet
+        check(seconds(told + started(2000)).equals("{10,610}"), "a later run's", seconds(told + started(2000)));
+        // a line from the future is not believed
+        check(course(proc(100, 40) + proc(999_999_999_999L, 50)).equals("{40}"), "from the future");
     }
 
     static void onlyAWholeLineWithNumbersCountsForTheCourse(Path dir) {
         String whole = proc(100, 28).strip();
         for (int end = 0; end <= whole.lastIndexOf(' ') + 1; end++) { // cut off anywhere before its last field
-            check(Usage.of(whole.substring(0, end)) == null, "a line that is cut off", whole.substring(0, end));
+            check(Usage.of(whole.substring(0, end)).lines == 0, "a line that is cut off", whole.substring(0, end));
         }
         check(course(whole).equals("{28}"), "the whole one", course(whole));
         for (String kept : new String[] {" 28 ", " 150.50 ", " 0.25 ", " 42.00 ", " 1000.50 ", " 1200.25 ", " 3 "}) {
             for (String bad : new String[] {"nan", "NaN", "Infinity", "-1.00", "1e5", "150,50", "null", "", "12345678901234567890", "9".repeat(60), "0.1234567890"}) {
                 String line = whole.replaceFirst(java.util.regex.Pattern.quote(kept), " " + bad + " ");
-                check(!line.equals(whole) && Usage.of(line) == null, "not a number that counts", line);
+                check(!line.equals(whole) && Usage.of(line).lines == 0, "not a number that counts", line);
             }
         }
         String[] others = {
@@ -914,7 +953,7 @@ final class Units {
             "100 [trace     ]: x\r" + whole, // only \n ends one
             whole.replace("100 ", ""), // without its time
         };
-        for (String line : others) check(Usage.of(line) == null, "not a line of the course", line);
+        for (String line : others) check(Usage.of(line).lines == 0, "not a line of the course", line);
         // a field of a million characters is read without running out of stack
         String long_ = whole.replace(" 2000 ", " " + "x".repeat(1_000_000) + " ");
         check(course(long_).equals("{28}"), "a long field");
@@ -946,15 +985,18 @@ final class Units {
         check(course(proc(100, 40) + proc(700, 642) + proc(700, 640)).equals("{40,640,642}"), "one run", course(proc(700, 642) + proc(700, 640)));
     }
 
+    private static String numbers(int from, int to) {
+        return java.util.stream.IntStream.rangeClosed(from, to).mapToObj(String::valueOf).collect(java.util.stream.Collectors.joining(",", "{", "}"));
+    }
+
     static void ofACourseThatIsTooLongTheLastLinesAreKept(Path dir) {
         List<String> lines = new ArrayList<>();
         for (int i = 1; i <= 100_000; i++) lines.add(proc(100 + i, i));
         Collections.shuffle(lines, new Random(1));
         Usage usage = Usage.of(String.join("", lines));
         check(usage.lines == Usage.MOST_LINES, "the limit", usage.lines);
-        String expected = java.util.stream.IntStream.rangeClosed(100_001 - Usage.MOST_LINES, 100_000).mapToObj(String::valueOf)
-                .collect(java.util.stream.Collectors.joining(",", "{", "}"));
-        check(usage.lists[0].equals(expected), "the last ones, in order");
+        check(usage.lists[1].equals(numbers(100_001 - Usage.MOST_LINES, 100_000)), "the last ones, in order");
+        check(usage.lists[0].equals(numbers(0, Usage.MOST_LINES - 1)), "from the first that is kept, without a STARTED");
         for (String list : usage.lists) check(list.split(",").length == Usage.MOST_LINES, "all of one length");
     }
 

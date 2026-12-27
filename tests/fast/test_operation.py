@@ -46,7 +46,7 @@ class Cluster:
     """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
 
     def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
-                 wrong="0", earlier="900|0.04", usage="950|99.4", without_end="3", unnamed=(), allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
+                 wrong="0", earlier="900|0.04", usage="950|99.4|1.2", without_end="3", unnamed=(), allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
         self.bin, self.state = tmp_path / "bin", tmp_path / "state"
         self.state.mkdir(exist_ok=True)
         if stopped:
@@ -439,11 +439,12 @@ def test_verify_names_the_computing_elements_that_have_no_sites_name(tmp_path):
     assert result.returncode == 0 and "so that job_info.site is NULL: 15\n      12  ALICE::New::ARC\n       3  ALICE::Other::LCG\n" in result.stdout, result.stdout
 
 
-def test_verify_says_how_many_traces_have_the_course_of_their_job(tmp_path):
-    result = Cluster(tmp_path, usage="950|99.4").make("verify", *HERE)
-    assert result.returncode == 0 and "Of 950 traces read in the last day, 99.4 % have the course" in result.stdout, result.stdout + result.stderr
-    result = Cluster(tmp_path, usage="0|").make("verify", *HERE)
-    assert result.returncode == 0 and "Of 0 traces read in the last day, - % have" in result.stdout, result.stdout + result.stderr
+def test_verify_says_how_many_traces_have_their_row_of_trace_usage(tmp_path):
+    result = Cluster(tmp_path, usage="950|99.4|1.2").make("verify", *HERE)
+    said = "Of 950 traces read in the last day, 99.4 % have their row in trace_usage; 1.2 % of those rows hold no line"
+    assert result.returncode == 0 and said in result.stdout, result.stdout + result.stderr
+    result = Cluster(tmp_path, usage="0||").make("verify", *HERE)
+    assert result.returncode == 0 and "Of 0 traces read in the last day, - % have their row in trace_usage; - %" in result.stdout, result.stdout + result.stderr
 
 
 def test_verify_says_how_many_traces_are_of_an_earlier_run(tmp_path):

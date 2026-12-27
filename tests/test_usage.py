@@ -1,5 +1,6 @@
-"""The course of a job's CPU, memory and disk, in trace_usage: written with its row of trace, and never at that row's cost.
-Which lines of a trace count is tested in tests/java/Units.java."""
+"""The course of a job's CPU, memory and disk, in trace_usage: written with every row of trace, with empty lists where the
+trace has no line of it, never deleted, and never at the cost of the row of trace. Which lines of a trace count, and how their
+seconds are told, is tested in tests/java/Units.java."""
 
 from __future__ import annotations
 
@@ -13,23 +14,26 @@ import world
 from test_reruns import FASTER, JOB, asked, noted, read_again, record, report, runs_again, trace
 from test_rows import check_metrics
 
-LISTS = ("run_seconds", "cpu_percent", "cpu_seconds", "memory_percent", "rss_mb", "virtual_mb", "disk_mb")
+LISTS = ("run_seconds", "core_seconds", "cpu_percent", "cpu_seconds", "memory_percent", "rss_mb", "virtual_mb", "disk_mb")
+EMPTY = {name: [] for name in LISTS}
 
 
-def line(at: int, run_seconds: int, disk=15) -> str:
+def line(at: int, core_seconds: int, disk=15) -> str:
     """What the job's agent writes; every number says which of the columns it belongs to."""
-    cpu_percent, memory, cpu_seconds, rss, virtual = 95.5, 1.25, run_seconds / 2, 1000 + run_seconds / 4, 2000 + run_seconds / 4
-    return f"{at} [proc      ]: 00:00:01 {run_seconds} {cpu_percent} {memory} {cpu_seconds} {rss} {virtual} 8 6 2000 1.00 5000.00 9000.00 {disk} 99"
+    cpu_percent, memory, cpu_seconds, rss, virtual = 95.5, 1.25, core_seconds / 2, 1000 + core_seconds / 4, 2000 + core_seconds / 4
+    return f"{at} [proc      ]: 00:00:01 {core_seconds} {cpu_percent} {memory} {cpu_seconds} {rss} {virtual} 8 6 2000 1.00 5000.00 9000.00 {disk} 99"
 
 
-def expected(*run_seconds: int, disk=15) -> dict:
+def expected(*run_seconds: int, cores=1, disk=15) -> dict:
+    core_seconds = [cores * s for s in run_seconds]
     return {
         "run_seconds": list(run_seconds),
+        "core_seconds": core_seconds,
         "cpu_percent": [95.5] * len(run_seconds),
-        "cpu_seconds": [s / 2 for s in run_seconds],
+        "cpu_seconds": [s / 2 for s in core_seconds],
         "memory_percent": [1.25] * len(run_seconds),
-        "rss_mb": [1000 + s / 4 for s in run_seconds],
-        "virtual_mb": [2000 + s / 4 for s in run_seconds],
+        "rss_mb": [1000 + s / 4 for s in core_seconds],
+        "virtual_mb": [2000 + s / 4 for s in core_seconds],
         "disk_mb": [disk] * len(run_seconds),
     }
 
@@ -40,11 +44,20 @@ def with_lines(job: world.Job, *lines: str) -> world.Job:
     return dataclasses.replace(job, trace="\n".join([*rest, *lines]) + "\n")
 
 
-def ran(job_id: int, *seconds: int, **run) -> world.Job:
-    """A job that ran once, an hour ago, with a line of the course at each of these run times."""
-    one = world.Run(end=int(time.time()) - 3600, wall=3000, **run)
-    start = one.end - one.wall
-    return with_lines(world.ran(job_id, one), *(line(start + s, s) for s in seconds))
+def started(run: world.Run) -> int:
+    """When world.trace_of says that this run changed to STARTED."""
+    return run.end - run.wall - 58
+
+
+def lines_of(run: world.Run, *seconds: int, cores=1) -> list[str]:
+    """A line of the course so many seconds after the run has started."""
+    return [line(started(run) + s, cores * s) for s in seconds]
+
+
+def ran(job_id: int, *seconds: int, cores=1, run: world.Run | None = None) -> world.Job:
+    """A job that ran once, an hour ago."""
+    run = run or world.Run(end=int(time.time()) - 3600, wall=3000)
+    return with_lines(world.ran(job_id, run), *lines_of(run, *seconds, cores=cores))
 
 
 def courses(landing) -> dict[int, dict]:
@@ -71,8 +84,9 @@ def counts(fetcher) -> list[float]:
 
 
 def test_the_course_of_a_job_is_written_with_its_row_of_trace(image, key, landing, tmp_path):
-    some, none, garbage = JOB, JOB + 1, JOB + 2
-    start = int(time.time()) - 3600 - 3000
+    some, none, garbage, eight = JOB, JOB + 1, JOB + 2, JOB + 3
+    run = world.Run(end=int(time.time()) - 3600, wall=3000)
+    start = started(run)
     # in the order in which they arrived; and whatever a user's program has put into the trace
     good = (line(start + 1210, 1210), line(start + 10, 10), line(start + 610, 610))
     hostile = (
@@ -85,14 +99,21 @@ def test_the_course_of_a_job_is_written_with_its_row_of_trace(image, key, landin
         f"{start + 760} [proc      ]: Execution completed. Time spent: real 1.0, user 2.0, sys 3.0, ",
         f"{start + 770} [trace     ]: '; DROP TABLE trace; -- {{1,2}} NULL",
     )
-    stub = rig.Stub(image, key, [with_lines(ran(some), *good, *hostile), ran(none), with_lines(ran(garbage), *hostile)], tmp_path)
-    record(landing, some, none, garbage)
+    jobs = [
+        with_lines(ran(some, run=run), *good, *hostile),
+        ran(none, run=run),
+        with_lines(ran(garbage, run=run), *hostile),
+        ran(eight, 10, 610, 1210, cores=8, run=run),  # its core seconds go eight times as fast as the clock
+    ]
+    stub = rig.Stub(image, key, jobs, tmp_path)
+    record(landing, some, none, garbage, eight)
     fetcher = fetching(image, key, stub, landing, tmp_path)
-    rig.wait_for(lambda: all(trace(landing, job) for job in (some, none, garbage)), 60)
-    rig.wait_for(lambda: counts(fetcher) == [1, 3, 2, 0], 20)
-    assert courses(landing) == {some: expected(10, 610, 1210)}
+    rig.wait_for(lambda: all(trace(landing, job) for job in (some, none, garbage, eight)), 60)
+    rig.wait_for(lambda: counts(fetcher) == [4, 6, 2, 0], 20)
+    assert courses(landing) == {some: expected(10, 610, 1210), none: EMPTY, garbage: EMPTY, eight: expected(10, 610, 1210, cores=8)}
+    assert courses(landing)[eight]["core_seconds"] == [80, 4880, 9680]
     share = (rig.REPO / "scripts/sql/usage.sql").read_text()  # what `make verify` asks
-    assert landing.rows(share) == [(3, Decimal("33.3"))]
+    assert landing.rows(share) == [(4, Decimal("100.0"), Decimal("50.0"))]
     check_metrics(fetcher.page("metrics"))
     fetcher.kill()
 
@@ -105,9 +126,8 @@ def test_a_course_is_replaced_when_the_row_of_trace_is_and_left_when_that_is_lef
     third = world.Run(end=now - 1800, wall=1000)
 
     def job(*runs, seconds):
-        start = runs[-1].end - runs[-1].wall
         earlier = [x for x in world.ran(again, *runs).trace.splitlines() if "[proc" in x][:-1]
-        return with_lines(world.ran(again, *runs), *earlier, *(line(start + s, s) for s in seconds))
+        return with_lines(world.ran(again, *runs), *earlier, *lines_of(runs[-1], *seconds))
 
     stub = rig.Stub(image, key, [job(first, seconds=(10, 610)), ran(late, 10, 620)], tmp_path)
     record(landing, again, late)
@@ -128,11 +148,13 @@ def test_a_course_is_replaced_when_the_row_of_trace_is_and_left_when_that_is_lef
     assert courses(landing)[again] == expected(20, 320, 620)
     rig.wait_for(lambda: noted(landing, again) == (True, True, "DONE"), 10)
 
-    # and once more, with a last run of which the trace says nothing: the course of the second must not stay
+    # and once more, with a last run of which the trace says nothing: the course of the second must not stay, and the row
+    # does, so that whoever loads the table further sees it change
+    written = version(landing, again)
     runs_again(stub, landing, job(first, second, third, seconds=()))
     rig.wait_for(lambda: read_again(fetcher)[0] == 2, 60)
-    assert again not in courses(landing) and trace(landing, again)["finaltimestamp"] == third.end * 1000
-    assert courses(landing) == {late: expected(10, 620)}
+    assert trace(landing, again)["finaltimestamp"] == third.end * 1000
+    assert courses(landing) == {again: EMPTY, late: expected(10, 620)} and version(landing, again) != written
     fetcher.kill()
 
 
@@ -173,33 +195,35 @@ def test_a_table_that_cannot_be_written_costs_no_row_of_trace(image, key, landin
 
 
 def test_a_course_that_the_database_refuses_leaves_the_row_of_trace(image, key, landing, tmp_path):
-    """Its own row of trace is written, with its flag; the courses of the others, too; and what an earlier run has left in
-    trace_usage goes. A row of trace that is refused takes no course with it, and leaves the old one."""
-    refused, fine, again, kept = JOB, JOB + 1, JOB + 2, JOB + 3
+    """Its own row of trace is written, with its flag, and empty lists in place of the course, which also replace what an
+    earlier run has left; the courses of the others are written. Where even the empty row is refused, the row of trace is
+    written alone. A row of trace that is refused takes no course with it, and leaves the old one."""
+    refused, fine, again, kept, never = JOB, JOB + 1, JOB + 2, JOB + 3, JOB + 4
     now = int(time.time())
     first = world.Run(end=now - 7200, state="ERROR_E", host="first.example", wall=1000)
 
     def job(job_id, *runs, seconds):
-        start = runs[-1].end - runs[-1].wall
-        return with_lines(world.ran(job_id, *runs), *(line(start + s, s) for s in seconds))
+        return with_lines(world.ran(job_id, *runs), *lines_of(runs[-1], *seconds))
 
-    landing.execute("ALTER TABLE trace_usage ADD CONSTRAINT refused CHECK (run_seconds[1] <> 7)")
+    landing.execute("ALTER TABLE trace_usage ADD CONSTRAINT refused CHECK (core_seconds[1] <> 7)")  # an empty list passes
+    landing.execute(f"ALTER TABLE trace_usage ADD CONSTRAINT never CHECK (job_id <> {never})")
     landing.execute("ALTER TABLE trace ADD CONSTRAINT refused CHECK (host <> 'second.example')")
-    stub = rig.Stub(image, key, [ran(refused, 7), ran(fine, 10), job(again, first, seconds=(10,)), job(kept, first, seconds=(10,))], tmp_path)
-    record(landing, refused, fine, again, kept)
+    jobs = [ran(refused, 7), ran(fine, 10), job(again, first, seconds=(10,)), job(kept, first, seconds=(10,)), ran(never, 10)]
+    stub = rig.Stub(image, key, jobs, tmp_path)
+    record(landing, refused, fine, again, kept, never)
     fetcher = fetching(image, key, stub, landing, tmp_path)
-    rig.wait_for(lambda: all(trace(landing, j) for j in (refused, fine, again, kept)), 60)
-    rig.wait_for(lambda: all(noted(landing, j)[0] for j in (refused, fine, again, kept)), 10)
-    assert courses(landing) == {j: expected(10) for j in (fine, again, kept)}
-    rig.wait_for(lambda: counts(fetcher)[3] == 1, 20)
+    rig.wait_for(lambda: all(trace(landing, j) for j in (refused, fine, again, kept, never)), 60)
+    rig.wait_for(lambda: all(noted(landing, j)[0] for j in (refused, fine, again, kept, never)), 10)
+    assert courses(landing) == {refused: EMPTY, **{j: expected(10) for j in (fine, again, kept)}}
+    rig.wait_for(lambda: counts(fetcher)[3] == 2, 20)
     rig.wait_for(lambda: noted(landing, again) == (True, True, "ERROR_E") and noted(landing, kept) == (True, True, "ERROR_E"), 10)
 
     runs_again(stub, landing, job(again, first, world.Run(end=now - 3600, host="third.example", wall=1000), seconds=(7,)))
     runs_again(stub, landing, job(kept, first, world.Run(end=now - 3600, host="second.example", wall=1000), seconds=(20,)))
     rig.wait_for(lambda: read_again(fetcher) == [1, 0, 1], 60)
-    assert trace(landing, again)["host"] == "third.example" and again not in courses(landing)
+    assert trace(landing, again)["host"] == "third.example" and courses(landing)[again] == EMPTY
     assert trace(landing, kept)["host"] == "first.example" and courses(landing)[kept] == expected(10)
-    assert counts(fetcher)[3] == 2
+    assert counts(fetcher)[3] == 3
     assert asked(stub, "GetTraceLog", kept) == 2
     fetcher.kill()
 

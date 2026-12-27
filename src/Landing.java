@@ -188,11 +188,11 @@ final class Landing implements Closeable {
      * loses a row, or writes it twice, when it stops in between. If the database refuses one for what is in it, the others are
      * written in halves, and that one gets its flag only, as with the collector.
      *
-     * With a trace goes its course into trace_usage, in the same statement. That never costs a row of trace: what the database
-     * will not take with its course is written without (keepUsage).
+     * With a trace goes its row of trace_usage, in the same statement (keepUsage). That never costs a row of trace: what the
+     * database will not take with its course is written with empty lists, and failing that without a row there.
      *
      * @param sent of a trace: when the question about each job was sent
-     * @param courses of traces: by job, for those whose trace has one
+     * @param courses of traces: by job; a row of trace without one here gets empty lists
      * @param kept for traces that are read again, or null: told of a job whose new row the database refuses. Its old row stays,
      *             and nothing is noted for it
      * @return the rows written into mon_jdls or trace
@@ -208,7 +208,7 @@ final class Landing implements Closeable {
         return details(kind, rows, sent, withUsage ? courses : null, kept);
     }
 
-    /** @param courses what trace_usage is to have of these jobs' rows of trace; null: the statement does not name that table */
+    /** @param courses for trace_usage, as of writeDetails; null: the statement does not name that table */
     private int details(Kind kind, Map<Long, Object[]> rows, Map<Long, Instant> sent, Map<Long, Usage> courses, LongConsumer kept)
             throws SQLException, InterruptedException, Dropped {
         try {
@@ -229,11 +229,11 @@ final class Landing implements Closeable {
                 columns.add(Arrays.stream(full).map(row -> row[column]).toArray(full[0][column] instanceof Long ? Long[]::new : String[]::new));
             }
             if (courses == null) return (int) write(kind == Kind.JDL ? Rows.JDLS : Rows.TRACES, columns.toArray(new Object[0][]))[0];
-            Long[] having = rows.keySet().stream().filter(job -> rows.get(job) != null && courses.containsKey(job)).toArray(Long[]::new);
-            columns.add(having);
+            Long[] with = rows.keySet().stream().filter(job -> rows.get(job) != null).toArray(Long[]::new);
+            columns.add(with);
             for (int c = 0; c < Usage.COLUMNS; c++) {
                 int column = c;
-                columns.add(Arrays.stream(having).map(job -> courses.get(job).lists[column]).toArray(String[]::new));
+                columns.add(Arrays.stream(with).map(job -> courses.getOrDefault(job, Usage.NONE).lists[column]).toArray(String[]::new));
             }
             long[] written = write(Rows.TRACES_AND_USAGE, columns.toArray(new Object[0][]));
             usage.courses(written[1], written[2]);
@@ -269,15 +269,16 @@ final class Landing implements Closeable {
     }
 
     /**
-     * For one trace that the database has refused together with what was to become of its course: perhaps it is the course. So
-     * first the row without one, which still takes away what an earlier run has left there; and if even that is refused, the
-     * statement that does not name trace_usage. Only what that one refuses too is the row's own fault.
+     * For one trace that the database has refused together with its row of trace_usage: perhaps it is that one. So first with
+     * empty lists in place of the course, which still replaces what an earlier run has left there; and if even that is refused,
+     * the statement that does not name trace_usage. Only what that one refuses too is the row of trace's own fault.
      */
     private int withoutItsCourse(long job, Map<Long, Object[]> row, Map<Long, Instant> sent, Map<Long, Usage> courses, LongConsumer kept, SQLException why)
             throws SQLException, InterruptedException, Dropped {
-        boolean had = courses.containsKey(job);
-        Log.line("trace of %d: the database refuses it %s: %s", job, had ? "with its course, trying without one" : "as it is, trying without naming trace_usage", why.getMessage());
-        int written = details(Kind.TRACE, row, sent, had ? Collections.emptyMap() : null, kept);
+        boolean had = courses.getOrDefault(job, Usage.NONE).lines > 0;
+        Log.line("trace of %d: the database refuses it %s: %s", job, had ? "with its course, trying with empty lists" : "as it is, trying without naming trace_usage",
+                why.getMessage());
+        int written = details(Kind.TRACE, row, sent, had ? Collections.singletonMap(job, Usage.NONE) : null, kept);
         if (had) usage.coursesRefused(written);
         return written;
     }

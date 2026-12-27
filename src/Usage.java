@@ -5,6 +5,7 @@ import java.util.PriorityQueue;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * The course of a job's CPU, memory and disk, as its row of trace_usage has it (docs/decisions/0011). The job's agent at CERN
@@ -15,9 +16,9 @@ import java.util.stream.Collectors;
  * FRUNTIME | RUNTIME | CPUUSAGE | MEMUSAGE | CPUTIME | RMEM | VMEM | NOCPUS | CPUFAMILY | CPUMHZ | RESOURCEUSAGE | RMEMMAX | VMEMMAX | DISK | DISKMAX
  * </pre>
  *
- * RUNTIME is not the time of a clock: it is the time since the job's start times the number of its cores (apmon's
- * MonitoredJob), and CPUUSAGE is CPUTIME in percent of it. They are kept as CERN has them; the columns' comments say what
- * they are (files/job-tables.sql).
+ * RUNTIME is not the time of a clock: it is the time since the job's start multiplied by the cores it was given (apmon's
+ * MonitoredJob), and CPUUSAGE is CPUTIME in percent of it. So it is kept as core_seconds, and run_seconds, the time of the
+ * clock, is told by when the line came and when the run started.
  *
  * Only the lines of the job's last run count. Any user of the Grid can write such a line, and a line can be cut off: only a
  * whole one with its 15 fields counts, and only where the seven we keep are plain numbers that the database takes. One space
@@ -46,18 +47,25 @@ final class Usage {
             + WHOLE + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL
             + ANY + ANY + ANY + ANY + ANY + ANY // NOCPUS, CPUFAMILY, CPUMHZ, RESOURCEUSAGE, RMEMMAX, VMEMMAX
             + " " + WHOLE + " \\d{1,9}[ \\t\\r]*$");
-    /** For each column of trace_usage after job_id the group of LINE. The first and the last are whole numbers. */
+    /**
+     * For each column of trace_usage after job_id and run_seconds the group of LINE: core_seconds, cpu_percent, cpu_seconds,
+     * memory_percent, rss_mb, virtual_mb, disk_mb. The first and the last are whole numbers.
+     */
     private static final int[] GROUP = {2, 3, 5, 4, 6, 7, 8};
-    static final int COLUMNS = GROUP.length;
+    static final int COLUMNS = 1 + GROUP.length;
+
+    // Of the next two, only the central services' [state ] lines: a user's program writes [trace ] lines.
     /**
      * A job is given to a computing element before each of its runs, also where it is put back to wait without a line that
-     * says it was resubmitted. Only the central services' [state ] lines say so.
+     * says it was resubmitted.
      */
     private static final Pattern ASSIGNED = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[state[ \\t]*\\]: "
             + "Job (?:ASSIGNED to: |state transition (?:from [A-Z_0-9]{1,30} )?to ASSIGNED\\b)");
+    private static final Pattern STARTED = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[state[ \\t]*\\]: "
+            + "Job state transition (?:from [A-Z_0-9]{1,30} )?to STARTED\\b");
 
     private static final class Line {
-        static final Comparator<Line> IN_TIME = Comparator.<Line>comparingLong(line -> line.at).thenComparingInt(Line::runSeconds);
+        static final Comparator<Line> IN_TIME = Comparator.<Line>comparingLong(line -> line.at).thenComparingInt(Line::coreSeconds);
         final long at; // when the central services got it, in seconds
         final Number[] values = new Number[GROUP.length];
 
@@ -70,40 +78,61 @@ final class Usage {
             }
         }
 
-        int runSeconds() {
+        int coreSeconds() {
             return values[0].intValue();
         }
     }
 
+    /** Of a trace without a line of its last run: a row all the same, with empty lists. */
+    static final Usage NONE = new Usage(List.of(), 0);
+
     final int lines;
     /** A PostgreSQL array as text for each column of trace_usage after job_id, in their order, each with `lines` values. */
-    final String[] lists = new String[GROUP.length];
+    final String[] lists = new String[COLUMNS];
 
-    private Usage(List<Line> course) {
+    private Usage(List<Line> course, long started) {
         lines = course.size();
-        for (int column = 0; column < lists.length; column++) {
+        // never negative: the first line can come before the change to STARTED is noted
+        lists[0] = array(course.stream().map(line -> Math.min(Integer.MAX_VALUE, Math.max(0, line.at - started))));
+        for (int column = 0; column < GROUP.length; column++) {
             int c = column;
-            lists[c] = course.stream().map(line -> line.values[c].toString()).collect(Collectors.joining(",", "{", "}"));
+            lists[c + 1] = array(course.stream().map(line -> line.values[c]));
         }
     }
 
-    /** @return the course of the job's last run; null where the text has no line of it */
+    private static String array(Stream<?> values) {
+        return values.map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
+    }
+
+    /** @return the course of the job's last run; NONE where the text has no line of it */
     static Usage of(String text) {
         long begins = Math.max(Rows.lastResubmission(text), latest(ASSIGNED, text));
+        long notYet = System.currentTimeMillis() / 1000 + 3600; // a line from the future is nobody's, as for the image's parser
         PriorityQueue<Line> newest = new PriorityQueue<>(Line.IN_TIME);
         for (Matcher m = LINE.matcher(text); m.find();) {
             long at = Long.parseLong(m.group(1));
-            if (at < begins) continue;
+            if (at < begins || at > notYet) continue;
             newest.add(new Line(at, m));
             if (newest.size() > MOST_LINES) newest.poll(); // the oldest
         }
-        if (newest.isEmpty()) return null;
+        if (newest.isEmpty()) return NONE;
         List<Line> course = new ArrayList<>(newest);
         course.sort(Line.IN_TIME);
-        // Where nothing says that a job has run again, its run time does: it begins anew.
+        // Where nothing says that a job has run again, its core seconds do: they begin anew.
         int first = 0;
-        for (int i = 1; i < course.size(); i++) if (course.get(i).runSeconds() < course.get(i - 1).runSeconds()) first = i;
-        return new Usage(course.subList(first, course.size()));
+        for (int i = 1; i < course.size(); i++) if (course.get(i).coreSeconds() < course.get(i - 1).coreSeconds()) first = i;
+        // The run's change to STARTED: after what an earlier run has left, and no later than the last line. Without one, the
+        // run's first line stands for it.
+        long after = first == 0 ? begins : course.get(first - 1).at + 1;
+        long started = course.get(first).at;
+        boolean noted = false;
+        for (Matcher m = STARTED.matcher(text); m.find();) {
+            long at = Long.parseLong(m.group(1));
+            if (at < after || at > course.get(course.size() - 1).at || noted && at <= started) continue;
+            started = at;
+            noted = true;
+        }
+        return new Usage(course.subList(first, course.size()), started);
     }
 
     /** The latest of the times that the pattern's first group finds; 0 where it finds none. */

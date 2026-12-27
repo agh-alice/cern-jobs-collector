@@ -56,7 +56,7 @@ def test_without_mlclient_the_chart_makes_the_same_tables_but_for_a_site_that_ma
     assert ours.pop("site_names") == "trace_site text primary key,site text not null"  # ours, not MLClient's
     # ours, as agreed with whoever reads it further: a change of a name or a type needs a word with them first
     assert ours.pop("trace_usage") == (
-        "job_id bigint primary key,run_seconds integer[] not null,cpu_percent real[] not null,cpu_seconds real[] not null,"
+        "job_id bigint primary key,run_seconds integer[] not null,core_seconds integer[] not null,cpu_percent real[] not null,cpu_seconds real[] not null,"
         "memory_percent real[] not null,rss_mb real[] not null,virtual_mb real[] not null,disk_mb integer[] not null"
     )
     assert ",site varchar(255)not null" in theirs["job_info"]

@@ -53,22 +53,21 @@ final class Rows {
             + " WHERE t.lastStatusChangeTimestamp IS NULL OR t.lastStatusChangeTimestamp < excluded.lastStatusChangeTimestamp";
     private static final String FLAGGED = "WITH flagged AS (" + TRACE_FLAGS + " RETURNING j.job_id)";
     static final String TRACES = FLAGGED + " " + TRACE_ROWS;
-    private static final String[] USAGE_LISTS = {"run_seconds integer[]", "cpu_percent real[]", "cpu_seconds real[]", "memory_percent real[]",
-        "rss_mb real[]", "virtual_mb real[]", "disk_mb integer[]"}; // as Usage has them, and files/job-tables.sql makes them
+    private static final String[] USAGE_LISTS = {"run_seconds integer[]", "core_seconds integer[]", "cpu_percent real[]", "cpu_seconds real[]",
+        "memory_percent real[]", "rss_mb real[]", "virtual_mb real[]", "disk_mb integer[]"}; // as Usage and files/job-tables.sql have them
     private static final String USAGE_COLUMNS = Arrays.stream(USAGE_LISTS).map(c -> c.split(" ")[0]).collect(Collectors.joining(", "));
     /**
-     * TRACES, and in the same statement, for the rows of trace that it writes and for no others, their course in trace_usage
-     * (Usage): it replaces the row of an earlier run, and where the new trace has none, that row goes. After the parameters of
-     * TRACES: the jobs that have a course, then for each list of trace_usage the text of each job's array, as one array of
-     * texts: unnest would take arrays of different lengths apart (PostgreSQL, functions-array). Returns how many rows of trace
-     * and of trace_usage it has written, and the lines in the latter.
+     * TRACES, and in the same statement, for the rows of trace that it writes and for no others, their rows of trace_usage
+     * (Usage): with empty lists where the trace has no line of a course. Nothing is ever deleted there: whoever loads it
+     * further goes by what was written. After the parameters of TRACES: the jobs with a row, then for each list of trace_usage
+     * the text of each job's array, as one array of texts: unnest would take arrays of different lengths apart (PostgreSQL,
+     * functions-array). Returns how many rows of trace and of trace_usage it has written, and the lines in the latter.
      */
     static final String TRACES_AND_USAGE = FLAGGED + ", written AS (" + TRACE_ROWS + " RETURNING t.job_id), "
-            + "course AS (SELECT * FROM unnest(?::bigint[]" + ", ?::text[]".repeat(USAGE_LISTS.length) + ") v (job_id, " + USAGE_COLUMNS + ")), "
-            + "gone AS (DELETE FROM trace_usage u USING written w WHERE u.job_id = w.job_id AND NOT EXISTS (SELECT FROM course c WHERE c.job_id = w.job_id)), "
             + "kept AS (INSERT INTO trace_usage (job_id, " + USAGE_COLUMNS + ") SELECT job_id, "
             + Arrays.stream(USAGE_LISTS).map(c -> c.replace(" ", "::")).collect(Collectors.joining(", "))
-            + " FROM course JOIN written USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
+            + " FROM unnest(?::bigint[]" + ", ?::text[]".repeat(USAGE_LISTS.length) + ") v (job_id, " + USAGE_COLUMNS + ") "
+            + "JOIN written USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
             + Arrays.stream(USAGE_COLUMNS.split(", ")).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
             + " RETURNING cardinality(run_seconds) AS lines) "
             + "SELECT (SELECT count(*) FROM written), count(*), coalesce(sum(lines), 0) FROM kept";

@@ -131,7 +131,7 @@ final class Metrics implements Usage.Counts {
         sample(s, "traces_read_again_total", "{result=\"replaced\"}", replaced);
         sample(s, "traces_read_again_total", "{result=\"the_same\"}", theSame);
         sample(s, "traces_read_again_total", "{result=\"gone\"}", gone);
-        one(s, "usage_rows_total", "counter", "Rows of trace_usage written", usageRows);
+        one(s, "usage_rows_total", "counter", "Rows of trace_usage written, those with empty lists among them", usageRows);
         one(s, "usage_lines_total", "counter", "Lines of what a job has used in those rows", usageLines);
         one(s, "usage_without_lines_total", "counter", "Traces read that have no such line of the last run", usageWithoutLines);
         one(s, "usage_refused_total", "counter", "Traces written without their course, which the database would not take", usageRefused);

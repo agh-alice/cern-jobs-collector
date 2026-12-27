@@ -30,7 +30,7 @@ final class Writer {
         final Kind kind;
         final List<Work.Job> jobs;
         final Object[] row; // of a JDL or a trace; null: only the flag
-        final Usage course; // of a trace: what goes into trace_usage; null: it has no line of it, or that table is not kept
+        final Usage course; // of a trace: what goes into trace_usage; null: there is no row of trace, or that table is not kept
         final Map<Long, Job> known; // for a status
 
         Answer(long lease, Instant sent, Kind kind, List<Work.Job> jobs, Object[] row, Usage course, Map<Long, Job> known) {

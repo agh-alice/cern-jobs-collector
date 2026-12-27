@@ -360,16 +360,16 @@ final class Fetcher {
         writer.write(new Writer.Answer(cern.lease(), cern.sent(), kind, one, row, course, null));
     }
 
-    /** The course in the trace, or null. Nothing that is wrong with reading it may cost the job its row of trace. */
+    /** The course in the trace. Nothing that is wrong with reading it may cost the job its row of trace. */
     private Usage course(long job, String text) {
         try {
             Usage course = Usage.of(text);
-            if (course == null) metrics.noCourse();
+            if (course.lines == 0) metrics.noCourse();
             return course;
         } catch (RuntimeException | StackOverflowError e) {
             Log.line("trace of %d: its course cannot be read: %s", job, e);
             metrics.coursesRefused(1);
-            return null;
+            return Usage.NONE;
         }
     }
 
