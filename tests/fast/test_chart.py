@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -168,6 +169,51 @@ def test_no_secret_is_rendered_and_every_password_is_a_reference():
                     for variable in one.get("env", []):
                         if re.search("PASS|SECRET|TOKEN", variable["name"]):
                             assert "secretKeyRef" in variable["valueFrom"], f"{name}: {variable['name']}"
+
+
+def changed_chart(tmp_path, file: str, old: str, new: str) -> dict:
+    """The chart as rendered for production, after `old` in one of its files has become `new`."""
+    copy = tmp_path / "chart"
+    shutil.copytree(CHART, copy)
+    text = (copy / file).read_text()
+    assert text.count(old) == 1, f"{old!r} in {file}"
+    (copy / file).write_text(text.replace(old, new))
+    return render(copy, PRODUCTION)
+
+
+def templates(docs) -> dict:
+    """The pod template of each Deployment: when it changes, the pods are replaced."""
+    return {name: d["spec"]["template"] for (kind, name), d in docs.items() if kind == "Deployment"}
+
+
+@pytest.mark.parametrize(
+    "file, old, new, part",
+    [
+        ("files/job-tables.sql", "CREATE TABLE IF NOT EXISTS mon_jdls", "CREATE TABLE  IF NOT EXISTS mon_jdls", "job-details-fetcher"),
+        ("files/job-details-indexes.sql", "GRANT SELECT", "GRANT  SELECT", "job-details-fetcher"),
+        ("templates/mlclient.yaml", "sleep 10 & wait", "sleep 11 & wait", "mlclient"),
+        ("templates/mlclient.yaml", "sslmode={{ .Values.mlclient.sslMode }}", "connectTimeout=5\nsslmode={{ .Values.mlclient.sslMode }}", "mlclient"),
+        ("templates/certificate-watch.yaml", "level: info", "level: debug", "cert-exporter"),
+    ],
+)
+def test_a_configmap_that_is_read_at_the_start_replaces_the_pod_when_it_changes(tmp_path, file, old, new, part):
+    docs = changed_chart(tmp_path, file, old, new)
+    name = next(name for name in templates(docs) if name.endswith(part))
+    assert {key: d for key, d in docs.items() if key[0] == "ConfigMap"} != {key: d for key, d in NOW.items() if key[0] == "ConfigMap"}, "the change is in a ConfigMap"
+    assert templates(docs)[name]["metadata"]["annotations"] != templates(NOW)[name]["metadata"]["annotations"]
+    assert {n: t for n, t in templates(docs).items() if n != name} == {n: t for n, t in templates(NOW).items() if n != name}, "and no other pod"
+
+
+def test_every_deployment_with_a_configmap_has_its_checksum():
+    for name, template in templates(NOW).items():
+        mounted = [v for v in template["spec"].get("volumes", []) if "configMap" in v]
+        assert bool(mounted) == ("checksum/config" in template["metadata"].get("annotations", {})), name
+
+
+def test_a_new_version_of_the_chart_alone_replaces_no_pod(tmp_path):
+    version = yaml.safe_load((CHART / "Chart.yaml").read_text())["version"]
+    docs = changed_chart(tmp_path, "Chart.yaml", f"\nversion: {version}\n", "\nversion: 99.0.0\n")
+    assert templates(docs) == templates(NOW)
 
 
 @pytest.mark.parametrize("values", sorted((CHART / "ci").glob("*-values.yaml")), ids=lambda path: path.stem)

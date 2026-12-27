@@ -44,6 +44,11 @@ spec:
   template:
     metadata:
       labels: {app: {{ $name }}}
+      annotations:
+        # The init container runs the ConfigMap's SQL when the pod starts: without this, a change of the SQL alone would leave
+        # the pod as it is, and never run (https://helm.sh/docs/howto/charts_tips_and_tricks/#automatically-roll-deployments).
+        # Of the files, not of the rendered ConfigMap as there: its labels name the chart's version.
+        checksum/config: {{ print (.Files.Get "files/job-tables.sql") (.Files.Get "files/job-details-indexes.sql") | sha256sum }}
     spec:
       automountServiceAccountToken: false
       # It writes a row and its flag together, so it can be stopped at any moment.
