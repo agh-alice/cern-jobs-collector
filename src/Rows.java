@@ -182,7 +182,7 @@ final class Rows {
      * the job's agent writes its TTL before the user's program starts, and the job is inserted before anything else.
      */
     private static long[] unread(String text) {
-        long resubmitted = lastRunAfter(text);
+        long resubmitted = lastResubmission(text);
         long asked = Long.MAX_VALUE, ttl = -1, inserted = Long.MAX_VALUE, master = -1;
         for (Matcher m = UNREAD.matcher(text); m.find();) {
             long at = Long.parseLong(m.group(1));
@@ -198,7 +198,7 @@ final class Rows {
     }
 
     /** When the job was last resubmitted, in seconds: what comes before is of an earlier run. 0 where it never was. */
-    static long lastRunAfter(String text) {
+    static long lastResubmission(String text) {
         return Usage.latest(RESUBMITTED, text);
     }
 

@@ -290,11 +290,11 @@ final class Landing implements Closeable {
 
     /**
      * The statement itself cannot be done, whatever is in the rows: a table or a right is missing (42), a trigger raises
-     * (P0), the object does not allow it (0A, 55) or is broken (XX). Waiting does not help.
+     * (P0), something is not supported (0A) or broken (XX). Waiting does not help, unlike with a lock or a full disk.
      */
     static boolean refusesTheStatement(SQLException e) {
         String state = String.valueOf(e.getSQLState());
-        return Arrays.asList("42", "P0", "0A", "55", "XX").stream().anyMatch(state::startsWith);
+        return Arrays.asList("42", "P0", "0A", "XX").stream().anyMatch(state::startsWith);
     }
 
     @Override

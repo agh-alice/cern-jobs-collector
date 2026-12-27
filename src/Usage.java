@@ -85,7 +85,7 @@ final class Usage {
 
     /** @return the course of the job's last run; null where the text has no line of it */
     static Usage of(String text) {
-        long begins = Math.max(Rows.lastRunAfter(text), latest(ASSIGNED, text));
+        long begins = Math.max(Rows.lastResubmission(text), latest(ASSIGNED, text));
         PriorityQueue<Line> newest = new PriorityQueue<>(Line.IN_TIME);
         for (Matcher m = LINE.matcher(text); m.find();) {
             long at = Long.parseLong(m.group(1));
