@@ -211,8 +211,9 @@ class Stub:
 
 class Fetcher:
     def __init__(
-        self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None, mean=None, running_ask=None
-    ):
+        self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None, mean=None, running_ask=None,
+        keep_usage=None,
+    ):  # fmt: skip
         self.state = work / f"{name}-state"
         self.state.mkdir(exist_ok=True)
         self.metrics_port = free_port()
@@ -227,6 +228,8 @@ class Fetcher:
             env["MEAN_REQUESTS_PER_SECOND"] = str(mean)
         if running_ask is not None:  # as the chart gives it where MLClient is off
             env["RUNNING_ASK_SECONDS"] = str(running_ask)
+        if keep_usage is not None:  # as the chart gives it, from fetcher.usage
+            env["KEEP_USAGE"] = keep_usage
         options = ["-Xmx1g", f"-Dfetcher.faster={faster}", f"-Djava.io.tmpdir={self.state}", *key.options, *options]
         with self.log.open("a") as log:
             self.process = image.java("Fetcher", options=options, first=first or image.guard, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)

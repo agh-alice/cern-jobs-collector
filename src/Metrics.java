@@ -10,7 +10,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /** What Prometheus reads, in its text format. How many jobs still wait is counted in the database, at every look. */
-final class Metrics {
+final class Metrics implements Usage.Counts {
     private static final double[] BUCKETS = {0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 10, 60};
     private static final Kind[] QUESTIONS = {Kind.STATUS, Kind.TRACE, Kind.JDL};
     /** What Fetcher.RECENT has after the number of jobs, in its order. */
@@ -32,6 +32,10 @@ final class Metrics {
     private long replaced;
     private long theSame;
     private long gone;
+    private long usageRows;
+    private long usageLines;
+    private long usageWithoutLines;
+    private long usageRefused;
     private long lastLook;
     private int unwritten;
     private double[] recent = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}; // not measured yet
@@ -74,6 +78,22 @@ final class Metrics {
         gone += none;
     }
 
+    @Override
+    public synchronized void courses(long rows, long lines) {
+        usageRows += rows;
+        usageLines += lines;
+    }
+
+    /** A trace with a row, whose text has no line of what the job's last run has used. */
+    synchronized void noCourse() {
+        usageWithoutLines++;
+    }
+
+    @Override
+    public synchronized void coursesRefused(long traces) {
+        usageRefused += traces;
+    }
+
     synchronized void lookFailed() {
         looksFailed++;
     }
@@ -111,6 +131,10 @@ final class Metrics {
         sample(s, "traces_read_again_total", "{result=\"replaced\"}", replaced);
         sample(s, "traces_read_again_total", "{result=\"the_same\"}", theSame);
         sample(s, "traces_read_again_total", "{result=\"gone\"}", gone);
+        one(s, "usage_rows_total", "counter", "Rows of trace_usage written", usageRows);
+        one(s, "usage_lines_total", "counter", "Lines of what a job has used in those rows", usageLines);
+        one(s, "usage_without_lines_total", "counter", "Traces read that have no such line of the last run", usageWithoutLines);
+        one(s, "usage_refused_total", "counter", "Traces written without their course, which the database would not take", usageRefused);
         family(s, "jobs_waiting", "gauge", "Jobs that lack something and whose turn has come, by what is asked for next");
         waiting(s, "jobs_waiting", Work.WAITING, 0);
         family(s, "jobs_later", "gauge", "Jobs that lack something and are not due yet: they still run, or the last answer was of no use");

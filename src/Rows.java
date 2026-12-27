@@ -45,12 +45,33 @@ final class Rows {
      * A job that has run again has a row already. It is replaced, every column of it, by a trace whose last change of status
      * is later; else it stays, and only the flags' note says that it was asked. Counts the rows written.
      */
-    static final String TRACES = "WITH flagged AS (" + TRACE_FLAGS + " RETURNING j.job_id) INSERT INTO trace AS t (" + TRACE_COLUMNS + ") "
+    private static final String TRACE_ROWS = "INSERT INTO trace AS t (" + TRACE_COLUMNS + ") "
             + "SELECT v.* FROM unnest(?::bigint[], ?::numeric[], ?::numeric[], ?::text[], ?::bigint[], ?::text[], ?::bigint[], ?::bigint[], ?::bigint[], "
             + "?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::bigint[], ?::text[], ?::bigint[]) v (" + TRACE_COLUMNS + ") "
             + "JOIN flagged USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
             + Arrays.stream(TRACE_COLUMNS.split(", ")).skip(1).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
             + " WHERE t.lastStatusChangeTimestamp IS NULL OR t.lastStatusChangeTimestamp < excluded.lastStatusChangeTimestamp";
+    private static final String FLAGGED = "WITH flagged AS (" + TRACE_FLAGS + " RETURNING j.job_id)";
+    static final String TRACES = FLAGGED + " " + TRACE_ROWS;
+    private static final String[] USAGE_LISTS = {"run_seconds integer[]", "cpu_percent real[]", "cpu_seconds real[]", "memory_percent real[]",
+        "rss_mb real[]", "virtual_mb real[]", "disk_mb integer[]"}; // as Usage has them, and files/job-tables.sql makes them
+    private static final String USAGE_COLUMNS = Arrays.stream(USAGE_LISTS).map(c -> c.split(" ")[0]).collect(Collectors.joining(", "));
+    /**
+     * TRACES, and in the same statement, for the rows of trace that it writes and for no others, their course in trace_usage
+     * (Usage): it replaces the row of an earlier run, and where the new trace has none, that row goes. After the parameters of
+     * TRACES: the jobs that have a course, then for each list of trace_usage the text of each job's array, as one array of
+     * texts: unnest would take arrays of different lengths apart (PostgreSQL, functions-array). Returns how many rows of trace
+     * and of trace_usage it has written, and the lines in the latter.
+     */
+    static final String TRACES_AND_USAGE = FLAGGED + ", written AS (" + TRACE_ROWS + " RETURNING t.job_id), "
+            + "course AS (SELECT * FROM unnest(?::bigint[]" + ", ?::text[]".repeat(USAGE_LISTS.length) + ") v (job_id, " + USAGE_COLUMNS + ")), "
+            + "gone AS (DELETE FROM trace_usage u USING written w WHERE u.job_id = w.job_id AND NOT EXISTS (SELECT FROM course c WHERE c.job_id = w.job_id)), "
+            + "kept AS (INSERT INTO trace_usage (job_id, " + USAGE_COLUMNS + ") SELECT job_id, "
+            + Arrays.stream(USAGE_LISTS).map(c -> c.replace(" ", "::")).collect(Collectors.joining(", "))
+            + " FROM course JOIN written USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
+            + Arrays.stream(USAGE_COLUMNS.split(", ")).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
+            + " RETURNING cardinality(run_seconds) AS lines) "
+            + "SELECT (SELECT count(*) FROM written), count(*), coalesce(sum(lines), 0) FROM kept";
     /**
      * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.
@@ -161,8 +182,7 @@ final class Rows {
      * the job's agent writes its TTL before the user's program starts, and the job is inserted before anything else.
      */
     private static long[] unread(String text) {
-        long resubmitted = 0;
-        for (Matcher m = RESUBMITTED.matcher(text); m.find();) resubmitted = Math.max(resubmitted, Long.parseLong(m.group(1)));
+        long resubmitted = lastRunAfter(text);
         long asked = Long.MAX_VALUE, ttl = -1, inserted = Long.MAX_VALUE, master = -1;
         for (Matcher m = UNREAD.matcher(text); m.find();) {
             long at = Long.parseLong(m.group(1));
@@ -175,6 +195,11 @@ final class Rows {
             }
         }
         return new long[] {ttl, master};
+    }
+
+    /** When the job was last resubmitted, in seconds: what comes before is of an earlier run. 0 where it never was. */
+    static long lastRunAfter(String text) {
+        return Usage.latest(RESUBMITTED, text);
     }
 
     /** Of a row of trace: the computing element that it names, trace.site; null without a row or a name. */

@@ -105,7 +105,7 @@ def test_a_start_after_a_crash_keeps_what_is_left_of_the_allowance(tmp_path):
 
 
 def test_the_fetcher_gets_every_setting_it_needs():
-    needed = set(re.findall(r'(?:need|number)\("(\w+)"\)', (REPO / "src/Fetcher.java").read_text()))
+    needed = set(re.findall(r'(?:need|number|unlessFalse)\("(\w+)"\)', (REPO / "src/Fetcher.java").read_text()))
 
     def given(rendered) -> set:
         return {e["name"] for e in container(rendered, "job-details-fetcher", "fetcher")["env"]}

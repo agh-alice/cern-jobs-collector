@@ -65,6 +65,10 @@ def test_rows_are_what_the_collector_writes(image, key, server, landing, tmp_pat
         different = {i: (a[i], b[i]) for i in a if a[i] != b[i]}
         assert not different, f"{table}: {len(different)} rows, such as {next(iter(different.items()))}"
     assert len(ours["mon_jdls"]) > 1980 and len(ours["trace"]) > 1980
+    # these rows of trace were written together with their courses, and are MLClient's all the same
+    courses = "SELECT count(*), count(*) FILTER (WHERE cardinality(rss_mb) = cardinality(run_seconds)) FROM trace_usage JOIN trace USING (job_id)"
+    ((written, whole),) = landing.rows(courses)
+    assert written == whole > 1800
 
     # never touched: the ingest goes by it after a failover
     after = dict(landing.rows("SELECT job_id, last_update FROM job_info"))

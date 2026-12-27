@@ -105,7 +105,7 @@ def _trace(rng: random.Random, job: Job, faster_start: int) -> str:
     for n in range(1, rng.randrange(1, 60)):
         cpu += rng.uniform(0, 70)
         lines.append(
-            f"{t + 12 + 60 * n} [proc      ]: 00:{n % 60:02d}:00 {60 * n} {rng.uniform(5, 130):.2f} 2.20 {cpu:.2f} {rng.uniform(1e2, 4e3):.2f} {rng.uniform(1e3, 9e3):.2f} 16 6 2095 289.11"
+            f"{t + 12 + 60 * n} [proc      ]: 00:{n % 60:02d}:00 {60 * n} {rng.uniform(5, 130):.2f} 2.20 {cpu:.2f} {rng.uniform(1e2, 4e3):.2f} {rng.uniform(1e3, 9e3):.2f} 16 6 2095 289.11 4096.00 9216.00 10 12"
         )
     if job.trouble == "infinite":
         lines = [line for line in lines if "[proc" not in line] + [f"{t + 14} [proc      ]: 00:01:00 60 {'9' * 60} 1 5.0 1 1 1 "]
@@ -159,7 +159,7 @@ def trace_of(job_id: int, *runs: Run) -> str:
                 f"{t + 1} [trace     ]: Running JAliEn JobAgent /1.6.1-1 on {run.host}",
                 f"{t + 2} [state     ]: Job state transition to STARTED |=| procinfotime: {t + 2} site: {run.site} started: {t + 2} node: {run.host} ",
                 f"{t + 3} [state     ]: Job state transition from STARTED to RUNNING |=| procinfotime: {t + 3} site: {run.site} started: {t + 3} spyurl: x node: {run.host} ",
-                f"{end - 30} [proc      ]: 00:01:00 {run.wall} 95.00 2.20 {run.cpu:.2f} {run.rss:.2f} {2 * run.rss:.2f} 16 6 2095 289.11",
+                f"{end - 30} [proc      ]: 00:01:00 {run.wall} 95.00 2.20 {run.cpu:.2f} {run.rss:.2f} {2 * run.rss:.2f} 16 6 2095 289.11 {run.rss:.2f} {2 * run.rss:.2f} 10 12",
             ]
         if run.ends:
             lines += [

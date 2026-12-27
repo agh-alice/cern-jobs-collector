@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Whether the jobs are complete, by what is in the database. Fails if less than MINIMUM percent of those that fell silent in
 # the last hour have what they should have, or if a submit time cannot be right. It also says how many jobs the fetcher has
-# stopped asking about without an end, and which computing elements have no site's name.
+# stopped asking about without an end, which computing elements have no site's name, and how many of the traces have the
+# course of their job.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/cluster.sh"
@@ -29,6 +30,9 @@ fi
 answer=$(ask "$(dirname "$0")/sql/earlier-run.sql")
 IFS='|' read -r finished earlier <<<"$answer"
 echo "Of ${finished:-?} DONE jobs of the last day with a trace, ${earlier:--} % have one that ended more than an hour before their last report"
+answer=$(ask "$(dirname "$0")/sql/usage.sql")
+IFS='|' read -r traces followed <<<"$answer"
+echo "Of ${traces:-?} traces read in the last day, ${followed:--} % have the course of the job's CPU, memory and disk in trace_usage"
 gone=$(ask "$(dirname "$0")/sql/without-end.sql")
 echo "Jobs whose last report is 1 to 2 days old and that have no end, so that nobody asks about them any more: ${gone:-?}"
 unnamed=$(ask "$(dirname "$0")/sql/unnamed-sites.sql")
