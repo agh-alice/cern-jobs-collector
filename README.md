@@ -5,7 +5,7 @@ Collects data about the jobs of the ALICE experiment at CERN, as they run on the
 | Program | Listens to or asks | Writes |
 |---|---|---|
 | **MLClient**, the inherited collector | MonALISA, ALICE's monitoring system: reports of the running jobs of all sites | one row per job: `job_info` |
-| **jobs-collector**, the new one | MonALISA: every change of status of every job, and CERN's counts of jobs by site, every two minutes | one row per change: `job_status_changes`; the counts: `job_counts` |
+| **jobs-collector**, the new one | MonALISA: every change of status of every job, and CERN's counts of jobs by site, every two minutes | one row per change: `job_status_changes`; the counts: `job_counts`; with `JOB_INFO` on, one row per job that runs: `job_info`, as MLClient does |
 | **job details fetcher** | JAliEn, ALICE's Grid middleware: description (JDL), status and trace of each job | `mon_jdls`, `trace`, and the status in `job_info` |
 
 ```mermaid
@@ -26,7 +26,7 @@ Released, see the [tags](https://github.com/agh-alice/cern-jobs-collector/tags),
 |---|---|
 | job details fetcher | in operation since 2026-12-23 |
 | MLClient, the inherited collector | in operation; its source is not here, only its image |
-| `jobs-collector`, the new one | on trial beside it since 2026-12-25, from the released chart and its own small image. It takes MLClient's place once it has shown that it misses nothing that matters ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)) |
+| `jobs-collector`, the new one | on trial beside it since 2026-12-25, from the released chart and its own small image. It takes MLClient's place ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)): with `JOB_INFO` on the fetcher needs no MLClient ([decision 10](docs/decisions/0010-the-new-collector-writes-job-info.md), [how to switch](docs/operations/collector.md#in-mlclients-place)) |
 
 MLClient and the fetcher still run there from an image that was built in datalake-v2 before the move. The one of this repository takes over in a change of its own, because it restarts both.
 
@@ -54,7 +54,7 @@ MLClient and the fetcher still run there from an image that was built in datalak
 
 ```bash
 make check                              # a minute, needs no image: before every commit
-make build && make test test-acceptance # 25 minutes, Linux and Docker
+make build && make test test-acceptance # 50 minutes, Linux and Docker
 ```
 
 `make` fetches what it needs into `build/`, in fixed versions with known checksums; you need Python 3.14, and Docker for the image. GitHub runs the same targets for every pull request. The tests start the image's own Java against a stub of CERN's server and a real PostgreSQL, in a network namespace that has nothing but its own 127.0.0.1. Without that they refuse to run.

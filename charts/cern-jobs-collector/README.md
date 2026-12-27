@@ -6,7 +6,7 @@ Collects data about the Grid jobs of the ALICE experiment into a PostgreSQL data
 |---|---|---|
 | MLClient, the inherited collector | `mlclient.enabled` | hears from MonALISA which jobs run |
 | its daily restart | `mlclient.restart.enabled` | a guard against its database writer hanging |
-| The new collector | `collector.enabled`, off | is to take MLClient's place ([decision 4](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/decisions/0004-replace-the-inherited-collector.md)); both may run side by side |
+| The new collector | `collector.enabled`, off | takes MLClient's place with `collector.settings.JOB_INFO: "on"` ([how](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/operations/collector.md#in-mlclients-place)); both may run side by side |
 | Job details fetcher | `fetcher.enabled` | asks JAliEn for each job's description, status and trace |
 | Certificate watch | `certificateWatch.enabled` | says how long the Grid certificate is valid |
 
@@ -14,7 +14,7 @@ Collects data about the Grid jobs of the ALICE experiment into a PostgreSQL data
 
 1. **You ask a production service of CERN.** Use a certificate of your own, of the ALICE virtual organisation, and tell the people who run ALICE's central services. The fetcher starts with 15 requests a second over one connection; go up in steps ([runbook](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/operations/job-details-fetcher.md)). More than 200 requests a second, more than 120 on average over a day, and more than 8 connections are refused.
 2. **A PostgreSQL database**, 16 or newer, and a user who owns it.
-3. **A node with 20 GiB of free memory** for MLClient.
+3. **A node with 20 GiB of free memory** for MLClient, where it runs.
 4. **Two Secrets.** The chart makes none:
 
 ```bash
@@ -65,7 +65,8 @@ Every setting, with its reason: `helm show values oci://ghcr.io/agh-alice/charts
 | more than 200 requests a second, a mean of more than 120 over a day, or more than 8 connections | CERN has been told of 120 and 8, and we read the 120 as a mean ([decision 8](https://github.com/agh-alice/cern-jobs-collector/blob/main/docs/decisions/0008-the-limit-is-a-mean.md)). The program refuses it, too |
 | a mean above the most in a second (`fetcher.meanRequestsPerSecond`) | one of the two is not what was meant |
 | a mean above 0 and below 1 | next to nothing of it could be saved up. 0 means: ask nothing |
-| the fetcher without MLClient | it takes its work from `job_info`, which only MLClient writes. The new collector has tables of its own, `job_status_changes` and `job_counts` |
+| the fetcher without a program that writes `job_info` | it takes its work from that table: from MLClient, or from the new collector with `JOB_INFO` on |
+| the new collector's `JOB_INFO` on without the fetcher | the fetcher's pod makes the tables that are not there and lets `job_info.site` be NULL |
 | a setting it does not know, or a number or switch given as text | Helm reads `"500 "` as 0 and `"false"` as true |
 
 ## Moving a running installation to this chart

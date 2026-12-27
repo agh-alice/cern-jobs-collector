@@ -4,7 +4,7 @@
 
 **The collector** subscribes to MonALISA, which pushes the measurements of running jobs. From each it takes the job's number and site and writes one row per job into `job_info`; every later event only moves `last_update`. That is how we learn that a job exists.
 
-**The job details fetcher** looks into the database every 5 seconds for jobs that lack something, and asks JAliEn for it: the description as soon as a job appears, the status once it has been silent for 5 minutes, the trace once it has ended. It asks at most 200 times a second, and 120 a second on average over a day ([decision 8](decisions/0008-the-limit-is-a-mean.md)).
+**The job details fetcher** looks into the database every 5 seconds for jobs that lack something, and asks JAliEn for it: the description as soon as a job appears, the status once it has been silent for 5 minutes, the trace once it has ended. A job of the new collector's that is seen to run is left alone for an hour, unless it reports. It asks at most 200 times a second, and 120 a second on average over a day ([decision 8](decisions/0008-the-limit-is-a-mean.md)).
 
 They share nothing but the database. Either can be stopped, restarted or replaced without the other.
 
@@ -12,7 +12,7 @@ A job can be started again under the same number. So one that reports after its 
 
 ## The new collector
 
-It is to take the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). It is on trial beside it since 2026-12-25; `collector.enabled` is off unless someone turns it on, and nothing loads its table further yet.
+It takes the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). It is on trial beside it since 2026-12-25; `collector.enabled` is off unless someone turns it on, and nothing loads its table further yet. With `JOB_INFO=on` it also writes `job_info`, so that the old one can go ([decision 10](decisions/0010-the-new-collector-writes-job-info.md)).
 
 **What it does.** CERN's central service reports every change of status of every ALICE job to MonALISA ([decision 6](decisions/0006-job-numbers-from-the-status-stream.md)). The program subscribes to that and adds each change as one row to `job_status_changes`. A row is never updated.
 
@@ -49,6 +49,8 @@ flowchart LR
 
 **CERN's counts.** Besides the changes it keeps the numbers that MonALISA publishes every two minutes, in `job_counts`, with views by the hour, the day and the set ([decision 7](decisions/0007-cerns-counts-of-jobs.md)). `JobCounts` takes their results before `StatusStream` sees them, joins the values of a site and time, and hands over only sets that nothing shows to be a part; `JobsWriter` writes them with `JobCountsTable` once a minute, when no change is left waiting. Whatever fails with them, the changes go on. `COUNTS=off` turns them off.
 
+**job_info**, with `JOB_INFO=on`. The statement that adds the changes writes, of those it has added, the jobs into `job_info`: a row for a job that has started or was on a machine, a new `last_update` for any change of a job that has one. Both or neither, and of two programs the first only. If `job_info` cannot be written, the changes go on alone; the jobs wait in memory and are written when it can (`JobInfo`).
+
 **In the program.** `JobsCollector` puts the parts together and watches for silence. `StatusStream` takes the library's results, `Changes` is what waits, `JobsWriter` writes it with `JobStatusTable`, `CollectorMetrics` reports. Only `MonalisaSource` touches the library's client, and no test starts it: the tests give results through the same interface, `Source`.
 
 ## Rules both keep to
@@ -57,7 +59,7 @@ flowchart LR
 |---|---|
 | **The database is the only memory.** No queue on disk, no state of their own | a restart or a failover of the database loses nothing that cannot be asked again |
 | **A row and its flag are written together, or not at all** | a job never looks complete without being so |
-| **Only the collector writes `last_update`** | whoever loads the data further uses it to find what was lost in a failover |
+| **Only a collector writes `last_update`** | whoever loads the data further uses it to find what was lost in a failover |
 | **What comes from CERN is stored as it came** | interpretation belongs to whoever reads it; a mistake here could not be repaired later |
 | **One copy of each** | two fetchers would double the load on CERN; a lock in the database lets only one of them ask. The new collector is the exception, below: it asks nobody anything |
 | **Judge them by the rows, not by their own word** | a dead collector has reported "queue 0, 0 ms" |
@@ -66,10 +68,11 @@ flowchart LR
 
 | Table | One row is | Written by |
 |---|---|---|
-| `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set`; the fetcher's own `status_read_at`, `trace_read_at`: as of when the status and the trace are | both |
+| `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set`; the fetcher's own `status_read_at`, `trace_read_at`: as of when the status and the trace are | MLClient, or the new collector with `JOB_INFO` on; and the fetcher |
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
 | `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
+| `site_names` | the site of one computing element, as MonALISA names it: what the fetcher makes `job_info.site` of ([decision 10](decisions/0010-the-new-collector-writes-job-info.md)) | the fetcher's first step; a person, for a new element |
 | `job_counts` | CERN's counts of jobs at one time and site, or of all jobs: `at`, `site`, running, waiting, ..., and how many entered each state. Never deleted. Its columns are documented in the database | new collector |
 
 The MonALISA library also keeps tables of its own (`monitor_s_*`: the CPU use of each job, for some hours).

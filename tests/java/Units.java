@@ -568,6 +568,37 @@ final class Units {
         check(one(work).id == 1, "an hour after the new report");
     }
 
+    /** Where the chart says that ends are told, a job that runs waits that long, not a minute; else it waits ever longer. */
+    static void aRunningJobWaitsAsLongAsItIsToBeLeftAlone(Path dir) throws Exception {
+        for (double runningAsk : new double[] {3600, 0}) {
+            Work.Missing trace = new Work.Missing(Kind.STATUS, true, 900);
+            Work work = new Work(runningAsk, trace);
+            found(work, trace, System.nanoTime(), List.of(new long[] {1, 200}));
+            work.lineUp();
+            Work.Job job = one(work);
+            work.status(job, false, false); // it runs
+            double seconds = secondsUntil(job);
+            check(Math.abs(seconds - (runningAsk > 0 ? runningAsk : 60)) < 5, "asked again after so many seconds", seconds);
+        }
+    }
+
+    /** Also if no look ran while it was not silent, and so none has forgotten it. */
+    static void aJobThatHasReportedSinceIsAskedAboutAtOnce(Path dir) throws Exception {
+        Work.Missing trace = new Work.Missing(Kind.STATUS, true, 900);
+        Work work = new Work(3600, trace);
+        int fast = 300 / 60; // five minutes of silence in fast motion, in the database's seconds
+        found(work, trace, System.nanoTime(), List.of(new long[] {1, 200}));
+        work.lineUp();
+        work.status(one(work), false, false); // it runs
+        found(work, trace, System.nanoTime(), List.of(new long[] {1, 201}));
+        work.lineUp();
+        Thread.sleep(300); // it asks about the status now and then
+        check(work.next() == null, "no report since: it waits on");
+        found(work, trace, System.nanoTime(), List.of(new long[] {1, fast})); // reported, and silent again
+        work.lineUp();
+        check(one(work).id == 1, "asked at once");
+    }
+
     /** New lines are made without a pause, while eight threads take jobs from the old ones and finish them. */
     static void whileALineIsMadeNothingIsLostOrAskedTwice(Path dir) throws Exception {
         int n = 100_000;

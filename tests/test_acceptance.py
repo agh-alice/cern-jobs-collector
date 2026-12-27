@@ -3,6 +3,9 @@
 40 new jobs a second for 150 seconds, a server 45 ms away, and one trouble after the other. All waiting times are six
 times shorter than in reality (`FASTER`), so the seven minutes a job may take are 70 seconds here. Rates are not
 scaled: the limit is the one planned for that load.
+
+Once with the jobs recorded as MLClient does, which hears of a running job every two minutes, and once by the new
+collector, which hears only when a job's status changes.
 """
 
 from __future__ import annotations
@@ -14,7 +17,9 @@ import os
 import threading
 import time
 
+import collector_rig
 import psycopg2
+import pytest
 import rig
 import world
 
@@ -24,6 +29,7 @@ PER_SECOND, SECONDS = 40, 150
 REPORT_EVERY = 120 / FASTER  # a running job is heard of every two minutes
 ALLOWED = 7 * 60 / FASTER
 WRITE = 0.05  # what a write to the database takes, not scaled either
+NUMBERS = {"DONE": 15, "DONE_WARN": 16, "ERROR_E": -3, "ERROR_V": -10, "EXPIRED": -12, "KILLED": -14}  # CERN's, of the statuses
 
 
 class Collector(threading.Thread):
@@ -60,6 +66,74 @@ class Collector(threading.Thread):
             time.sleep(0.1)
 
 
+def changes(job: world.Job) -> list[tuple[float, int, int]]:
+    """What the stream tells of a job: (when, job, status). Assigned, started, running; saving and its end; and so again."""
+    runs = [(job.start, job.end, "ERROR_E" if job.second_run else job.status)] + ([(*job.second_run, "DONE")] if job.second_run else [])
+    told = []
+    for start, end, last in runs:
+        told += [(start, job.id, 6), (start + 0.001, job.id, 7), (start + 0.002, job.id, 10), (end, job.id, 11), (end + 0.001, job.id, NUMBERS[last])]
+    return told
+
+
+class Stream(threading.Thread):
+    """Records the jobs as the new collector does: it is the program itself, told each change when it happens."""
+
+    def __init__(self, image, landing, work, jobs):
+        super().__init__(daemon=True)
+        env = {"JOB_INFO": "on", "SILENCE_SECONDS": "86400"}
+        self.program = collector_rig.Collector(image, landing, work, env=env, faster=FASTER)
+        self.program.wait_up(landing)
+        self.due = collections.deque(sorted(change for j in jobs for change in changes(j)))
+        self.last_report: dict[int, float] = {}
+        self.stopped = False
+
+    def stop(self) -> None:
+        """Tells nothing more, and ends the program, which has had to write job_info without a failure all the while."""
+        self.stopped = True
+        self.join()
+        assert self.program.metrics()["job_info_writes_failed_total"] == 0, self.program.log.read_text()
+        self.program.kill()
+
+    def run(self):
+        while self.due and not self.stopped:
+            now = time.time()
+            batch = []
+            while self.due and self.due[0][0] <= now:
+                batch.append(self.due.popleft())
+            if batch:
+                self.program.tell(collector_rig.Change(job, status, int(at * 1000)) for at, job, status in batch)
+                self.last_report.update({job: time.time() for _, job, _ in batch})
+            time.sleep(0.1)
+
+
+def about_the_late(late, requests, complete, last_report, begin) -> dict:
+    """Where the time of the jobs went that were not complete in time, so that a run that fails says more than a share."""
+    first: dict[tuple[str, int], float] = {}
+    asked_before = set()  # about its status, before its last report: seen to run
+    wanted = {j.id for j in late}
+    for r in requests:
+        for job in wanted.intersection(r.jobs):
+            if r.at > last_report[job]:
+                first.setdefault((r.kind, job), r.at - last_report[job])
+            elif r.kind == "GetPS":
+                asked_before.add(job)
+
+    def middle(values) -> float | None:
+        values = sorted(values)
+        return round(values[len(values) // 2], 1) if values else None
+
+    return {
+        "jobs": len(late),
+        "by the second of their last report": dict(sorted(collections.Counter(int(last_report[j.id] - begin) // 10 * 10 for j in late).items())),
+        "asked about their status before their last report": len(asked_before),
+        "never asked about their status afterwards": sum(("GetPS", j.id) not in first for j in late),
+        "median seconds from their last report to GetPS, GetTraceLog, complete": [
+            middle(first[kind, j.id] for j in late if (kind, j.id) in first) for kind in ("GetPS", "GetTraceLog")
+        ]
+        + [middle(complete[j.id] - last_report[j.id] for j in late if j.id in complete)],
+    }
+
+
 class Watch(threading.Thread):
     """Notes when each job was first seen with all its details, by asking the database, not the fetcher."""
 
@@ -84,15 +158,19 @@ class Watch(threading.Thread):
             time.sleep(0.5)
 
 
-def test_acceptance(image, key, server, landing, tmp_path):
-    begin = time.time() + 3
+@pytest.mark.parametrize("recorded_by", ["mlclient", "stream"])
+def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
+    begin = time.time() + 6
     jobs = world.make(PER_SECOND * SECONDS, begin, PER_SECOND, (20, 60), again_after=20)
     stub = rig.Stub(image, key, jobs, tmp_path)
-    collector, watch = Collector(landing, jobs), Watch(landing)
+    rig.name_the_made_up_element(landing)
+    collector = Collector(landing, jobs) if recorded_by == "mlclient" else Stream(image, landing, tmp_path, jobs)
+    watch = Watch(landing)
     road = rig.SlowRoad(server, WRITE)
 
     def fetcher(name):
-        return rig.Fetcher(image, key, stub.port, landing, tmp_path, name, RATE, CONNECTIONS, FASTER, road=road)
+        ask = 3600 if recorded_by == "stream" else None  # as the chart does where MLClient is off
+        return rig.Fetcher(image, key, stub.port, landing, tmp_path, name, RATE, CONNECTIONS, FASTER, road=road, running_ask=ask)
 
     events = []
 
@@ -149,6 +227,8 @@ def test_acceptance(image, key, server, landing, tmp_path):
     ours = rig.rows(landing)
     time.sleep(1)
     requests = stub.requests()
+    if recorded_by == "stream":
+        collector.stop()
 
     # --- the measurements, before anything can fail
     recorded = [j for j in fine if j.id in ours["job_info"]]
@@ -171,6 +251,13 @@ def test_acceptance(image, key, server, landing, tmp_path):
         "asked again for a JDL or trace": sum(n - 1 for (kind, job), n in asks.items() if kind != "GetPS" and n > 1),
         "CPUs in use, most memory in MB (heap limit 1 GB)": [round(cpu, 2), memory],
         "events": events,
+        "not complete in time": about_the_late(
+            [j for j in recorded if watch.complete.get(j.id, float("inf")) - collector.last_report[j.id] > ALLOWED],
+            requests,
+            watch.complete,
+            collector.last_report,
+            begin,
+        ),
     }
     print(json.dumps(result, indent=1))
     if os.environ.get("RESULT"):
@@ -186,6 +273,8 @@ def test_acceptance(image, key, server, landing, tmp_path):
     for table in ours:
         for job in collectors[table].keys() & {j.id for j in recorded}:
             theirs = collectors[table][job]
+            if table == "job_info":  # the site is of the job's last run, by the element that its trace names
+                theirs = rig.but_for_the_site(ours, collectors, job, "Made-Up" if recorded_by == "mlclient" else None)
             if table == "trace" and job in ours[table]:
                 theirs = rig.but_for_what_we_read(ours[table][job], theirs)  # two columns differ on purpose
             if ours[table].get(job) != theirs:

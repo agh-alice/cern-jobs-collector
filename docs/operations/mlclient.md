@@ -48,7 +48,7 @@ openssl rand -hex 32 | tr -d '\n' | kubectl create secret generic database --fro
 
 The driver in the image is PostgreSQL 42.4.0. It speaks SCRAM-SHA-256, but refuses a password stored with fewer than 4,096 rounds, and MLClient then stops without a word.
 
-**After changing either one, restart the programs:** they read them only when they start.
+**After changing either one, restart the programs:** they read them only when they start. The certificate is read by MLClient and the fetcher; the password by these two and the new collector (`make collector-restart`).
 
 ```bash
 make mlclient-restart NAMESPACE=... CONTEXT=... CONFIRM=yes
@@ -85,7 +85,7 @@ The last two are there so that silence never means "fine": a missing file gives 
    ```
    If something else fills the Secret (External Secrets, for instance), it refuses: do the same with the Secret that one reads.
 3. The watch notices by itself, within a minute or two, and the alert ends.
-4. Restart **both** programs, as in section 3. Nothing else restarts the fetcher.
+4. Restart MLClient, where it runs, and the fetcher, as in section 3. Nothing else restarts the fetcher.
 5. `make certificate` again: it says so if one still uses the old one.
 6. Tell whoever else uses the same certificate.
 
@@ -93,7 +93,7 @@ The last two are there so that silence never means "fine": a missing file gives 
 
 First the Secrets, then the chart: without them the pod waits (`CreateContainerConfigError`), and `GridCertificateNotMonitored` fires. How to install: the [chart's README](../../charts/cern-jobs-collector/README.md). A healthy start logs that it has found MonALISA and subscribed.
 
-Stopping it is `mlclient.enabled: false`, and then also `fetcher.enabled: false`. The tables stay. Scaling the Deployment to 0 does not last where something like Argo CD puts it back.
+Stopping it is `mlclient.enabled: false`. The fetcher takes its work from `job_info`, so something else has to write that: the new collector with `JOB_INFO` on ([collector.md](collector.md#in-mlclients-place)). Without it the fetcher has to go, too (`fetcher.enabled: false`); the chart refuses anything else. The tables stay. Scaling the Deployment to 0 does not last where something like Argo CD puts it back.
 
 ```bash
 make mlclient-restart NAMESPACE=... CONTEXT=... CONFIRM=yes     # restart it now
@@ -195,6 +195,6 @@ What follows from it:
 
 ### Switching it off
 
-Set `cern-jobs-collector.mlclient.enabled: false`, and the fetcher's with it, in `envs/prod/orchestration/values.yaml` **only**. Switched off in the storage chart as well, the user's password goes back to that of `landing-app`: at once or at the next restart of the instance manager, depending on what that remembers. Do not rely on either; if anything still uses the password of `landing-mon-user`, change that first.
+Set `cern-jobs-collector.mlclient.enabled: false`, and either the new collector's `JOB_INFO` to `"on"` or the fetcher off, in `envs/prod/orchestration/values.yaml` **only**. Switched off in the storage chart as well, the user's password goes back to that of `landing-app`: at once or at the next restart of the instance manager, depending on what that remembers. Do not rely on either; if anything still uses the password of `landing-mon-user`, change that first.
 
 What is switched off is removed, the two Secrets with it (`creationPolicy: Owner`). The tables stay.

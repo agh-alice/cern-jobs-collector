@@ -1,5 +1,5 @@
 # promtool unit tests for the alerts of the new collector (run by tests/fast/test_alerts.py against the chart with
-# ci/production-values.yaml and collector.enabled).
+# ci/production-values.yaml, collector.enabled and JOB_INFO=on).
 rule_files: [rules.yaml]
 evaluation_interval: 1m
 tests:
@@ -229,3 +229,65 @@ tests:
     alert_rule_test:
       - {eval_time: 55m, alertname: JobsCollectorMemory, exp_alerts: []}
       - {eval_time: 70m, alertname: JobsCollectorMemory, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs, job: jobs-collector, pod: b}}]}
+
+  - name: job-info-is-written-and-a-short-trouble-is-no-alarm
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_changes_total{namespace="jobs",job="jobs-collector",pod="a",status="RUNNING"}', values: '0+100x90'}
+      - {series: 'jobs_collector_job_info_rows_written_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+100x90'}
+      # the one that comes second writes none
+      - {series: 'jobs_collector_job_info_rows_written_total{namespace="jobs",job="jobs-collector",pod="b"}', values: '0x90'}
+      # the table is held for five minutes
+      - {series: 'jobs_collector_job_info_jobs_owed{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x20 500+500x4 0x65'}
+      - {series: 'jobs_collector_job_info_changes_left_out_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x90'}
+    alert_rule_test:
+      - {eval_time: 26m, alertname: JobsCollectorJobInfo, exp_alerts: []}
+      - {eval_time: 60m, alertname: JobsCollectorJobInfo, exp_alerts: []}
+      - {eval_time: 60m, alertname: JobsCollectorJobInfoDrops, exp_alerts: []}
+
+  - name: jobs-wait-for-job-info
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_changes_total{namespace="jobs",job="jobs-collector",pod="a",status="RUNNING"}', values: '0+100x90'}
+      - {series: 'jobs_collector_job_info_rows_written_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+100x10 1000x80'}
+      - {series: 'jobs_collector_job_info_jobs_owed{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x10 500+500x80'}
+    alert_rule_test:
+      - {eval_time: 19m, alertname: JobsCollectorJobInfo, exp_alerts: []}
+      - {eval_time: 23m, alertname: JobsCollectorJobInfo, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs}}]}
+
+  - name: jobs-run-and-none-gets-a-row
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_changes_total{namespace="jobs",job="jobs-collector",pod="a",status="RUNNING"}', values: '0+100x90'}
+      - {series: 'jobs_collector_job_info_rows_written_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x90'}
+      - {series: 'jobs_collector_job_info_jobs_owed{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x90'}
+    alert_rule_test:
+      - {eval_time: 8m, alertname: JobsCollectorJobInfo, exp_alerts: []}
+      - {eval_time: 30m, alertname: JobsCollectorJobInfo, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs}}]}
+
+  - name: an-image-that-knows-no-job-info-has-no-such-metrics
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_changes_total{namespace="jobs",job="jobs-collector",pod="a",status="RUNNING"}', values: '0+100x90'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: JobsCollectorJobInfo, exp_alerts: [{exp_labels: {severity: warning, namespace: jobs}}]}
+
+  - name: jobs-only-wait-in-the-queue-and-get-no-row
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_rows_written_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0+600x60'}
+      - {series: 'jobs_collector_changes_total{namespace="jobs",job="jobs-collector",pod="a",status="WAITING"}', values: '0+600x60'}
+      - {series: 'jobs_collector_changes_total{namespace="jobs",job="jobs-collector",pod="a",status="RUNNING"}', values: '7x60'}
+      - {series: 'jobs_collector_job_info_rows_written_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x60'}
+      - {series: 'jobs_collector_job_info_jobs_owed{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x60'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: JobsCollectorJobInfo, exp_alerts: []}
+
+  - name: no-room-for-the-jobs-that-wait
+    interval: 1m
+    input_series:
+      - {series: 'jobs_collector_job_info_changes_left_out_total{namespace="jobs",job="jobs-collector",pod="a"}', values: '0x20 300x40'}
+    alert_rule_test:
+      - {eval_time: 19m, alertname: JobsCollectorJobInfoDrops, exp_alerts: []}
+      - {eval_time: 25m, alertname: JobsCollectorJobInfoDrops, exp_alerts: [{exp_labels: {severity: critical, namespace: jobs, job: jobs-collector, pod: a}}]}
+      - {eval_time: 45m, alertname: JobsCollectorJobInfoDrops, exp_alerts: []}

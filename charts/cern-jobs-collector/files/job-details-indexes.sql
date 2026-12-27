@@ -1,5 +1,5 @@
--- For the job details fetcher (docs/operations/job-details-fetcher.md), run by psql before it starts.
--- First the indexes, then two columns of its own (the end of this file).
+-- For the job details fetcher (docs/operations/job-details-fetcher.md), run by psql before it starts, after job-tables.sql.
+-- First the indexes, then two columns of its own, and site may be NULL (the end of this file).
 --
 -- Which jobs have no JDL, which no trace, and which have one but may be started again: without these
 -- every look reads the whole table. CONCURRENTLY: the collector goes on writing.
@@ -23,6 +23,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS job_info_not_done_idx ON job_info (job_i
 -- When the fetcher sent the question whose answer is in the row, by its own clock; NULL for rows from before. Looked up
 -- first: ADD COLUMN IF NOT EXISTS locks the table before it looks, and a column that is there takes no lock here at all.
 --
+-- And site, which MLClient made NOT NULL, may be NULL: the new collector gives a job its row without one, and the fetcher
+-- fills it in from the trace (docs/decisions/0010). Until this is done that collector cannot write job_info, and tries again.
+--
 -- ALTER TABLE takes the whole table, and while it waits for that, everybody else waits behind it, MLClient's writes, 700 a
 -- second, too. So it waits 2 s and no longer, five times at most, 10 s apart, and then fails and says who holds the table:
 -- Kubernetes starts it again, after a growing pause. (More than deadlock_timeout, 1 s, or an autovacuum at work on the
@@ -32,20 +35,24 @@ DECLARE
   held text[];
   holders text;
 BEGIN
-  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname IN ('status_read_at', 'trace_read_at') AND NOT attisdropped) = 2 THEN
+  IF (SELECT count(*) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname IN ('status_read_at', 'trace_read_at') AND NOT attisdropped) = 2
+     AND NOT (SELECT attnotnull FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname = 'site') THEN
     RETURN;
   END IF;
   SET LOCAL lock_timeout = '2s';
   FOR try IN 1..5 LOOP
     BEGIN
-      ALTER TABLE job_info ADD COLUMN IF NOT EXISTS status_read_at timestamptz, ADD COLUMN IF NOT EXISTS trace_read_at timestamptz;
+      ALTER TABLE job_info ADD COLUMN IF NOT EXISTS status_read_at timestamptz, ADD COLUMN IF NOT EXISTS trace_read_at timestamptz,
+        ALTER COLUMN site DROP NOT NULL;
+      COMMENT ON COLUMN job_info.site IS
+        'Where the job ran: from the new collector''s rows, the site of its last run as its trace says it, NULL until that is read; from MLClient, the site of its first report';
       COMMENT ON COLUMN job_info.status_read_at IS
         'When the job details fetcher sent the question whose answer gave status and job_submit_timestamp. A status that is confirmed is not written again. NULL: from before';
       COMMENT ON COLUMN job_info.trace_read_at IS
         'The row in trace is as of this moment: when the job details fetcher sent the last question that CERN answered with a trace. Earlier than last_update: the row may be out of date (the job may have run again). NULL: no answer since this column is there';
       RETURN;
     EXCEPTION WHEN lock_not_available THEN
-      RAISE NOTICE 'job_info is held: try % of 5 to add the two columns', try;
+      RAISE NOTICE 'job_info is held: try % of 5 to add the two columns and to let site be NULL', try;
     END;
     IF try < 5 THEN
       PERFORM pg_sleep(10);
@@ -58,7 +65,7 @@ BEGIN
       coalesce(state, 'state not shown to this user'), mode, relation::regclass), ', ') INTO holders
     FROM pg_locks LEFT JOIN pg_stat_activity USING (pid)
     WHERE relation = 'job_info'::regclass AND granted AND virtualtransaction = ANY(held) AND pid <> pg_backend_pid();
-  RAISE EXCEPTION 'could not add the columns status_read_at and trace_read_at to job_info: five tries, each waited 2 s for the lock. Held by: %',
+  RAISE EXCEPTION 'could not add the columns status_read_at and trace_read_at to job_info, or let site be NULL: five tries, each waited 2 s for the lock. Held by: %',
       coalesce(holders, 'nobody any more')
     USING HINT = 'Kubernetes starts this step again, after a growing pause, and the job details fetcher starts when it has worked. If it goes on like this, see why that program holds the table so long, and end its session if it should not.';
 END

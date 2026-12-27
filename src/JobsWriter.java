@@ -14,7 +14,8 @@ import java.util.Map;
  * the connection has broken: an asynchronous replica that takes over may not have had it yet. A repeat changes nothing.
  *
  * CERN's counts of jobs are written over the same connection, once a minute and only when no full batch of changes waits:
- * whatever becomes of that, the changes go on.
+ * whatever becomes of that, the changes go on. So it is with job_info, which goes with the changes and has its own way back
+ * if it fails: JobInfo.
  */
 final class JobsWriter {
     private static final int BATCH = 5000;
@@ -116,7 +117,10 @@ final class JobsWriter {
                 said = "";
                 wait = 1;
                 // The changes first, always: not while a full batch of them waits, nor on the way to the end.
-                if (batch.size() < BATCH && !finishing) writeCounts();
+                if (batch.size() < BATCH && !finishing) {
+                    table.writeOwed(); // what job_info is still owed, a portion at a time
+                    writeCounts();
+                }
                 // A full batch means there is more: at once.
                 if (batch.size() < BATCH) changes.await(BATCH, Time.nanos(EVERY));
             } catch (SQLException e) {

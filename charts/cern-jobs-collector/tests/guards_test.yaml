@@ -23,17 +23,38 @@ tests:
     asserts: [{notFailedTemplate: {}}]
   - it: has no fetcher when nobody records the jobs
     set: {mlclient.enabled: false}
-    asserts: [{failedTemplate: {errorPattern: needs mlclient.enabled}}]
-  # it writes job_status_changes, and the fetcher takes its work from job_info: it would find nothing, without a word
-  - it: has no fetcher beside the new collector alone
+    asserts: [{failedTemplate: {errorPattern: needs a program that writes job_info}}]
+  # without JOB_INFO it writes job_status_changes only, and the fetcher would find nothing, without a word
+  - it: has no fetcher beside a new collector that does not write job_info
     set: {mlclient.enabled: false, collector.enabled: true}
-    asserts: [{failedTemplate: {errorPattern: "needs mlclient.enabled.*job_info"}}]
+    asserts: [{failedTemplate: {errorPattern: needs a program that writes job_info}}]
+  - it: has no fetcher beside a new collector that is off, whatever its settings say
+    set: {mlclient.enabled: false, collector.settings.JOB_INFO: "on"}
+    asserts: [{failedTemplate: {errorPattern: needs a program that writes job_info}}]
+  - it: runs the fetcher with the new collector alone, which writes job_info
+    set: {mlclient.enabled: false, collector.enabled: true, collector.settings.JOB_INFO: "on"}
+    asserts: [{notFailedTemplate: {}}]
+  - it: lets both write job_info
+    set: {collector.enabled: true, collector.settings.JOB_INFO: "on"}
+    asserts: [{notFailedTemplate: {}}]
+  - it: does not mind MLClient's loops where there is no MLClient
+    set: {mlclient.enabled: false, mlclient.detailLoops: true, collector.enabled: true, collector.settings.JOB_INFO: "on"}
+    asserts: [{notFailedTemplate: {}}]
+  - it: wants the fetcher where the new collector writes job_info, as its pod prepares the table
+    set: {collector.enabled: true, collector.settings.JOB_INFO: "on", fetcher.enabled: false, mlclient.detailLoops: true}
+    asserts: [{failedTemplate: {errorPattern: needs fetcher.enabled}}]
+  - it: wants somebody to ask also where only the new collector writes job_info
+    set: {mlclient.enabled: false, collector.enabled: true, collector.settings.JOB_INFO: "on", fetcher.maxRequestsPerSecond: 0}
+    asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]
   - it: lets the new collector run beside MLClient
     set: {collector.enabled: true}
     asserts: [{notFailedTemplate: {}}]
   - it: lets the new collector run alone, without the details that nobody could fetch
     set: {collector.enabled: true, mlclient.enabled: false, fetcher.enabled: false}
     asserts: [{notFailedTemplate: {}}]
+  - it: refuses a switch for job_info that is not one
+    set: {collector.enabled: true, collector.settings.JOB_INFO: "yes"}
+    asserts: [{failedTemplate: {errorPattern: JOB_INFO}}]
   - it: wants somebody to ask also when the new collector runs beside MLClient
     set: {collector.enabled: true, fetcher.enabled: false}
     asserts: [{failedTemplate: {errorPattern: nobody would fetch}}]

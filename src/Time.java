@@ -8,6 +8,13 @@ import java.nio.file.Path;
 final class Time {
     private static final double FASTER = Double.parseDouble(System.getProperty("fetcher.faster", "1"));
 
+    /**
+     * Run on every new connection to the database: job_info.last_update has no zone, so all that write and compare it go by
+     * UTC, whatever an image or the database says. The driver sends the Java machine's zone when it connects, which the
+     * options of a login do not override: hence a statement.
+     */
+    static final String IN_UTC = "SET TimeZone = 'UTC'";
+
     private Time() {
     }
 

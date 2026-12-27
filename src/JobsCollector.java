@@ -14,7 +14,8 @@ import java.util.logging.Logger;
 /**
  * The collector: every change of status of every ALICE job, as CERN's central service reports it to MonALISA, becomes a
  * row of job_status_changes. CERN's own counts of jobs by site, every two minutes, become rows of job_counts, unless they
- * are switched off. It may be killed at any moment, run twice at the same time, and lose its database for hours:
+ * are switched off. With JOB_INFO=on the jobs that run get their rows in job_info, too, from which the job details fetcher
+ * takes its work. It may be killed at any moment, run twice at the same time, and lose its database for hours:
  * docs/architecture.md.
  *
  * The threads: the source's own (which call StatusStream and JobCounts), one that writes (JobsWriter), and this one, which
@@ -46,6 +47,7 @@ final class JobsCollector {
         final int mostChanges;
         final boolean counts;
         final int countsHistory;
+        final boolean jobInfo;
 
         Settings(Map<String, String> env) {
             this.env = env;
@@ -63,12 +65,17 @@ final class JobsCollector {
             silence = number("SILENCE_SECONDS", "30", 1, 86_400);
             keepDays = number("KEEP_DAYS", "7", 0, 36_500);
             mostChanges = number("MAX_CHANGES_IN_MEMORY", "2000000", 1, 100_000_000);
-            String onOrOff = env.getOrDefault("COUNTS", "on");
-            if (!onOrOff.equals("on") && !onOrOff.equals("off")) throw new IllegalArgumentException("COUNTS is neither 'on' nor 'off': '" + onOrOff + "'");
-            counts = onOrOff.equals("on");
+            counts = onOrOff("COUNTS", "on");
+            jobInfo = onOrOff("JOB_INFO", "off");
             // More than CERN delivers for the sites: 10,000 values a predicate, so 10,000 / (68 sites x 6 names) sets of
             // 2 minutes, some 49 minutes. For all jobs the hour comes whole.
             countsHistory = number("COUNTS_HISTORY_SECONDS", "3600", 0, 86_400);
+        }
+
+        private boolean onOrOff(String name, String byDefault) {
+            String value = env.getOrDefault(name, byDefault);
+            if (!value.equals("on") && !value.equals("off")) throw new IllegalArgumentException(name + " is neither 'on' nor 'off': '" + value + "'");
+            return value.equals("on");
         }
 
         private String need(String name) {
@@ -93,6 +100,7 @@ final class JobsCollector {
     private final StatusStream stream;
     private final DataReceiver receiver; // of everything that MonALISA sends
     private final JobCounts counts; // null: switched off
+    private final JobInfo jobInfo; // null: switched off
     private final JobsWriter writer;
     private final Set<Thread> ours = ConcurrentHashMap.newKeySet(); // a death among these ends the program
     /** Two that run side by side are not to act in the same second. `-Dcollector.seed` fixes it for a test. */
@@ -104,9 +112,11 @@ final class JobsCollector {
         this.settings = settings;
         this.source = source;
         changes = new Changes(settings.mostChanges);
-        metrics = new CollectorMetrics(changes, settings.counts);
+        metrics = new CollectorMetrics(changes, settings.counts, settings.jobInfo);
         counts = settings.counts ? new JobCounts(metrics, MOST_COUNTS) : null;
-        writer = new JobsWriter(changes, new JobStatusTable(settings.url, settings.user, settings.secret), metrics, settings.keepDays, counts);
+        jobInfo = settings.jobInfo ? new JobInfo(metrics) : null;
+        JobStatusTable table = new JobStatusTable(settings.url, settings.user, settings.secret, jobInfo);
+        writer = new JobsWriter(changes, table, metrics, settings.keepDays, counts);
         stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable, writer::lookFor);
         receiver = counts == null ? stream : counts.before(stream);
     }
@@ -256,6 +266,7 @@ final class JobsCollector {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        if (jobInfo != null && jobInfo.waiting() > 0) Log.line("ending with %d jobs that job_info has not got", jobInfo.waiting());
         if (writer.finishedSince(since)) {
             Log.line("everything received is written: ending");
             Runtime.getRuntime().halt(0);

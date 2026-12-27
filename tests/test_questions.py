@@ -79,6 +79,23 @@ def test_submitted(landing):
     assert answer(landing, "submitted.sql") == ["2"], "3 is in milliseconds, 4 is years before"
 
 
+def test_unnamed_sites(landing):
+    """Of the jobs of the last day, the computing elements that their traces name and site_names does not have."""
+    landing.execute("INSERT INTO job_info (job_id, last_update) SELECT i, now() - interval '1 hour' FROM generate_series(1, 6) i")
+    landing.execute("UPDATE job_info SET last_update = now() - interval '2 days' WHERE job_id = 6")
+    assert answer(landing, "unnamed-sites.sql") == [""]
+    elements = ("ALICE::New::ARC", "ALICE::New::ARC", "ALICE::FZK::HTC", None, "ALICE::Other::LCG", "ALICE::Old::LCG")
+    landing.execute("INSERT INTO trace (job_id, site) SELECT i, element FROM unnest(%s::text[]) WITH ORDINALITY u (element, i)", (list(elements),))
+    assert "|".join(answer(landing, "unnamed-sites.sql")).split("\n") == ["ALICE::New::ARC|2", "ALICE::Other::LCG|1"]
+    # the runbook's own statements: a name by hand, and the rows that were read before it
+    runbook = (rig.REPO / "docs/operations/job-details-fetcher.md").read_text()
+    add, fill = (re.search(f"`({start}[^`]*)`", runbook)[1] for start in ("INSERT INTO site_names", "UPDATE job_info j SET site"))
+    landing.execute(add.replace("'ALICE::...', '...'", "'ALICE::New::ARC', 'Newly'"))
+    landing.execute(fill)
+    assert landing.rows("SELECT site FROM job_info ORDER BY job_id") == [("Newly",), ("Newly",), ("FZK_HTC",), (None,), (None,), (None,)]
+    assert "|".join(answer(landing, "unnamed-sites.sql")) == "ALICE::Other::LCG|1"
+
+
 def test_newest_change(landing):
     """The new collector's table, as far as the question needs it."""
     landing.execute("CREATE TABLE job_status_changes (job_id bigint, status text, status_time timestamptz, seq bigserial)")

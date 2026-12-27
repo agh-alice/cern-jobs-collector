@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "charts/cern-jobs-collector"
 SCHEMA = (REPO / "tests/collector_schema.sql").read_text()
 COLLECTOR = (CHART / "templates/mlclient.yaml").read_text()
+TABLES = (CHART / "files/job-tables.sql").read_text()
 
 
 def without_comments(sql: str) -> str:
@@ -48,6 +49,33 @@ def test_the_chart_adds_the_seq_that_the_tests_run_with():
     ours = added_columns(without_comments(SCHEMA))
     assert ours == [("mon_jdls", "seq bigint generated always as identity")]
     assert added_columns(COLLECTOR) == ours
+
+
+def test_without_mlclient_the_chart_makes_the_same_tables_but_for_a_site_that_may_be_null():
+    ours, theirs = created_tables(without_comments(TABLES)), created_tables(without_comments(SCHEMA))
+    assert ours.pop("site_names") == "trace_site text primary key,site text not null"  # ours, not MLClient's
+    assert ",site varchar(255)not null" in theirs["job_info"]
+    assert ours == {**theirs, "job_info": theirs["job_info"].replace(",site varchar(255)not null", ",site varchar(255)")}
+    # the column and the index that MLClient's own step adds
+    assert "ALTER TABLE mon_jdls ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY" in TABLES
+    assert "CREATE INDEX mon_jdls_job_id_idx ON mon_jdls (job_id)" in TABLES and "CREATE INDEX mon_jdls_job_id_idx ON mon_jdls (job_id)" in COLLECTOR
+
+
+def test_no_computing_element_is_named_twice():
+    """The step adds the names that are not there, and would pass over a second name for one element without a word."""
+    pairs = re.findall(r"^  \('([^']*)', '([^']*)'\)[,]?$", TABLES, re.MULTILINE)
+    elements = [element for element, _ in pairs]
+    assert len(pairs) == 68 and len(set(elements)) == len(elements)
+    assert all(re.fullmatch(r"ALICE::[\w-]+::[\w-]+", element) and re.fullmatch(r"[\w-]+", name) for element, name in pairs)
+
+
+def test_the_statuses_that_end_a_job_are_the_same_in_the_scripts_as_in_the_library():
+    """scripts/sql/without-end.sql names them; the programs ask the library (JobStatus.finalStates). ERROR_* stands for all
+    of its errors."""
+    script = (REPO / "scripts/sql/without-end.sql").read_text()
+    named = set(re.findall(r"'([A-Z_]+)'", script))
+    assert named == {"DONE", "DONE_WARN", "EXPIRED", "KILLED", "FAILED", "FAULTY", "INCORRECT"}
+    assert r"NOT LIKE 'ERROR\_%'" in script
 
 
 def test_the_tables_were_read_from_the_image_ours_is_made_of():

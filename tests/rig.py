@@ -23,6 +23,7 @@ from local_stack import PostgresServer
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 CHART = REPO / "charts/cern-jobs-collector"
+TABLES = CHART / "files/job-tables.sql"
 INDEXES = CHART / "files/job-details-indexes.sql"
 PASSPHRASE = "for this test only"
 
@@ -209,7 +210,9 @@ class Stub:
 
 
 class Fetcher:
-    def __init__(self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None, mean=None):
+    def __init__(
+        self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None, mean=None, running_ask=None
+    ):
         self.state = work / f"{name}-state"
         self.state.mkdir(exist_ok=True)
         self.metrics_port = free_port()
@@ -222,6 +225,8 @@ class Fetcher:
         }  # fmt: skip
         if mean is not None:
             env["MEAN_REQUESTS_PER_SECOND"] = str(mean)
+        if running_ask is not None:  # as the chart gives it where MLClient is off
+            env["RUNNING_ASK_SECONDS"] = str(running_ask)
         options = ["-Xmx1g", f"-Dfetcher.faster={faster}", f"-Djava.io.tmpdir={self.state}", *key.options, *options]
         with self.log.open("a") as log:
             self.process = image.java("Fetcher", options=options, first=first or image.guard, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
@@ -274,6 +279,25 @@ def but_for_what_we_read(ours: tuple, theirs: tuple) -> tuple:
     parser never finds them in what CERN writes and leaves -1, ours reads them from the text (src/Rows.java)."""
     assert (theirs[6], theirs[9]) == (-1, -1), theirs
     return (*theirs[:6], ours[6], *theirs[7:9], ours[9], *theirs[10:])
+
+
+#: the computing element of world.make's traces, and the name a test gives its site in site_names
+MADE_UP = ("ALICE::Made-Up::ARC", "Made-Up-By-Name")
+
+
+def name_the_made_up_element(landing) -> None:
+    landing.execute("INSERT INTO site_names (trace_site, site) VALUES (%s, %s)", MADE_UP)
+
+
+def but_for_the_site(ours: dict[str, dict[int, tuple]], theirs: dict[str, dict[int, tuple]], job: int, before: str | None = "Made-Up") -> tuple:
+    """The collector's row of job_info, as `rows` gives it, with our site. That differs on purpose: ours is the site of the
+    job's last run, by the name that site_names has for the element of its trace (src/Rows.java), NULL for one without a
+    name; the test gave the collector's row its site. Where our trace names none, ours keeps what was there `before` the
+    fetcher: what whoever recorded the job put into it."""
+    traced = ours["trace"].get(job)
+    element = traced[15] if traced else None
+    site = dict([MADE_UP]).get(element) if element else before
+    return (*theirs["job_info"][job][:4], site)
 
 
 def collectors_own_rows(image: Image, key: Key, db: PostgresServer, jobs, work: Path) -> dict[str, dict[int, tuple]]:

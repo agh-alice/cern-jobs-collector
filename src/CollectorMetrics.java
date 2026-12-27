@@ -41,6 +41,11 @@ final class CollectorMetrics {
 
     private final Changes changes;
     private final boolean counts; // whether CERN's counts are kept
+    private final boolean jobInfo; // whether job_info is written
+    private long jobInfoRows;
+    private long jobInfoFailed;
+    private long jobInfoLeftOut;
+    private int jobInfoOwed;
     private final Map<String, Long> countsRefused = new LinkedHashMap<>(); // by reason
     private final long[] allJobsAt = new long[GAUGES.length]; // CERN's time of the number, milliseconds
     private final int[] allJobs = new int[GAUGES.length];
@@ -64,9 +69,10 @@ final class CollectorMetrics {
     private long lastWrite;
     private boolean reached; // the table, ever
 
-    CollectorMetrics(Changes changes, boolean counts) {
+    CollectorMetrics(Changes changes, boolean counts, boolean jobInfo) {
         this.changes = changes;
         this.counts = counts;
+        this.jobInfo = jobInfo;
         for (String reason : COUNT_REASONS) countsRefused.put(reason, 0L);
         for (JobStatus status : JobStatus.values()) if (status != JobStatus.ANY) heard.put(status.name(), 0L);
         heard.put("UNKNOWN", 0L);
@@ -139,6 +145,22 @@ final class CollectorMetrics {
         writesFailed++;
     }
 
+    synchronized void jobInfoWrote(long rows) {
+        jobInfoRows += rows;
+    }
+
+    synchronized void jobInfoFailed() {
+        jobInfoFailed++;
+    }
+
+    synchronized void jobInfoOwed(int jobs) {
+        jobInfoOwed = jobs;
+    }
+
+    synchronized void jobInfoLeftOut(long changes) {
+        jobInfoLeftOut += changes;
+    }
+
     synchronized void partitionsDropped(int n) {
         partitionsDropped += n;
     }
@@ -178,8 +200,16 @@ final class CollectorMetrics {
         one(s, "last_write_timestamp_seconds", "gauge", "When the last batch was written", lastWrite / 1000.0);
         one(s, "partitions_dropped_total", "counter", "Days dropped because they were old", partitionsDropped);
         if (counts) counts(s);
+        if (jobInfo) jobInfo(s);
         Jvm.write(s, PREFIX);
         return s.toString();
+    }
+
+    private void jobInfo(StringBuilder s) {
+        one(s, "job_info_rows_written_total", "counter", "Rows of job_info written: new jobs, and jobs that have changed", jobInfoRows);
+        one(s, "job_info_writes_failed_total", "counter", "Tries to write job_info that failed", jobInfoFailed);
+        one(s, "job_info_jobs_owed", "gauge", "Jobs that job_info has not got yet", jobInfoOwed);
+        one(s, "job_info_changes_left_out_total", "counter", "Changes whose job found no room to wait for job_info, which so misses it", jobInfoLeftOut);
     }
 
     private void counts(StringBuilder s) {

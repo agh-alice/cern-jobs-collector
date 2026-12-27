@@ -68,19 +68,19 @@ metrics() {
 }
 
 # ask FILE [ARGUMENT...]: what the database answers to the SQL in it, fields separated by |; the arguments go to psql, as
-# --set=name=value for the SQL's variables. It is asked in the container `watch` of MLClient, which has psql and the login;
-# or, with DB_POD=, in a pod of the database. Read only, and not for ever: the tables are large, and the collector writes
-# all the time.
+# --set=name=value for the SQL's variables. It is asked in the container `ask` of the fetcher's pod, which has psql and the
+# login; or, with DB_POD=, in a pod of the database. Read only, by UTC like job_info.last_update, and not for ever: the
+# tables are large, and they are written all the time.
 ask() {
-  local where=(--namespace="$NAMESPACE") mlclient
+  local where=(--namespace="$NAMESPACE") one
   if [ -n "${DB_POD-}" ]; then
     where=(--namespace="${DB_NAMESPACE:-$NAMESPACE}" "$DB_POD" --container="${DB_CONTAINER:-postgres}")
   else
-    mlclient=$(deployment mlclient) || die "the database is asked from MLClient's pod. Without one: DB_POD=, DB_NAMESPACE= and DB_NAME="
-    where+=("deployment/$mlclient" --container=watch)
+    one=$(deployment fetcher) || die "the database is asked from the fetcher's pod. Without one: DB_POD=, DB_NAMESPACE= and DB_NAME="
+    where+=("deployment/$one" --container=ask)
   fi
   kubectl ${CONTEXT:+--context="$CONTEXT"} exec --stdin "${where[@]}" -- \
-    env "PGOPTIONS=-c statement_timeout=${DB_TIMEOUT:-120s} -c default_transaction_read_only=on" \
+    env "PGOPTIONS=-c statement_timeout=${DB_TIMEOUT:-120s} -c default_transaction_read_only=on -c TimeZone=UTC" \
     psql --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 ${DB_NAME:+--dbname="$DB_NAME"} "${@:2}" --file=- <"$1"
 }
 

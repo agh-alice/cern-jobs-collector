@@ -4,7 +4,11 @@ questions have to go on: they stopped for up to a second each time. And they hav
 
 from __future__ import annotations
 
+import collections
+import itertools
+import json
 import re
+import threading
 import time
 
 import pytest
@@ -87,3 +91,100 @@ def test_the_look_for_rows_from_before_on_the_day_of_the_change(image, key, serv
     landing.execute("ALTER TABLE job_info ALTER COLUMN trace_read_at SET STATISTICS -1")
     landing.execute("ANALYZE job_info")
     look("with statistics")
+
+
+RUNNING_AT_ONCE, STARTS = 200_000, 50  # a second; and as many ends
+MEASURE = 90  # seconds, after the brake has let it up to speed
+
+
+class Arrivals(threading.Thread):
+    """Every second the new collector's rows: jobs that have started and jobs that have ended, both silent since, so that
+    what is measured is how long they wait from then on."""
+
+    def __init__(self, landing, ended):
+        super().__init__(daemon=True)
+        self.landing, self.ended = landing, collections.deque(j.id for j in ended)
+        self.at: dict[str, dict[int, float]] = {"started": {}, "ended": {}}  # when each was told
+        self.stopped = False
+
+    def run(self):
+        conn = self.landing.connect()
+        first, begin = 3_700_000_000, time.time()
+        for second in itertools.count():
+            time.sleep(max(0, begin + second - time.time()))
+            if self.stopped or len(self.ended) < STARTS:
+                return
+            started = list(range(first, first + STARTS))
+            first += STARTS
+            ended = [self.ended.popleft() for _ in range(STARTS)]
+            with conn.cursor() as cur:
+                cur.execute("INSERT INTO job_info (job_id, last_update) SELECT unnest(%s), now() - interval '301 s'", (started,))
+                cur.execute(
+                    "INSERT INTO job_info (job_id, jdl_set, status, job_submit_timestamp, status_read_at, last_update) "
+                    "SELECT unnest(%s), true, 'RUNNING', 1, now() - interval '30 min', now() - interval '301 s'",
+                    (ended,),
+                )
+            now = time.time()
+            self.at["started"].update(dict.fromkeys(started, now))
+            self.at["ended"].update(dict.fromkeys(ended, now))
+
+
+def test_with_as_many_running_as_we_plan_for_the_ended_are_asked_about_at_once(image, key, server, landing, tmp_path):
+    """200,000 jobs run, and the stream has told nothing of them since they started. Each has been seen to run within the
+    last hour, some 55 a second longer ago than that by and by. In real time."""
+    landing.execute("ALTER TABLE job_info ALTER COLUMN site DROP NOT NULL")
+    landing.execute(
+        "INSERT INTO job_info (job_id, jdl_set, status, job_submit_timestamp, status_read_at, last_update) "
+        "SELECT 3600000000 + i, true, 'RUNNING', 1, now() - random() * interval '1 hour', now() - interval '1 hour' - random() * interval '20 hours' "
+        f"FROM generate_series(1, {RUNNING_AT_ONCE}) i"
+    )
+    landing.execute("VACUUM ANALYZE job_info")
+    running = world.ran(world.FIRST_ID - 100, world.Run(end=int(time.time()) + 100_000))  # what the server says of everybody
+    ended = [world.ran(world.FIRST_ID + i, world.Run(end=int(time.time()) - 3600)) for i in range(STARTS * 420)]
+    stub = rig.Stub(image, key, [running, *ended], tmp_path)
+    stub.tell("everybody yes")
+    admin = server.connect("postgres", "postgres")
+    admin.cursor().execute(f"ALTER DATABASE {landing.name} SET log_min_duration_statement = 0")
+    admin.close()
+    arrivals = Arrivals(landing, ended)
+    arrivals.start()
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", RATE, CONNECTIONS, 1, [HEAP], running_ask=3600)
+    rig.wait_for(lambda: "at full speed" in fetcher.log.read_text(), 300)
+    time.sleep(15)
+    log = server.root / "log"
+    begin, cpu, logged = time.time(), fetcher.cpu_seconds(), len(log.read_text())
+    time.sleep(MEASURE)
+    end, cpu = time.time(), fetcher.cpu_seconds() - cpu
+    lines = log.read_text()[logged:].splitlines()
+    time.sleep(20)  # those told at the end of the window get their turn
+    memory = fetcher.most_memory_mb()
+    fetcher.kill()
+    arrivals.stopped = True
+    requests = stub.requests()
+    stub.stop()
+
+    def waited(which: str, kind: str) -> list[float]:
+        """For those told in the window: seconds until the first question of this kind; infinite for none."""
+        first: dict[int, float] = {}
+        for r in requests:
+            if r.kind == kind:
+                for job in r.jobs:
+                    first.setdefault(job, r.at)
+        return sorted(first.get(job, float("inf")) - at for job, at in arrivals.at[which].items() if begin <= at < end)
+
+    statuses = [r for r in requests if r.kind == "GetPS" and begin <= r.at < end]
+    took = [float(found[1]) for line in lines if "trace_set IS FALSE AND last_update" in line and (found := re.search(r"duration: ([\d.]+) ms +execute", line))]
+    result = {
+        "jobs asked about their status a second": round(sum(len(r.jobs) for r in statuses) / MEASURE, 1),
+        "status questions a second": round(len(statuses) / MEASURE, 2),
+        "requests a second": round(sum(begin <= r.at < end for r in requests) / MEASURE, 1),
+        "the database on the status look, share of the time": round(sum(took) / 1000 / MEASURE, 3),
+        "CPUs, most MB": [round(cpu / MEASURE, 2), memory],
+    }
+    for which, kind in (("started", "GetPS"), ("ended", "GetPS"), ("ended", "GetTraceLog")):
+        w = waited(which, kind)
+        result[f"{which}: seconds to {kind}, at 50/99/100%"] = [round(w[int(len(w) * q)], 1) for q in (0.5, 0.99)] + [round(w[-1], 1)]
+    print(json.dumps(result, indent=1))
+
+    assert result["jobs asked about their status a second"] < 220, "a question for 500 goes every 2 s at most"
+    assert waited("ended", "GetTraceLog")[-1] < 30 and waited("started", "GetPS")[-1] < 30

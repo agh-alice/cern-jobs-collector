@@ -1,0 +1,151 @@
+-- The tables of the programs, run by psql before job-details-indexes.sql, in the fetcher's pod. Where they are there, this
+-- does nothing and keeps nobody waiting.
+--
+-- First the three of MLClient, for a database that it has never been at: it makes them itself, when it first gets there.
+-- The columns are MLClient's (tests/collector_schema.sql, which tests/fast/test_agreement.py holds this to), but for one
+-- thing: site may be NULL. A job gets its row before anything says where it runs (docs/decisions/0010).
+CREATE TABLE IF NOT EXISTS mon_jdls (
+  job_id bigint NOT NULL,
+  LPMJobTypeID varchar(255),
+  full_jdl text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_info (
+  job_id bigint PRIMARY KEY,
+  jdl_set boolean DEFAULT false,
+  trace_set boolean DEFAULT false,
+  status text DEFAULT NULL,
+  job_submit_timestamp bigint,
+  last_update timestamp DEFAULT now(),
+  site varchar(255)
+);
+
+CREATE TABLE IF NOT EXISTS trace (
+  job_id bigint PRIMARY KEY,
+  aliEnCpuEfficiency decimal,
+  cpuTime decimal,
+  host text,
+  maxRSS bigint,
+  cpuEfficiency text,
+  finalTimestamp bigint,
+  masterJobID bigint,
+  pid bigint,
+  requestedCPUs int,
+  requestedTTL bigint,
+  runningTimestamp bigint,
+  savingTimestamp bigint,
+  startedTimestamp bigint,
+  wallTime int,
+  maxVirt bigint,
+  site text,
+  lastStatusChangeTimestamp bigint
+);
+
+-- What MLClient's own step `schema` adds (templates/mlclient.yaml), and looked up first as there: the IF NOT EXISTS forms
+-- lock the table before they look. seq says which of several JDLs of a job was written last; the index is for whoever
+-- deletes old jobs.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'mon_jdls'::regclass AND attname = 'seq' AND NOT attisdropped) THEN
+    ALTER TABLE mon_jdls ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY;
+  END IF;
+  IF to_regclass('mon_jdls_job_id_idx') IS NULL THEN
+    CREATE INDEX mon_jdls_job_id_idx ON mon_jdls (job_id);
+  END IF;
+END
+$$;
+
+-- Ours: the names MonALISA gives the sites, which job_info.site has, as MLClient writes it, and job_counts.site. A trace
+-- names the computing element that the job ran on, ALICE::FZK::HTC, from which no rule gives the site, FZK_HTC: so the
+-- fetcher looks it up here when it writes a trace, and an element that is not here gives NULL, not a guess.
+-- docs/operations/job-details-fetcher.md says how to add one. Rows are added where they are missing and never changed: one
+-- corrected by hand stays. From jobs that ran once, 2026-12-27.
+CREATE TABLE IF NOT EXISTS site_names (
+  trace_site text PRIMARY KEY,
+  site text NOT NULL
+);
+
+-- A comment locks its table: only where there is none yet.
+DO $$
+BEGIN
+  IF obj_description('site_names'::regclass) IS NULL THEN
+    COMMENT ON TABLE site_names IS
+      'The site of each computing element, by the name MonALISA gives it, as in job_info.site and job_counts.site. trace_site is trace.site';
+  END IF;
+END
+$$;
+
+-- Only the missing ones: an insert of a name that is there waits for whoever is changing its row at the moment.
+INSERT INTO site_names (trace_site, site)
+SELECT * FROM (VALUES
+  ('ALICE::Bari::HTC', 'Bari_HTC'),
+  ('ALICE::BdREN::LCG', 'BdREN'),
+  ('ALICE::Birmingham::LCG', 'Birmingham'),
+  ('ALICE::CBPF::LCG', 'CBPF'),
+  ('ALICE::CCIN2P3::HTC', 'CCIN2P3_HTC'),
+  ('ALICE::CCIN2P3::HTC_2', 'CCIN2P3_HTC_2'),
+  ('ALICE::CERN::Altaria', 'Altaria'),
+  ('ALICE::CERN::CERN-AURORA', 'CERN-AURORA'),
+  ('ALICE::CERN::CERN-CORONA', 'CERN-CORONA'),
+  ('ALICE::CERN::CERN-MIRAGE', 'CERN-MIRAGE'),
+  ('ALICE::CERN::CERN-PULSAR', 'CERN-PULSAR'),
+  ('ALICE::CERN::CERN-SIRIUS', 'CERN-SIRIUS'),
+  ('ALICE::CERN::CERN-TRITON', 'CERN-TRITON'),
+  ('ALICE::CERN::CERN-ZENITH', 'CERN-ZENITH'),
+  ('ALICE::CERN::Capella', 'Capella'),
+  ('ALICE::CERN::EPN', 'EPN'),
+  ('ALICE::CERN::EPN_MI100', 'EPN_MI100'),
+  ('ALICE::CERN::Eevee', 'Eevee'),
+  ('ALICE::CERN::Eevee_ARM64', 'Eevee_ARM64'),
+  ('ALICE::CERN::Nemesis', 'Nemesis'),
+  ('ALICE::CERN::Pandora', 'Pandora'),
+  ('ALICE::CERN::Pikachu', 'Pikachu'),
+  ('ALICE::CERN::Yerevan', 'Yerevan'),
+  ('ALICE::CNAF::CNAF-DUE', 'CNAF-DUE'),
+  ('ALICE::CNAF::CNAF_ARM', 'CNAF_ARM'),
+  ('ALICE::CNAF::LCG', 'CNAF'),
+  ('ALICE::DCSC_KU::ARC', 'DCSC_KU'),
+  ('ALICE::FZK::ARM64', 'FZK_ARM64'),
+  ('ALICE::FZK::HTC', 'FZK_HTC'),
+  ('ALICE::FZK::HTC_2', 'FZK_HTC_2'),
+  ('ALICE::GRIF_IPNO::IJCLAB', 'GRIF_IPNO_IJCLAB'),
+  ('ALICE::GRIF_IRFU::LCG', 'GRIF_IRFU'),
+  ('ALICE::GSI::GSI', 'GSI'),
+  ('ALICE::HIP::SLURM', 'HIP'),
+  ('ALICE::Hiroshima::LCG', 'Hiroshima'),
+  ('ALICE::IHEP_CN::LCG', 'IHEP_CN'),
+  ('ALICE::ISS::ARC', 'ISS'),
+  ('ALICE::JINR::LCG', 'JINR'),
+  ('ALICE::KFKI::LCG', 'KFKI'),
+  ('ALICE::KISTI_GSDC::LCG', 'KISTI_GSDC'),
+  ('ALICE::Kolkata::LCG', 'Kolkata'),
+  ('ALICE::Kosice::LCG', 'Kosice'),
+  ('ALICE::LBL::Perlmutter', 'Perlmutter'),
+  ('ALICE::LBL_HPCS::HPCS', 'LBL_HPCS'),
+  ('ALICE::LBL_HPCS::HPCS_Lr', 'HPCS_Lr'),
+  ('ALICE::LBL_HPCS::LBL_AFP', 'LBL_AFP'),
+  ('ALICE::Legnaro::LCG', 'Legnaro'),
+  ('ALICE::NIHAM::PBS', 'NIHAM'),
+  ('ALICE::NIKHEF::LCG', 'NIKHEF'),
+  ('ALICE::NIPNE::ARC', 'NIPNE_ARC'),
+  ('ALICE::ORNL::ORNL', 'ORNL'),
+  ('ALICE::Oxford::ARC', 'Oxford'),
+  ('ALICE::Poznan::ARC', 'Poznan_ARC'),
+  ('ALICE::Prague::LCG', 'Prague'),
+  ('ALICE::RAL::LCG', 'RAL'),
+  ('ALICE::SARA::LCG', 'SARA'),
+  ('ALICE::SNIC::SLURM', 'SNIC'),
+  ('ALICE::SUT::LCG', 'SUT'),
+  ('ALICE::SaoPaulo::LCG', 'SaoPaulo'),
+  ('ALICE::SaoPaulo::LCG_HTC', 'SaoPaulo_HTC'),
+  ('ALICE::Strasbourg_IRES::LCG', 'Strasbourg_IRES'),
+  ('ALICE::Torino::Torino-HTC', 'Torino-HTC'),
+  ('ALICE::Tsukuba::LCG', 'Tsukuba'),
+  ('ALICE::UNAM::LCG', 'UNAM'),
+  ('ALICE::UPB::LCG', 'UPB'),
+  ('ALICE::UiB::SLURM', 'UiB_LHC'),
+  ('ALICE::Vienna::HTC', 'Vienna_HTC'),
+  ('ALICE::ZA_CHPC::ZA_CHPC', 'ZA_CHPC')
+) AS known (trace_site, site)
+WHERE NOT EXISTS (SELECT FROM site_names there WHERE there.trace_site = known.trace_site)
+ON CONFLICT (trace_site) DO NOTHING;

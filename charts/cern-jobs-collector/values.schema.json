@@ -85,6 +85,7 @@
             "KEEP_DAYS": {"type": "integer", "minimum": 0},
             "MAX_CHANGES_IN_MEMORY": {"type": "integer", "minimum": 1},
             "COUNTS": {"type": "string", "enum": ["on", "off"]},
+            "JOB_INFO": {"type": "string", "enum": ["on", "off"]},
             "COUNTS_HISTORY_SECONDS": {"type": "integer", "minimum": 0, "maximum": 86400}
           }
         },

@@ -33,7 +33,7 @@ final class Fetcher {
      * last days again, by `last_update`, which for the same reason is never written here.
      */
     private static final String LAST_DAY = "last_update > now() - '1 day'::interval";
-    /** Running jobs mostly report every two minutes. */
+    /** Running jobs mostly report every two minutes to MLClient; the new collector hears only when their status changes. */
     private static final double SILENT = 300;
     /**
      * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them, of 1, has each detail. `make verify`
@@ -94,13 +94,23 @@ final class Fetcher {
     }
 
     private final Map<String, String> env = System.getenv();
+    /**
+     * So long, in seconds, a job that has been seen to run is left alone; 0: not at all, its status is asked for again after
+     * 1, 2, 4 minutes and so on. The chart gives an hour where MLClient is off: the new collector tells the end of a job, which
+     * moves last_update, so that only an end that it does not hear is left to find by asking. MLClient's reports only stop, and
+     * may long before a job ends: there asking is the only way to learn of it.
+     */
+    private final double runningAsk = env.getOrDefault("RUNNING_ASK_SECONDS", "").isEmpty() ? 0 : number("RUNNING_ASK_SECONDS");
     private final String longSilent = " AND last_update < now() - interval '" + Time.millis(SILENT) + " ms'";
     private final String silent = longSilent + " AND " + LAST_DAY;
+    /** Its status, read after its last report and less than runningAsk ago, was not a final one: it runs. */
+    private final String seenRunning = "(status_read_at > last_update AND status_read_at > now() - interval '" + Time.millis(runningAsk)
+            + " ms' AND status NOT IN (" + Rows.FINAL + "))";
     private final String silentSince = "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info WHERE ";
     /** The first three have a partial index each, which the chart creates. */
     private final Look[] looks = {
         new Look(new Work.Missing(Kind.JDL, false, 0), 0, "SELECT job_id, 0 FROM job_info WHERE jdl_set IS FALSE AND " + LAST_DAY),
-        new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent),
+        new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent + (runningAsk > 0 ? " AND " + seenRunning + " IS NOT TRUE" : "")),
         // Failed jobs can be started again, and end differently: Work.Missing. This one reads those of all the days in the table,
         // and the first question comes an hour after the last report.
         // Those that have reported since are the next look's.
@@ -117,7 +127,7 @@ final class Fetcher {
                 + "WHERE trace_set IS TRUE AND trace_read_at IS NULL AND finalTimestamp < 1000 * (extract(epoch FROM last_update::timestamptz) - 1800)"
                 + longSilent + " AND last_update > now() - '5 days'::interval"),
     };
-    private final Work work = new Work(Arrays.stream(looks).map(look -> look.missing).toArray(Work.Missing[]::new));
+    private final Work work = new Work(runningAsk, Arrays.stream(looks).map(look -> look.missing).toArray(Work.Missing[]::new));
     private final Brake brake = new Brake(number("MAX_REQUESTS_PER_SECOND"), mean(), Paths.get(need("STATE_DIR"), "stop"));
     private final Metrics metrics = new Metrics(brake);
     private final Writer writer;
@@ -129,7 +139,9 @@ final class Fetcher {
     private Fetcher() throws IOException {
         login.setProperty("user", need("POSTGRES_USER"));
         login.setProperty("password", need("POSTGRES_PASSWORD"));
-        writer = new Writer(new Landing(url, login, 10), work, brake, metrics); // as in hold(): a database this slow ends the lease, too
+        Landing answers = new Landing(url, login, 10); // as in hold(): a database this slow ends the lease, too
+        if (runningAsk > 0) answers.noteWhenSeenRunning();
+        writer = new Writer(answers, work, brake, metrics);
     }
 
     private String need(String name) {
@@ -168,6 +180,7 @@ final class Fetcher {
         String server = need("JALIEN_SERVER"); // no default: nothing may reach CERN by accident
         Jalien.loadKey();
         Log.line("at most %s requests a second over %.0f connections", env.get("MAX_REQUESTS_PER_SECOND"), connections);
+        if (runningAsk > 0) Log.line("the ends of jobs are told: one that is seen to run is asked about again after %.0f s", runningAsk);
         metrics.serve(Integer.parseInt(need("METRICS_PORT")));
         start("hold", () -> hold(new Landing(url, login, 10)));
         start("look", () -> look(new Landing(url, login, 90)));

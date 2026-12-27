@@ -46,7 +46,7 @@ class Cluster:
     """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
 
     def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
-                 wrong="0", earlier="900|0.04", allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
+                 wrong="0", earlier="900|0.04", without_end="3", unnamed=(), allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
         self.bin, self.state = tmp_path / "bin", tmp_path / "state"
         self.state.mkdir(exist_ok=True)
         if stopped:
@@ -69,7 +69,7 @@ class Cluster:
             # name|when it is deleted|why it waits|ready|restarts, of the new collector; `states` for the ones that do not just run
             "*'get pods '*deletionTimestamp*": f"printf '%s\\n' {' '.join(shlex.quote(pod + '|' + (states or {}).get(pod, '||true|0')) for pod in pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
-            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"trace_read_at < last_update"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
+            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"trace_read_at < last_update"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *"NOT LIKE"*) echo "{without_end}" ;; *site_names*) printf "%s\\n" {" ".join(shlex.quote(line) for line in unnamed)} ;; *job_status_changes*) echo {change} ;; *) echo "{newest}" ;; esac',
             "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
             "*' curl '*/metrics": f"cat {tmp_path}/page",
             # what the scripts let a pod do, with the directory of the test as its own
@@ -299,10 +299,29 @@ def test_status_gives_a_pod_that_has_just_started_time_to_hear(tmp_path):
     assert result.returncode == 0 and re.search("two: no change heard since its start \\d+ s ago", result.stdout), result.stdout
 
 
-def test_status_without_mlclient(tmp_path):
-    cluster = Cluster(tmp_path, mlclient="")
-    assert cluster.make("status", *HERE).returncode == 0
-    assert not [c for c in cluster.kubectl.calls if "psql" in c]
+def test_status_without_mlclient_asks_the_database_from_the_fetchers_pod(tmp_path):
+    cluster = Cluster(tmp_path, mlclient="", collector="jobs-collector")
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "newest report 1 s ago; 12345 jobs" in result.stdout
+    asked = [c for c in cluster.kubectl.calls if "psql" in c]
+    assert asked and all(c.startswith("--context=ours exec --stdin --namespace=jobs deployment/job-details-fetcher --container=ask -- ") for c in asked)
+
+
+def test_status_without_mlclient_names_the_new_collectors_runbook_when_nobody_writes_job_info(tmp_path):
+    result = Cluster(tmp_path, mlclient="", collector="jobs-collector", newest="61|0").make("status", *HERE)
+    assert result.returncode == 2 and "nobody has written a report into job_info for 61 s: docs/operations/collector.md" in result.stdout, result.stdout
+
+
+def test_status_sees_a_pod_of_the_new_collector_that_cannot_write_job_info(tmp_path):
+    cluster = Cluster(tmp_path, collector="jobs-collector")
+    with (tmp_path / "page-one").open("a") as page:
+        page.write("jobs_collector_job_info_jobs_owed 17\n")
+    with (tmp_path / "page-two").open("a") as page:
+        page.write("jobs_collector_job_info_jobs_owed 0\n")
+    result = cluster.make("status", *HERE)
+    assert result.returncode == 2 and "one cannot write job_info: 17 jobs wait for it" in result.stdout, result.stdout
+    assert "two cannot write" not in result.stdout
 
 
 def test_names_of_an_installation_without_the_chart(tmp_path):
@@ -339,14 +358,22 @@ def test_the_database_is_only_read_and_not_for_ever(tmp_path):
     cluster = Cluster(tmp_path)
     assert cluster.make("verify", *HERE, "DB_TIMEOUT=30s").returncode == 0
     asked = [c for c in cluster.kubectl.calls if "psql" in c]
-    assert len(asked) == 3
+    assert len(asked) == 5
     for call in asked:
-        assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/mlclient --container=watch -- ")
-        assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call
+        assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/job-details-fetcher --container=ask -- ")
+        assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call and "TimeZone=UTC" in call
+
+
+def test_status_is_not_well_where_there_is_no_pod_to_ask_the_database_from(tmp_path):
+    """By the rows in the database, or not at all: a status that has not looked does not say that all is well."""
+    cluster = Cluster(tmp_path, labels=False)
+    result = cluster.make("status", *HERE, "MLCLIENT=mlclient")
+    assert result.returncode == 2 and "the database is not looked at" in result.stdout, result.stdout + result.stderr
+    assert not [c for c in cluster.kubectl.calls if "psql" in c]
 
 
 def test_the_database_can_be_asked_in_its_own_pod(tmp_path):
-    cluster = Cluster(tmp_path, mlclient="")
+    cluster = Cluster(tmp_path, mlclient="", labels=False)
     assert "DB_POD=" in cluster.make("verify", *HERE).stderr
     result = cluster.make("verify", *HERE, "DB_POD=db-1", "DB_NAMESPACE=databases", "DB_NAME=jobs")
     assert result.returncode == 0, result.stderr
@@ -398,6 +425,18 @@ def test_verify_takes_another_minimum(tmp_path):
     cluster = Cluster(tmp_path, complete="1000|90.0|90.0|90.0|20.0|90.0")
     assert cluster.make("verify", *HERE).returncode == 2
     assert cluster.make("verify", *HERE, "MINIMUM=90").returncode == 0
+
+
+def test_verify_counts_the_jobs_that_are_asked_about_no_more_without_an_end(tmp_path):
+    result = Cluster(tmp_path, without_end="42").make("verify", *HERE)
+    assert result.returncode == 0 and "nobody asks about them any more: 42" in result.stdout, result.stdout
+
+
+def test_verify_names_the_computing_elements_that_have_no_sites_name(tmp_path):
+    result = Cluster(tmp_path).make("verify", *HERE)
+    assert result.returncode == 0 and "so that job_info.site is NULL: 0\n" in result.stdout, result.stdout
+    result = Cluster(tmp_path, unnamed=["ALICE::New::ARC|12", "ALICE::Other::LCG|3"]).make("verify", *HERE)
+    assert result.returncode == 0 and "so that job_info.site is NULL: 15\n      12  ALICE::New::ARC\n       3  ALICE::Other::LCG\n" in result.stdout, result.stdout
 
 
 def test_verify_says_how_many_traces_are_of_an_earlier_run(tmp_path):

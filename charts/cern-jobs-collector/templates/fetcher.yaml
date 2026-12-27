@@ -3,6 +3,9 @@ The job details fetcher (source in src/, docs/operations/job-details-fetcher.md)
 and trace of the jobs that have been recorded, over several connections, and writes the rows MLClient's own loops would
 write. With limits of 0 it only looks at the database. What must not be combined: guards.yaml.
 
+Before it starts, psql makes what it needs in the database: the tables, where MLClient has not, and the names of the sites
+(files/job-tables.sql), and its indexes and columns (files/job-details-indexes.sql).
+
 One pod: the limit is per program. Recreate ends the old one first. Should there be two all the same, a lease in the
 program lets only one of them ask (src/Fetcher.java, hold).
 */}}
@@ -20,6 +23,8 @@ metadata:
     app: {{ $name }}
     {{- include "cern-jobs-collector.labels" (list $ "fetcher") | nindent 4 }}
 data:
+  tables.sql: |
+    {{- .Files.Get "files/job-tables.sql" | nindent 4 }}
   indexes.sql: |
     {{- .Files.Get "files/job-details-indexes.sql" | nindent 4 }}
 ---
@@ -53,7 +58,7 @@ spec:
         - name: indexes
           image: {{ include "cern-jobs-collector.image" (dict "image" .Values.psql.image "tag" "") }}
           imagePullPolicy: IfNotPresent
-          command: [psql, --no-psqlrc, --set=ON_ERROR_STOP=1, --file=/sql/indexes.sql]
+          command: [psql, --no-psqlrc, --set=ON_ERROR_STOP=1, --file=/sql/tables.sql, --file=/sql/indexes.sql]
           env:
             {{- include "cern-jobs-collector.psqlEnv" . | nindent 12 }}
           volumeMounts:
@@ -95,6 +100,11 @@ spec:
             - {name: MEAN_REQUESTS_PER_SECOND, value: {{ $f.meanRequestsPerSecond | quote }}}
             {{- end }}
             - {name: MAX_CONNECTIONS, value: {{ $f.maxConnections | quote }}}
+            {{- if not .Values.mlclient.enabled }}
+            # Without MLClient the new collector tells the ends of jobs: one that is seen to run is left alone for an hour. While
+            # MLClient runs, its rows are asked about ever more seldom instead (src/Fetcher.java).
+            - {name: RUNNING_ASK_SECONDS, value: "3600"}
+            {{- end }}
             - {name: JALIEN_SERVER, value: {{ $f.server | quote }}}
             - {name: METRICS_PORT, value: "9404"}
             # Traces on their way to the parser; the brake, a file named `stop`; and what is left of the allowance.
@@ -124,6 +134,21 @@ spec:
             - {name: grid, mountPath: /grid, readOnly: true}
           resources:
             {{- toYaml $f.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+        # Does nothing. `make status`, `verify` and the others ask the database from it (scripts/cluster.sh): it has psql and
+        # the login, and the database lets this pod in.
+        - name: ask
+          image: {{ include "cern-jobs-collector.image" (dict "image" .Values.psql.image "tag" "") }}
+          imagePullPolicy: IfNotPresent
+          command: [bash, -c, "trap 'exit 0' TERM; while true; do sleep 3600 & wait $!; done"]
+          env:
+            {{- include "cern-jobs-collector.psqlEnv" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 64Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -249,8 +274,8 @@ spec:
             description: >-
               Questions about the status (GetPS) are answered, but the answers do not name
               the jobs. These get their JDL and trace, and no status and no submit time. If
-              it is nearly all of them, GetPS does not work for us: go back to the
-              collector's own loops, which ask in another way.
+              it is nearly all of them, GetPS does not work for us: go back to MLClient and
+              its own loops, which ask in another way (the runbook, section 3).
             runbook_url: {{ $runbook }}
         # After five failures a job goes on without its status, and questions about it are too few for the brake.
         - alert: JobDetailsStatusFails
@@ -268,7 +293,7 @@ spec:
               Jobs get their JDL and trace, but no status and no submit time, and everything else
               looks well. The fetcher's log says why. Perhaps CERN has changed the form of the
               answer (GetPS), so that our library of 2022 cannot read it any more: then go back
-              to the collector's own loops, which ask in another way.
+              to MLClient and its own loops, which ask in another way (the runbook, section 3).
             runbook_url: {{ $runbook }}
         # When the database is away, this fires beside the alerts of the database.
         - alert: JobDetailsLooksFail

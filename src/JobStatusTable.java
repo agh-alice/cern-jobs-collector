@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
  * The table job_status_changes, over one connection, used by one thread and opened again whenever it breaks; what else
  * that thread writes goes over it, too. A row is added and never changed. There is one partition for each day (UTC), so that
  * an old day is dropped whole, not deleted row by row: https://www.postgresql.org/docs/current/ddl-partitioning.html
+ *
+ * What the changes say of jobs goes into job_info in the same statement, if that is switched on: JobInfo.
  */
 final class JobStatusTable implements Closeable {
     private static final String TABLE = "job_status_changes";
@@ -65,20 +67,30 @@ final class JobStatusTable implements Closeable {
     };
 
     /** The key makes a repeat harmless: from the history after a start, or from a second collector. */
-    private static final String INSERT = "INSERT INTO " + TABLE + " (job_id, status_id, status, status_time, host) "
+    private static final String CHANGES = "INSERT INTO " + TABLE + " (job_id, status_id, status, status_time, host) "
             + "SELECT job, id, status, to_timestamp(ms / 1000.0), host "
             + "FROM unnest(?::bigint[], ?::integer[], ?::text[], ?::bigint[], ?::text[]) AS change (job, id, status, ms, host) "
-            + "ON CONFLICT (job_id, status_time, status_id) DO NOTHING RETURNING (extract(epoch FROM status_time) * 1000)::bigint";
+            + "ON CONFLICT (job_id, status_time, status_id) DO NOTHING";
+    private static final String INSERT = CHANGES + " RETURNING (extract(epoch FROM status_time) * 1000)::bigint";
+    private static final String INSERT_AND_JOB_INFO = JobInfo.together(CHANGES);
+    private static final String INSERT_ALONE_FOR_JOB_INFO = JobInfo.alone(CHANGES);
 
     private final String url;
     private final Properties login = new Properties();
     private final Set<LocalDate> days = new HashSet<>(); // whose partitions are known to be there
+    private final JobInfo jobInfo; // null: switched off
     private volatile Connection db;
     private volatile long busySince; // System.nanoTime, while a call is under way
     private volatile boolean busy;
 
     JobStatusTable(String url, String user, String password) {
+        this(url, user, password, null);
+    }
+
+    /** @param jobInfo null: job_info is not written */
+    JobStatusTable(String url, String user, String password, JobInfo jobInfo) {
         this.url = url;
+        this.jobInfo = jobInfo;
         login.setProperty("user", user);
         login.setProperty("password", password);
         login.setProperty("ApplicationName", "jobs-collector");
@@ -95,7 +107,14 @@ final class JobStatusTable implements Closeable {
 
     private void open() throws SQLException {
         if (db != null) return;
-        db = DriverManager.getConnection(url, login);
+        Connection opened = DriverManager.getConnection(url, login);
+        try (Statement s = opened.createStatement()) {
+            s.execute(Time.IN_UTC);
+        } catch (SQLException e) {
+            opened.close();
+            throw e;
+        }
+        db = opened;
         createIfMissing();
     }
 
@@ -222,7 +241,13 @@ final class JobStatusTable implements Closeable {
     }
 
     private long[] insert(Changes.Change[] sorted) throws SQLException {
-        try (PreparedStatement s = db.prepareStatement(INSERT)) {
+        if (jobInfo == null) return run(INSERT, sorted, null);
+        return jobInfo.write(db, (together, also) -> run(together ? INSERT_AND_JOB_INFO : INSERT_ALONE_FOR_JOB_INFO, sorted, also));
+    }
+
+    /** @param also reads what else each row of the answer says, after the time of the change; null: nothing */
+    private long[] run(String statement, Changes.Change[] sorted, JobInfo.Also also) throws SQLException {
+        try (PreparedStatement s = db.prepareStatement(statement)) {
             s.setArray(1, db.createArrayOf("bigint", Arrays.stream(sorted).map(c -> c.job).toArray(Long[]::new)));
             s.setArray(2, db.createArrayOf("integer", Arrays.stream(sorted).map(c -> c.statusId).toArray(Integer[]::new)));
             s.setArray(3, db.createArrayOf("text", Arrays.stream(sorted).map(c -> c.status).toArray(String[]::new)));
@@ -231,9 +256,26 @@ final class JobStatusTable implements Closeable {
             long[] added = new long[sorted.length];
             int n = 0;
             try (ResultSet r = s.executeQuery()) {
-                while (r.next()) added[n++] = r.getLong(1);
+                while (r.next()) {
+                    if (also != null) also.read(r);
+                    added[n++] = r.getLong(1);
+                }
             }
             return Arrays.copyOf(added, n);
+        }
+    }
+
+    /**
+     * What job_info is still owed, one portion of it, if it is time for that. Only over a connection that is there: a new one
+     * behind the back of the changes would keep their writer from learning of a failover.
+     */
+    void writeOwed() throws SQLException {
+        if (jobInfo == null || db == null || !jobInfo.due()) return;
+        busy();
+        try {
+            jobInfo.writeOwed(db);
+        } finally {
+            busy = false;
         }
     }
 

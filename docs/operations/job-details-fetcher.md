@@ -1,7 +1,8 @@
 # Runbook: the job details fetcher
 
-MLClient ([mlclient.md](mlclient.md)) records that a job exists. Its details come from CERN's JAliEn: the
-JDL (job description), the status, and the trace (the job's log). MLClient's own three loops ask
+MLClient ([mlclient.md](mlclient.md)), or the new collector with `JOB_INFO` on ([collector.md](collector.md)),
+records in `job_info` that a job exists, and moves its `last_update` while it hears of it. Its details come from CERN's
+JAliEn: the JDL (job description), the status, and the trace (the job's log). MLClient's own three loops ask
 for them one at a time over one connection, about 20 a second at best, so fewer than half of the
 jobs get them, hours late. This program takes the place of those loops. It asks over several
 connections and writes the same rows into the same tables. Source: `src/`.
@@ -14,12 +15,19 @@ connection, and go up in steps, each decided by what the one before has shown (s
 | When | Question to CERN | Then |
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
-| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`; if it goes on, again after 1, 2, 4 ... minutes, then hourly |
-| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at` |
+| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. Where MLClient is off, one that is seen to run is left alone for an hour instead, unless it reports |
+| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)) |
 | it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
 - Jobs that have just ended come first, then new ones, then the backlog; the newest first.
+- **Where MLClient is off, a job that was seen to run is asked about again after an hour** (`RUNNING_ASK_SECONDS`, which
+  the chart sets to 3600 with `mlclient.enabled: false`). Seen to run: its status was read after its last report
+  (`status_read_at` later than `last_update`), less than an hour ago, and was not final. The new collector hears only of
+  changes of status, so there every running job is silent, and its end is a change: only an end that was never told waits
+  for the hourly question ([decision 10](../decisions/0010-the-new-collector-writes-job-info.md)). While MLClient runs, the
+  fetcher asks after 1, 2, 4 minutes and so on: MLClient reports a running job every two minutes, and a silent one may end
+  at any moment without another report.
 - **The database is the only work list.** It is read again every 5 seconds, so a restart or a failover
   loses nothing. A row and its flag are written together or not at all.
 - No connection to CERN waits for the database: one thread writes whatever has arrived, in one statement.
@@ -32,8 +40,10 @@ connection, and go up in steps, each decided by what the one before has shown (s
   then the job is given up; or, if it was about its status, goes on to its trace. While CERN answers nobody, tries do
   not count, and the next comes after 80 seconds, and later up to 10 minutes. A restart forgets who was given up. If one job spoils the answer about the status of 500, the others are
   asked about again at once, in parts, and that does not count either.
+- `job_info.site` is the site of the job's last run, [by the name MonALISA gives it](#the-site-of-a-job); MLClient puts in
+  the site of the first report.
 - Rows are MLClient's to the last character, backslashes included: `tests/test_rows.py`
-  compares them with what MLClient's own code writes. Two columns of `trace` differ on purpose: MLClient leaves `requestedTTL`
+  compares them with what MLClient's own code writes. But for `site`, two columns of `trace` differ on purpose: MLClient leaves `requestedTTL`
   and `masterJobID` at -1, and they are read from the log here, from whole lines in CERN's words, the first of each, as any
   user can write a line into their job's log. A row from before that is only confirmed keeps -1; the job's description has
   both. Like MLClient, it sets the flag without
@@ -70,11 +80,32 @@ memory and host. It shows by the job's reports.
   late, the row stays. This writes rows of jobs older than a day: if the database fails over or is restored before the next
   nightly has read them, run that one with `INGEST_REREAD_SINCE` six days back.
 
-The pod adds the two columns before the fetcher starts (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole
-table, and everybody queues behind it while it waits, so it waits 2 seconds, at most five times, 10 seconds apart. Held for
-good, the container `indexes` fails and says who holds the table (`kubectl logs ... -c indexes`), and Kubernetes starts it
-again, after a growing pause. When the columns are there, no lock is taken. **The image needs the chart of the same
-release:** without the columns the fetcher writes nothing.
+### The site of a job
+
+A trace names the computing element a job ran on, `trace.site`: `ALICE::FZK::HTC`. `job_info.site` has the site, as
+MonALISA names it: `FZK_HTC`. No rule gets one from the other, so the fetcher looks it up in the table `site_names`
+(`trace_site`, `site`) when it writes the trace. An element that is not there gives a NULL `site`; a trace that names none
+leaves `site` as it is. Rows written before 2026-12-27's release have the site of the job's first run, from MLClient.
+
+**A new element** shows in `make verify`, which names those that the traces of the last day had and the table has not. To
+give it its name, which is the one MonALISA's pages and `job_counts.site` use:
+
+1. Add the pair to [`files/job-tables.sql`](../../charts/cern-jobs-collector/files/job-tables.sql) and release. At every
+   start of the fetcher the missing pairs are inserted; none that is there is changed.
+2. To have it before the next release, insert it in the database, as the owner of the tables:
+   `INSERT INTO site_names (trace_site, site) VALUES ('ALICE::...', '...');`
+   A pair that was wrong is corrected with an `UPDATE` of its row, which no start undoes.
+3. Jobs whose trace was read meanwhile have a NULL `site` until it is filled in:
+   `UPDATE job_info j SET site = n.site FROM trace t, site_names n WHERE t.job_id = j.job_id AND n.trace_site = t.site AND j.site IS NULL;`
+
+### Before it starts
+
+The container `indexes` makes the tables where MLClient never was, and the names of the sites
+(`files/job-tables.sql`), and then adds the two columns, lets `job_info.site` be NULL and makes its indexes
+(`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole table, and everybody queues behind it while it waits, so
+it waits 2 seconds, at most five times, 10 seconds apart. Held for good, the container fails and says who holds the table
+(`kubectl logs ... -c indexes`), and Kubernetes starts it again, after a growing pause. When all that is there, no lock is
+taken. **The image needs the chart of the same release:** without the columns the fetcher writes nothing.
 
 ## 2. The limits
 
@@ -194,11 +225,15 @@ make metrics PART=fetcher NAMESPACE=... CONTEXT=...
 Ask the database, not the program: `make verify`. Of the jobs that fell silent in the last hour, nearly all should have everything.
 **Silent is not ended**: jobs can go on running for more than an hour after their last report (2026-12-23: a fifth of the silent
 ones, most of them of one batch). They have no trace, and only the last line, about those that ended, says whether traces are
-late. The query: [`scripts/sql/complete.sql`](../../scripts/sql/complete.sql).
+late. With the new collector in MLClient's place every running job is silent, so that the share that still runs is large. The query: [`scripts/sql/complete.sql`](../../scripts/sql/complete.sql).
 
 It also says which share of the DONE jobs of the last day have a trace that ended more than an hour before their last report
 ([`earlier-run.sql`](../../scripts/sql/earlier-run.sql)): traces of an earlier run, and reports that came very late. It does not
 fail on it.
+
+And it counts the jobs that have dropped out without an end: their last report is 1 to 2 days old, they have no trace
+and no final status, and nobody asks about them any more ([`without-end.sql`](../../scripts/sql/without-end.sql)). It does
+not fail on it.
 
 It also looks whether `GetPS` gives submit times in the same unit as the `GetJob` of MLClient's loops did: a job cannot be submitted
 after it was started, nor months before ([`submitted.sql`](../../scripts/sql/submitted.sql)).
@@ -208,7 +243,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `requests_total{kind, result}` | `ok`; `in_vain`: an answer without what was asked for; `failed` |
 | `answer_seconds` | how long CERN takes, by kind |
 | `jobs_waiting{kind, backlog}` | jobs that lack something and whose turn has come. If it grows, the limit is too low |
-| `jobs_later{kind, backlog}` | jobs that lack something and are not due yet: they still run, or the last answer was of no use. No sign of trouble |
+| `jobs_later{kind, backlog}` | jobs that lack something and are not due yet: the last answer was of no use, or a job run again still runs. Running jobs of the new collector's are not counted: the program has forgotten them until their hour is over. No sign of trouble |
 | `jobs_given_up{kind}` | not asked about any more, until the next restart. Some 100 always: a machine at CERN reports made-up jobs with the numbers 3456789000 to 3456789099 |
 | `oldest_unasked_seconds{kind, backlog}` | the longest any job has waited for its first question: about its JDL since it was first seen, about its status since its last report, about its trace since CERN has said that it has ended |
 | `limit_requests_per_second`, `mean_limit_requests_per_second` | the limits: the most in a second, and on average over a day |
@@ -255,6 +290,9 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 
 ## 7. Known limits
 
+- **An end that nothing tells, of a job whose last report is more than a day old, is not found**: the fetcher asks about a
+  job for a day after its last report. With the new collector, whose reports are changes of status, that is a job that had
+  run for longer. `make verify` counts them.
 - **A second run that is never reported is noticed only if a failed job ends DONE in it** (the hourly check). Else the
   fetcher goes by `last_update`, which the collector writes when it hears of a job: MLClient only of jobs that report their
   CPU use, and of those that ran under a minute only 58% (2026-12-25).
@@ -276,7 +314,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 
 `make build test test-acceptance` runs all tests, in a network namespace without a way out, with the image's own
 Java and library, a stub of CERN's server and a real PostgreSQL. **Never point it at a CERN host.** The
-acceptance test (`test_acceptance.py`, about six minutes) plays 40 new jobs a second through slow answers,
+acceptance test (`test_acceptance.py`, about six minutes, once as MLClient reports and once as the new collector does) plays 40 new jobs a second through slow answers,
 errors, broken connections, a restart and a failover, with writes that take 50 ms and all waiting times six times
 shorter. `test_two_fetchers.py` runs two at once through failovers, `test_backlog.py` measures the rate and the memory
 with a million jobs waiting, and after a day without CERN at five times the load of 2026-12-23. A merged change
@@ -337,7 +375,7 @@ They are in the storage chart, and see also what the fetcher cannot say itself.
 | Alert | Means |
 |---|---|
 | `LandingFetchesStalled` | no rows arrive, whoever should fetch them |
-| `LandingWritesStalled` | MLClient hangs. With the fetcher on it counts, among the newest 100,000 jobs, those whose `last_update`, which only MLClient writes, is less than a minute old. The probe that restarts MLClient goes by the same. If the database gives no answer for ten minutes, the probe restarts MLClient once, and again every quarter of an hour. If MLClient is well all the same, look whether the metric `cnpg_landing_collector_jobs_heard_of` is there: it needs `GRANT SELECT ON job_info TO pg_monitor`, which the fetcher's init container gives at every start |
+| `LandingWritesStalled` | nobody writes reports: MLClient hangs, or, without it, the new collector does not write `job_info` (the alert's text still speaks of MLClient). With the fetcher on it counts, among the newest 100,000 jobs, those whose `last_update`, which only MLClient writes, is less than a minute old. The probe that restarts MLClient goes by the same. If the database gives no answer for ten minutes, the probe restarts MLClient once, and again every quarter of an hour. If MLClient is well all the same, look whether the metric `cnpg_landing_collector_jobs_heard_of` is there: it needs `GRANT SELECT ON job_info TO pg_monitor`, which the fetcher's init container gives at every start |
 
 ### Two primaries at once
 

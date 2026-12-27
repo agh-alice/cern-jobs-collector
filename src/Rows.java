@@ -1,4 +1,5 @@
 import alien.taskQueue.JDL;
+import alien.taskQueue.JobStatus;
 import lazyj.Format;
 
 import java.io.IOException;
@@ -21,14 +22,20 @@ import java.util.stream.Collectors;
  * tests/test_rows.py compares the result with what the collector's own code writes.
  */
 final class Rows {
+    /** The names of the statuses a job ends with, for SQL: as job_info.status has them. */
+    static final String FINAL = JobStatus.finalStates().stream().map(status -> "'" + status.name() + "'").sorted().collect(Collectors.joining(", "));
     // Rows and flags in one statement. Jobs that are gone are left out, and those whose JDL flag is set already. The first
     // parameter has all the jobs, the others the columns of those that have a row.
     static final String JDL_FLAGS = "UPDATE job_info SET jdl_set = true WHERE job_id = ANY(?) AND jdl_set IS FALSE";
     /**
-     * A trace can be read again, so here the first two parameters are all the jobs and, for each, when the question was sent:
-     * the flag, and the note of that moment, unless a later question's answer is there already.
+     * A trace can be read again, so here the first three parameters are all the jobs and, for each, when the question was
+     * sent and the computing element that the trace names (see element): the flag, the note of that moment, unless a later
+     * question's answer is there already, and the site of the job's last run. That is the name of the element's site in
+     * site_names, and NULL for an element that has none there; where the trace names no element, site stays as it is.
      */
-    static final String TRACE_FLAGS = "UPDATE job_info j SET trace_set = true, trace_read_at = v.sent FROM unnest(?::bigint[], ?::timestamptz[]) v (job_id, sent) "
+    static final String TRACE_FLAGS = "UPDATE job_info j SET trace_set = true, trace_read_at = v.sent, "
+            + "site = CASE WHEN v.element <> '' THEN (SELECT n.site FROM site_names n WHERE n.trace_site = v.element) ELSE j.site END "
+            + "FROM unnest(?::bigint[], ?::timestamptz[], ?::text[]) v (job_id, sent, element) "
             + "WHERE j.job_id = v.job_id AND (j.trace_read_at IS NULL OR j.trace_read_at < v.sent)";
     static final String JDLS = "WITH flagged AS (" + JDL_FLAGS + " RETURNING job_id) INSERT INTO mon_jdls (job_id, LPMJobTypeID, full_jdl) "
             + "SELECT v.* FROM unnest(?::bigint[], ?::text[], ?::text[]) v (job_id, type, jdl) JOIN flagged USING (job_id)";
@@ -48,11 +55,17 @@ final class Rows {
      * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.
      * The last parameter is when the question was sent: an answer to an earlier one replaces nothing.
+     *
+     * @param confirming whether a job that has not ended is written each time all the same: when it was last seen to run
+     *     then says when to ask again (Fetcher)
      */
-    static final String STATUSES = "UPDATE job_info j SET status = v.status, job_submit_timestamp = coalesce(v.received, j.job_submit_timestamp, 0), "
-            + "status_read_at = v.sent FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[]) v (job_id, status, received, sent) "
-            + "WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' AND (j.status_read_at IS NULL OR j.status_read_at < v.sent) "
-            + "AND (j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0))";
+    static String statuses(boolean confirming) {
+        return "UPDATE job_info j SET status = v.status, job_submit_timestamp = coalesce(v.received, j.job_submit_timestamp, 0), "
+                + "status_read_at = v.sent FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[]) v (job_id, status, received, sent) "
+                + "WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' AND (j.status_read_at IS NULL OR j.status_read_at < v.sent) "
+                + "AND ((j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0))"
+                + (confirming ? " OR v.status NOT IN (" + FINAL + "))" : ")");
+    }
 
     /**
      * What the image's parser never finds: it throws the [trace ] lines away before it looks for the TTL, and looks for the
@@ -162,6 +175,11 @@ final class Rows {
             }
         }
         return new long[] {ttl, master};
+    }
+
+    /** Of a row of trace: the computing element that it names, trace.site; null without a row or a name. */
+    static String element(Object[] row) {
+        return row == null ? null : (String) row[row.length - 2];
     }
 
     /** Of a row of trace: whether the status has changed after the final state. Then a later run goes on. */
