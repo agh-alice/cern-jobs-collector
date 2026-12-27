@@ -101,33 +101,41 @@ give it its name, which is the one MonALISA's pages and `job_counts.site` use:
 ### The course of CPU, memory and disk
 
 The job's agent at CERN writes into the trace what the job uses, when it starts to watch the job, every 10 minutes, at
-changes of state and at the end. `trace_usage` keeps that, one row a job, with a list for each quantity: `run_seconds`,
-`cpu_percent`, `cpu_seconds`, `memory_percent` (of the machine), `rss_mb` (the PSS), `virtual_mb` (PSS and swap PSS, not
-the address space), `disk_mb` ([decision 11](../decisions/0011-the-course-of-cpu-memory-and-disk.md)).
+changes of state and at the end. `trace_usage` keeps that, one row a job, with a list for each quantity
+([decision 11](../decisions/0011-the-course-of-cpu-memory-and-disk.md)); one line of the trace is one place in every list:
 
-- **`run_seconds` is core-seconds, not the time of a clock:** the time since the job's start times the number of its
-  cores. So is `trace.wallTime`. Divided by `trace.requestedCPUs` it is seconds since the start.
-- **`cpu_percent` is the average since the start,** of the job's own cores: `cpu_seconds` in percent of `run_seconds`.
-  Between two lines it was the difference of `cpu_seconds` by that of `run_seconds`.
-
-One line of the trace is one place in every list:
+| Column | One value is |
+|---|---|
+| `run_seconds` | seconds of the clock since the job's last run started |
+| `core_seconds` | CERN's RUNTIME: the time multiplied by the job's cores, as `trace.wallTime` |
+| `cpu_percent` | `cpu_seconds` in percent of `core_seconds`: of the job's own cores, as a mean since the start. What it was between two lines is the difference of `cpu_seconds` by that of `core_seconds` |
+| `cpu_seconds` | CPU time since the start, of all cores together |
+| `memory_percent`, `rss_mb`, `virtual_mb` | memory: of the machine's; the PSS; PSS and swap PSS, not the address space |
+| `disk_mb` | the job's working directory |
 
 ```sql
 SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS l (run_seconds, cpu_percent, rss_mb) WHERE job_id = ...;
 ```
 
-- Written in the statement that writes the row of `trace`, replaced with it and left alone with it. A trace with no such
-  line of the last run has no row, and the one of an earlier run goes.
+- **Every write of a row of `trace` writes its row here,** new or replaced, in the same statement; with empty lists where the
+  trace has no such line of the last run. A trace that is left alone leaves it. Nothing is deleted: whoever loads the table
+  further goes by what was written.
 - Only the lines of the last run count, only whole ones, and at most the last 1,100.
-- **It never costs a row of `trace`.** What the database will not take with its course is written without, and where the
-  table is missing or may not be written, every trace is, and the table is tried again after a minute. The log says why,
-  `job_details_usage_refused_total` counts them, and `make verify` shows the share of the day's traces that have a row.
-  Those courses are not made up for: the traces would have to be read again.
+- **It never costs a row of `trace`.** What the database will not take with its course is written with empty lists, or if
+  that fails too without a row here. Where the table is missing or may not be written, every trace is written without,
+  and the table is tried again after a minute. The log says why, `job_details_usage_refused_total` counts them, and
+  `make verify` shows the share of the day's traces that have a row. Those courses are not made up for: the traces would
+  have to be read again.
 - **Switching it off:** `fetcher.usage: false`. The fetcher then does what it did before it had this and does not touch the
   table. What is there stays.
-- **After a time without it** (switched off, or the table could not be written), a row of a job that ran again meanwhile is
-  of its earlier run. Every write of a trace moves `trace_read_at`, so this takes all of those away, and some that are still
-  right: `DELETE FROM trace_usage u USING job_info j WHERE j.job_id = u.job_id AND j.trace_read_at > 'when it began';`
+- **After a time without it** (switched off, or the table could not be written), the row of a job that ran again meanwhile
+  is of its earlier run. Every write of a trace moves `trace_read_at`, so this empties all of those, and some that are
+  still right:
+
+  ```sql
+  UPDATE trace_usage u SET run_seconds = '{}', core_seconds = '{}', cpu_percent = '{}', cpu_seconds = '{}', memory_percent = '{}', rss_mb = '{}', virtual_mb = '{}', disk_mb = '{}'
+  FROM job_info j WHERE j.job_id = u.job_id AND j.trace_read_at > 'when it began';
+  ```
 
 ### Before it starts
 
