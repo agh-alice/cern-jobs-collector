@@ -25,10 +25,8 @@ Released, see the [tags](https://github.com/agh-alice/cern-jobs-collector/tags),
 | | |
 |---|---|
 | job details fetcher | in operation since 2026-12-23 |
-| MLClient, the inherited collector | in operation; its source is not here, only its image |
-| `jobs-collector`, the new one | on trial beside it since 2026-12-25, from the released chart and its own small image. It takes MLClient's place ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)): with `JOB_INFO` on the fetcher needs no MLClient ([decision 10](docs/decisions/0010-the-new-collector-writes-job-info.md), [how to switch](docs/operations/collector.md#in-mlclients-place)) |
-
-MLClient and the fetcher still run there from an image that was built in datalake-v2 before the move. The one of this repository takes over in a change of its own, because it restarts both.
+| MLClient, the inherited collector | what it did here the new one does since 2026-12-27; its source is not here, only its image |
+| `jobs-collector`, the new one | in operation since 2026-12-25, and since 2026-12-27 it writes `job_info`. It takes MLClient's place ([decision 4](docs/decisions/0004-replace-the-inherited-collector.md)): with `JOB_INFO` on the fetcher needs no MLClient ([decision 10](docs/decisions/0010-the-new-collector-writes-job-info.md), [how to switch](docs/operations/collector.md#in-mlclients-place)) |
 
 ## What you need
 

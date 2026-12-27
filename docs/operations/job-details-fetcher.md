@@ -375,7 +375,7 @@ They are in the storage chart, and see also what the fetcher cannot say itself.
 | Alert | Means |
 |---|---|
 | `LandingFetchesStalled` | no rows arrive, whoever should fetch them |
-| `LandingWritesStalled` | nobody writes reports: MLClient hangs, or, without it, the new collector does not write `job_info` (the alert's text still speaks of MLClient). With the fetcher on it counts, among the newest 100,000 jobs, those whose `last_update`, which only MLClient writes, is less than a minute old. The probe that restarts MLClient goes by the same. If the database gives no answer for ten minutes, the probe restarts MLClient once, and again every quarter of an hour. If MLClient is well all the same, look whether the metric `cnpg_landing_collector_jobs_heard_of` is there: it needs `GRANT SELECT ON job_info TO pg_monitor`, which the fetcher's init container gives at every start |
+| `LandingWritesStalled`, only while MLClient runs | MLClient writes no reports: it hangs. With the fetcher on it counts, among the newest 100,000 jobs, those whose `last_update`, which only MLClient writes, is less than a minute old. The probe that restarts MLClient goes by the same. If the database gives no answer for ten minutes, the probe restarts MLClient once, and again every quarter of an hour. If MLClient is well all the same, look whether the metric `cnpg_landing_collector_jobs_heard_of` is there: it needs `GRANT SELECT ON job_info TO pg_monitor`, which the fetcher's init container gives at every start |
 
 ### Two primaries at once
 
