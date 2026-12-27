@@ -29,22 +29,22 @@
 
 | Lines in the course | Bytes a row, with key and TOAST | WAL more for a trace written | ... when it replaces one |
 |---|---|---|---|
-| 1 | 245 | 355 | 684 |
-| 15 | 659 | 748 | 1,474 |
-| 30 | 1,199 | 1,190 | 2,358 |
-| 65, the most seen | 2,077 | 2,176 | 4,329 |
-| 1,100, the limit | 33,604 | 30,664 | 60,704 |
-| **100,000 traces of made-up lengths**, 16.3 lines in the mean | **681** | **792** | **1,558** |
+| none: empty lists | 177 | 283 | 535 |
+| 1 | 277 | 379 | 760 |
+| 15 | 780 | 828 | 1,634 |
+| 65, the most seen | 2,485 | 2,559 | 5,059 |
+| 1,100, the limit | 39,444 | 35,513 | 70,339 |
+| **20,000 traces of made-up lengths**, 16.4 lines in the mean | **779** | **883** | **1,733** |
 
-Beside it, the row of `trace` is some 220 bytes, and writing it with its flag some 840 bytes of WAL, 1,180 where it replaces one. So a million traces a day are 0.7 GB a day in `landing` and 0.8 GB of WAL.
+Beside it, the row of `trace` is some 220 bytes, and writing it with its flag some 840 bytes of WAL, 1,180 where it replaces one. So a million traces a day are 0.8 GB a day in `landing` and 0.9 GB of WAL.
 
 | Jobs in one statement | Median without | with the course |
 |---|---|---|
-| 1 | 3.2 ms | 3.5 ms |
-| 25 | 7.4 ms | 9.6 ms |
-| 500 | 37 ms | 75 ms |
+| 1 | 3.4 ms | 3.6 ms |
+| 25 | 7.2 ms | 9.4 ms |
+| 500 | 42 ms | 81 ms |
 
-A large statement takes twice as long. 500 jobs in 75 ms are still many times what the fetcher can ask CERN for, and the statement is one as before. Reading the lines out of a trace costs the fetcher some 0.3 ms of CPU.
+A large statement takes nearly twice as long. 500 jobs in 81 ms are still many times what the fetcher can ask CERN for, and it is one statement as before. Reading the lines out of a trace costs the fetcher some 0.3 ms of CPU.
 
 **Consequences**
 
