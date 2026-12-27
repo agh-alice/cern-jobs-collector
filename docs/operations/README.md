@@ -24,5 +24,5 @@ make status NAMESPACE=jobs CONTEXT=my-cluster
 |---|---|
 | `RELEASE=` | if the chart is installed more than once in the namespace |
 | `MLCLIENT=`, `FETCHER=`, `COLLECTOR=` | only for Deployments that were not installed with the chart: their names. Those of the chart are found by its labels, also ours in datalake-v2 |
-| `DB_POD=`, `DB_NAMESPACE=`, `DB_CONTAINER=`, `DB_NAME=` | a pod of the database with `psql`. Without them it is asked from MLClient's pod, or without MLClient from the fetcher's: both have a container with `psql` and the login |
+| `DB_POD=`, `DB_NAMESPACE=`, `DB_CONTAINER=`, `DB_NAME=` | a pod of the database with `psql`. Without them it is asked from the fetcher's pod, whose container `ask` has `psql` and the login |
 | `DB_TIMEOUT=` | how long a question to the database may take, 120s. They only read |

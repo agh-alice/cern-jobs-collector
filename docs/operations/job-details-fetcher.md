@@ -15,18 +15,19 @@ connection, and go up in steps, each decided by what the one before has shown (s
 | When | Question to CERN | Then |
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
-| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. A job of the new collector's (no `site`) is left alone for an hour instead, unless it reports |
+| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. Where MLClient is off, one that is seen to run is left alone for an hour instead, unless it reports |
 | its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)) |
 | it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
 - Jobs that have just ended come first, then new ones, then the backlog; the newest first.
-- **A job of the new collector's that was seen to run is asked about again after an hour.** Seen to run: its status was
-  read after its last report (`status_read_at` later than `last_update`), less than an hour ago, and was not final. The new
-  collector hears only of changes of status, so there every running job is silent, and its end is a change: only an end that
-  was never told waits for the hourly question ([decision 10](../decisions/0010-the-new-collector-writes-job-info.md)). Its
-  rows are those without a `site`. MLClient's rows are asked about after 1, 2, 4 minutes and so on: MLClient reports a
-  running job every two minutes, and a silent one may end at any moment without another report.
+- **Where MLClient is off, a job that was seen to run is asked about again after an hour** (`RUNNING_ASK_SECONDS`, which
+  the chart sets to 3600 with `mlclient.enabled: false`). Seen to run: its status was read after its last report
+  (`status_read_at` later than `last_update`), less than an hour ago, and was not final. The new collector hears only of
+  changes of status, so there every running job is silent, and its end is a change: only an end that was never told waits
+  for the hourly question ([decision 10](../decisions/0010-the-new-collector-writes-job-info.md)). While MLClient runs, the
+  fetcher asks after 1, 2, 4 minutes and so on: MLClient reports a running job every two minutes, and a silent one may end
+  at any moment without another report.
 - **The database is the only work list.** It is read again every 5 seconds, so a restart or a failover
   loses nothing. A row and its flag are written together or not at all.
 - No connection to CERN waits for the database: one thread writes whatever has arrived, in one statement.

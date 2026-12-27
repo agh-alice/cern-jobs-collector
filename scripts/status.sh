@@ -25,8 +25,7 @@ can_ask() {
   [ -n "${DB_POD-}" ] || [ -n "${deployments[fetcher]-}" ]
 }
 if ! can_ask; then
-  echo
-  echo "The database is not looked at: there is no fetcher's pod to ask from. DB_POD= names one of the database."
+  problem "the database is not looked at: there is no fetcher's pod to ask from. DB_POD= names one of the database"
 fi
 
 # job_info is written by MLClient, by the new collector with JOB_INFO=on, or both; the fetcher takes its work from it.

@@ -39,7 +39,8 @@ It can have 43 connections to the database at once (10 as a rule), and changes a
 - **A budget keeps one of them while a node is emptied, unless neither is ready** ([`unhealthyPodEvictionPolicy: AlwaysAllow`](https://kubernetes.io/docs/tasks/run-application/configure-pdb/)). A pod that has been ready stays so while the database is away, because what waits in its memory would be gone with it. A new one that has never reached the database is not ready, and the policy lets it go.
 - **The fetcher needs a program that writes `job_info`**: MLClient, or the new collector with `JOB_INFO` on. It takes its work from that table; beside a new collector that only writes `job_status_changes` it would run and find nothing, without a word, so the chart refuses it.
 - **`JOB_INFO` on needs the fetcher**, whose pod prepares the table: its init container makes the tables where MLClient never was, and `site_names`, and lets `site` be NULL. The collector's own pods do not wait for any of that: a collector must start and write its changes whatever `job_info` is.
-- **Without MLClient the fetcher's pod has a container `ask`** that does nothing but have `psql` and the login, so that `make status`, `verify` and the others can ask the database as they did from MLClient's container `watch`.
+- **The fetcher's pod has a container `ask`** that does nothing but have `psql` and the login: from it `make status`, `verify` and the others ask the database, with MLClient or without.
+- **Without MLClient the fetcher gets `RUNNING_ASK_SECONDS=3600`**, and leaves a job that is seen to run alone for an hour: the new collector tells its end.
 
 ## The images
 
