@@ -3,6 +3,9 @@
 40 new jobs a second for 150 seconds, a server 45 ms away, and one trouble after the other. All waiting times are six
 times shorter than in reality (`FASTER`), so the seven minutes a job may take are 70 seconds here. Rates are not
 scaled: the limit is the one planned for that load.
+
+Once with the jobs recorded as MLClient does, which hears of a running job every two minutes, and once by the new
+collector, which hears only when a job's status changes.
 """
 
 from __future__ import annotations
@@ -14,7 +17,9 @@ import os
 import threading
 import time
 
+import collector_rig
 import psycopg2
+import pytest
 import rig
 import world
 
@@ -24,6 +29,7 @@ PER_SECOND, SECONDS = 40, 150
 REPORT_EVERY = 120 / FASTER  # a running job is heard of every two minutes
 ALLOWED = 7 * 60 / FASTER
 WRITE = 0.05  # what a write to the database takes, not scaled either
+NUMBERS = {"DONE": 15, "DONE_WARN": 16, "ERROR_E": -3, "ERROR_V": -10, "EXPIRED": -12, "KILLED": -14}  # CERN's, of the statuses
 
 
 class Collector(threading.Thread):
@@ -60,6 +66,38 @@ class Collector(threading.Thread):
             time.sleep(0.1)
 
 
+def changes(job: world.Job) -> list[tuple[float, int, int]]:
+    """What the stream tells of a job: (when, job, status). Assigned, started, running; saving and its end; and so again."""
+    runs = [(job.start, job.end, "ERROR_E" if job.second_run else job.status)] + ([(*job.second_run, "DONE")] if job.second_run else [])
+    told = []
+    for start, end, last in runs:
+        told += [(start, job.id, 6), (start + 0.001, job.id, 7), (start + 0.002, job.id, 10), (end, job.id, 11), (end + 0.001, job.id, NUMBERS[last])]
+    return told
+
+
+class Stream(threading.Thread):
+    """Records the jobs as the new collector does: it is the program itself, told each change when it happens."""
+
+    def __init__(self, image, landing, work, jobs):
+        super().__init__(daemon=True)
+        env = {"JOB_INFO": "on", "SILENCE_SECONDS": "86400"}
+        self.program = collector_rig.Collector(image, landing, work, env=env, faster=FASTER)
+        self.program.wait_up(landing)
+        self.due = collections.deque(sorted(change for j in jobs for change in changes(j)))
+        self.last_report: dict[int, float] = {}
+
+    def run(self):
+        while self.due:
+            now = time.time()
+            batch = []
+            while self.due and self.due[0][0] <= now:
+                batch.append(self.due.popleft())
+            if batch:
+                self.program.tell(collector_rig.Change(job, status, int(at * 1000)) for at, job, status in batch)
+                self.last_report.update({job: time.time() for _, job, _ in batch})
+            time.sleep(0.1)
+
+
 class Watch(threading.Thread):
     """Notes when each job was first seen with all its details, by asking the database, not the fetcher."""
 
@@ -84,11 +122,13 @@ class Watch(threading.Thread):
             time.sleep(0.5)
 
 
-def test_acceptance(image, key, server, landing, tmp_path):
-    begin = time.time() + 3
+@pytest.mark.parametrize("recorded_by", ["mlclient", "stream"])
+def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
+    begin = time.time() + 6
     jobs = world.make(PER_SECOND * SECONDS, begin, PER_SECOND, (20, 60), again_after=20)
     stub = rig.Stub(image, key, jobs, tmp_path)
-    collector, watch = Collector(landing, jobs), Watch(landing)
+    collector = Collector(landing, jobs) if recorded_by == "mlclient" else Stream(image, landing, tmp_path, jobs)
+    watch = Watch(landing)
     road = rig.SlowRoad(server, WRITE)
 
     def fetcher(name):
@@ -138,6 +178,9 @@ def test_acceptance(image, key, server, landing, tmp_path):
     at(195, "measured")
     cpu = (two.cpu_seconds() - cpu) / 40
 
+    if recorded_by == "stream":
+        assert collector.program.metrics()["job_info_writes_failed_total"] == 0, collector.program.log.read_text()
+        collector.program.kill()
     fine = [j for j in jobs if j.trouble not in world.HOPELESS and j.trouble != "again"]
     last = max(j.reports(REPORT_EVERY)[-1] for j in jobs)
     at(last - begin + ALLOWED + 10, "the end")
@@ -186,6 +229,8 @@ def test_acceptance(image, key, server, landing, tmp_path):
     for table in ours:
         for job in collectors[table].keys() & {j.id for j in recorded}:
             theirs = collectors[table][job]
+            if table == "job_info":  # the site is of the job's last run, from its trace
+                theirs = rig.but_for_the_site(ours, collectors, job)
             if table == "trace" and job in ours[table]:
                 theirs = rig.but_for_what_we_read(ours[table][job], theirs)  # two columns differ on purpose
             if ours[table].get(job) != theirs:

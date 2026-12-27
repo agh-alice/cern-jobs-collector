@@ -14,7 +14,7 @@ from typing import NamedTuple
 
 import rig
 
-NAMES = {1: "INSERTING", 5: "WAITING", 6: "ASSIGNED", 7: "STARTED", 10: "RUNNING", 11: "SAVING", 15: "DONE", -3: "ERROR_E", -15: "ZOMBIE"}
+NAMES = {1: "INSERTING", 5: "WAITING", 6: "ASSIGNED", 7: "STARTED", 10: "RUNNING", 11: "SAVING", 15: "DONE", -3: "ERROR_E", -14: "KILLED", -15: "ZOMBIE"}
 LIFE = (1, 5, 6, 7, 10, 11, 15)
 ROWS = "SELECT job_id, status, (extract(epoch FROM status_time) * 1000)::bigint, host FROM job_status_changes"
 

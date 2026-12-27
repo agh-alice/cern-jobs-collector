@@ -54,6 +54,15 @@ def landing(server):
         yield db
 
 
+@pytest.fixture()
+def switched(server):
+    """A database that MLClient has never been at, after the fetcher's first step."""
+    with server.database(tables=False) as db:
+        rig.psql(db, rig.TABLES)
+        rig.psql(db, rig.INDEXES)
+        yield db
+
+
 def pytest_collection_modifyitems(items):
     items.sort(key=lambda item: "off_switch" in item.nodeid)  # stable: that one last, see below
 
