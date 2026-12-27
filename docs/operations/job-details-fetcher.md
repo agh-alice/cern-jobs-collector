@@ -109,14 +109,21 @@ changes of state and at the end. `trace_usage` keeps that, one row a job, with a
 | `run_seconds` | seconds of the clock since the job's last run started |
 | `core_seconds` | CERN's RUNTIME: the time multiplied by the job's cores, as `trace.wallTime` |
 | `cpu_percent` | `cpu_seconds` in percent of `core_seconds`: of the job's own cores, as a mean since the start. What it was between two lines is the difference of `cpu_seconds` by that of `core_seconds` |
-| `cpu_seconds` | CPU time since the start, of all cores together |
-| `memory_percent`, `rss_mb`, `virtual_mb` | memory: of the machine's; the PSS; PSS and swap PSS, not the address space |
+| `cpu_seconds` | CPU time of all cores together. **Can begin far above 0,** see below |
+| `memory_percent`, `rss_mb`, `virtual_mb` | memory: of the machine's; the PSS; PSS and swap PSS, not the address space. The last two in MiB, `trace.maxRSS` and `maxVirt` in bytes |
 | `disk_mb` | the job's working directory |
 
 ```sql
 SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS l (run_seconds, cpu_percent, rss_mb) WHERE job_id = ...;
 ```
 
+- **The CPU time can begin with that of an earlier job on the same machine.** Where a site gives the pilot a control group of
+  its own, CERN's agent leaves the job's group behind, and a later one of the same name goes on with its counter: on 27
+  December 2026 75% of the jobs at ORNL, 62% at UPB, 38% at UiB, 8% at GSI. A job's own CPU time is the last value less the
+  first; `cpu_percent`, `trace.cpuTime` and `trace.aliEnCpuEfficiency` are of no use there. Such a job:
+  `cpu_seconds[1] > 60 + 2 * core_seconds[1]`. For a trace without a row here nothing tells it for certain: leave CPU time and
+  efficiency out for these sites. The numbers are kept as CERN gives them.
+- **A trace without a row here** was written before the table was there, or has only been confirmed since.
 - **Every write of a row of `trace` writes its row here,** new or replaced, in the same statement; with empty lists where the
   trace has no such line of the last run. A trace that is left alone leaves it. Nothing is deleted: whoever loads the table
   further goes by what was written.

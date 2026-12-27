@@ -48,6 +48,8 @@ A large statement takes nearly twice as long. 500 jobs in 81 ms are still many t
 
 **The last line often repeats the one before it.** When the payload has ended, the job's agent sends once more what it measured last; so `core_seconds`, `cpu_seconds` and the rest stand still at the end while `run_seconds` goes on. In 9 of 250 real traces (27 December 2026) that made more than 5% at the last line; the three looked at were jobs that had failed. Cores used are therefore `core_seconds` by `run_seconds` between two lines that differ, not at the last one.
 
+**The CPU time does not always begin at 0.** Found on the first real rows, 27 December 2026: 1,328 jobs at four sites whose first line had more CPU time than their cores could have given. JAliEn (4f06bf5) takes a job's CPU time from its control group as an absolute number; `CgroupUtils.cleanupCgroups` ends the processes by `cgroup.kill` and leaves the group, and the names `JobAgent_<n>` come again in every pilot. 655 of them began 0 to 6 seconds above the last CPU time of an earlier job on their host, against 159 to 222 by chance. We keep the numbers as they are and say so in the columns' comments: whoever wants a job's own CPU time takes the last value less the first.
+
 **Consequences**
 
 - A job's course is there only after it has ended and its trace is read. Who needs it while the job runs needs MonALISA.
