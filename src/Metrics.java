@@ -1,8 +1,10 @@
+import alien.taskQueue.Job;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +30,10 @@ final class Metrics implements Usage.Counts {
     private Map<List<Object>, long[]> jobs = Map.of();
     private long listed;
     private long notListed;
+    private long withResubmissions;
+    private long withErrorCode;
+    private long withPriority;
+    private long withPrice;
     private long looksFailed;
     private long replaced;
     private long theSame;
@@ -69,6 +75,19 @@ final class Metrics implements Usage.Counts {
     synchronized void listed(int yes, int no) {
         listed += yes;
         notListed += no;
+    }
+
+    /**
+     * The statuses that CERN has listed: with each of what its queue says besides (Rows.statuses), how many came with it set
+     * to something else than what the library gives where CERN has none. That shows whether CERN fills it.
+     */
+    synchronized void queued(Collection<Job> statuses) {
+        for (Job job : statuses) {
+            if (job.resubmission != 0) withResubmissions++;
+            if (Rows.errorCode(job) != null) withErrorCode++;
+            if (job.priority != 0) withPriority++;
+            if (job.price != 0) withPrice++;
+        }
     }
 
     /** Traces of jobs that had one: rows replaced; answers no later than the row; none to be had that could take its place. */
@@ -126,6 +145,11 @@ final class Metrics implements Usage.Counts {
         family(s, "status_jobs_total", "counter", "Jobs asked about for their status, and whether the answer names them");
         sample(s, "status_jobs_total", "{listed=\"true\"}", listed);
         sample(s, "status_jobs_total", "{listed=\"false\"}", notListed);
+        family(s, "status_values_total", "counter", "Statuses listed that came with a value of CERN's queue set, by its column in job_info");
+        sample(s, "status_values_total", "{column=\"resubmissions\"}", withResubmissions);
+        sample(s, "status_values_total", "{column=\"error_code\"}", withErrorCode);
+        sample(s, "status_values_total", "{column=\"priority\"}", withPriority);
+        sample(s, "status_values_total", "{column=\"price\"}", withPrice);
         one(s, "traces_replaced_total", "counter", "Rows of trace that a later run of the job has replaced", replaced);
         family(s, "traces_read_again_total", "counter", "Traces asked for once more, by what came of it");
         sample(s, "traces_read_again_total", "{result=\"replaced\"}", replaced);

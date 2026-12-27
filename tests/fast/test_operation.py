@@ -46,7 +46,7 @@ class Cluster:
     """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
 
     def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
-                 wrong="0", earlier="900|0.04", usage="950|99.4|1.2", usage_table="t", without_end="3", unnamed=(), allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
+                 wrong="0", earlier="900|0.04", usage="950|99.4|1.2", usage_table="t", queue="900|100.0|9.5|7.0|0.0|100.0", queue_columns="t", without_end="3", unnamed=(), allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
         self.bin, self.state = tmp_path / "bin", tmp_path / "state"
         self.state.mkdir(exist_ok=True)
         if stopped:
@@ -69,7 +69,7 @@ class Cluster:
             # name|when it is deleted|why it waits|ready|restarts, of the new collector; `states` for the ones that do not just run
             "*'get pods '*deletionTimestamp*": f"printf '%s\\n' {' '.join(shlex.quote(pod + '|' + (states or {}).get(pod, '||true|0')) for pod in pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
-            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"trace_read_at < last_update"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *"NOT LIKE"*) echo "{without_end}" ;; *site_names*) printf "%s\\n" {" ".join(shlex.quote(line) for line in unnamed)} ;; *job_status_changes*) echo {change} ;; *to_regclass*) echo {usage_table} ;; *trace_usage*) echo "{usage}" ;; *) echo "{newest}" ;; esac',
+            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"trace_read_at < last_update"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *"NOT LIKE"*) echo "{without_end}" ;; *site_names*) printf "%s\\n" {" ".join(shlex.quote(line) for line in unnamed)} ;; *pg_attribute*) echo {queue_columns} ;; *resubmissions*) echo "{queue}" ;; *job_status_changes*) echo {change} ;; *to_regclass*) echo {usage_table} ;; *trace_usage*) echo "{usage}" ;; *) echo "{newest}" ;; esac',
             "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
             "*' curl '*/metrics": f"cat {tmp_path}/page",
             # what the scripts let a pod do, with the directory of the test as its own
@@ -358,7 +358,7 @@ def test_the_database_is_only_read_and_not_for_ever(tmp_path):
     cluster = Cluster(tmp_path)
     assert cluster.make("verify", *HERE, "DB_TIMEOUT=30s").returncode == 0
     asked = [c for c in cluster.kubectl.calls if "psql" in c]
-    assert len(asked) == 7
+    assert len(asked) == 9
     for call in asked:
         assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/job-details-fetcher --container=ask -- ")
         assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call and "TimeZone=UTC" in call
@@ -452,6 +452,23 @@ def test_verify_goes_on_where_there_is_no_table_trace_usage(tmp_path):
     result = cluster.make("verify", *HERE)
     assert result.returncode == 0 and "There is no table trace_usage here" in result.stdout and "Submit times that cannot be" in result.stdout, result.stdout + result.stderr
     assert "Of 950 traces" not in result.stdout
+
+
+def test_verify_says_how_often_cerns_queue_fills_what_it_says_of_a_job(tmp_path):
+    result = Cluster(tmp_path).make("verify", *HERE)
+    said = (
+        "Of 900 jobs of the last day that ended, 100.0 % have had a status written with what CERN's queue says of them. "
+        "Of all: 9.5 % resubmitted, 7.0 % with an error code, 0.0 % with a priority, 100.0 % with a price"
+    )
+    assert result.returncode == 0 and said in result.stdout, result.stdout + result.stderr
+    result = Cluster(tmp_path, queue="0|||||").make("verify", *HERE)
+    assert result.returncode == 0 and "Of 0 jobs of the last day that ended, - % have had a status written" in result.stdout, result.stdout + result.stderr
+
+
+def test_verify_goes_on_where_job_info_has_no_columns_for_what_the_queue_says(tmp_path):
+    cluster = Cluster(tmp_path, queue_columns="f")
+    result = cluster.make("verify", *HERE)
+    assert result.returncode == 0 and "job_info has no columns here" in result.stdout and "Submit times that cannot be" in result.stdout, result.stdout + result.stderr
 
 
 def test_verify_says_how_many_traces_are_of_an_earlier_run(tmp_path):

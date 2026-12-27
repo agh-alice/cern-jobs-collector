@@ -52,11 +52,14 @@ def test_index_script_can_run_again_and_replaces_a_broken_index(server, landing)
 
 
 COLUMNS = "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attnum > 0 ORDER BY attnum"
-ADDED = [(name, "timestamp with time zone", False) for name in ("status_read_at", "trace_read_at")]
+NOTES = [(name, "timestamp with time zone", False) for name in ("status_read_at", "trace_read_at")]
+QUEUED = [(name, "integer", False) for name in ("resubmissions", "error_code", "priority")] + [("price", "real", False)]
+ADDED = NOTES + QUEUED
+UNCOMMENTED = "SELECT attname FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname = ANY(%s) AND col_description(attrelid, attnum) IS NULL"
 
 
 def ours(before: list[tuple]) -> list[tuple]:
-    """MLClient's columns as the index script leaves them: site may be NULL, and two columns more."""
+    """MLClient's columns as the index script leaves them: site may be NULL, and the fetcher's columns more."""
     assert ("site", "character varying(255)", True) in before
     return [(name, kind, not_null and name != "site") for name, kind, not_null in before] + ADDED
 
@@ -89,7 +92,7 @@ def holding(server, landing, name="the-nightly", table="job_info"):
     return reader
 
 
-def test_the_two_columns_are_added_once_and_without_a_lock_when_they_are_there(server):
+def test_the_columns_are_added_once_and_without_a_lock_when_they_are_there(server):
     """To a table as MLClient makes it, with rows in it."""
     with server.database() as landing:
         landing.execute("INSERT INTO job_info (job_id, site) VALUES (1, 'x')")
@@ -97,8 +100,7 @@ def test_the_two_columns_are_added_once_and_without_a_lock_when_they_are_there(s
         rig.psql(landing, rig.INDEXES)
         assert landing.rows(COLUMNS) == ours(before)
         assert landing.rows("SELECT status_read_at, trace_read_at FROM job_info") == [(None, None)]
-        comments = "SELECT col_description('job_info'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname LIKE '%%_read_at' ORDER BY attnum"
-        assert [bool(comment) for (comment,) in landing.rows(comments)] == [True, True]
+        assert landing.rows(UNCOMMENTED, ([name for name, _, _ in ADDED],)) == []
         of_trace = "SELECT col_description('trace'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'trace'::regclass AND attname IN ('requestedttl', 'masterjobid')"
         assert [comment.endswith("-1: not known here; the job's description has it") for (comment,) in landing.rows(of_trace)] == [True, True]
         # they are there: nothing to add, and nothing to wait for
@@ -117,6 +119,31 @@ def test_a_table_that_has_the_columns_already_gets_a_site_that_may_be_null(serve
         landing.execute("ALTER TABLE job_info ADD COLUMN status_read_at timestamptz, ADD COLUMN trace_read_at timestamptz")
         rig.psql(landing, rig.INDEXES)
         assert landing.rows(COLUMNS) == ours(before)
+
+
+def test_a_table_as_the_release_before_left_it_gets_the_columns_of_what_the_queue_says(server):
+    """0.7.1: the two notes, and a site that may be NULL. That is when the step has returned early until now. MLClient writes
+    its rows as before, whether the columns are there or not."""
+    insert = "INSERT INTO job_info (job_id, site) VALUES (%s, 'x') ON CONFLICT (job_id) DO UPDATE SET last_update = now()"  # as MLClient
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        landing.execute("ALTER TABLE job_info ADD COLUMN status_read_at timestamptz, ADD COLUMN trace_read_at timestamptz, ALTER COLUMN site DROP NOT NULL")
+        landing.execute("COMMENT ON COLUMN job_info.status_read_at IS 'as an older version said'")
+        landing.execute(insert, (1,))
+        reader = holding(server, landing)
+        release = threading.Timer(5, reader.close)
+        release.start()
+        with used(landing) as longest:
+            rig.psql(landing, rig.INDEXES)
+        release.join()
+        assert longest[0] < 3, "the others queue behind a try, which is 2 s"
+        assert landing.rows(COLUMNS) == ours(before)
+        assert landing.rows(UNCOMMENTED, ([name for name, _, _ in ADDED],)) == []
+        ((note,),) = landing.rows("SELECT col_description('job_info'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname = 'status_read_at'")
+        assert "resubmissions, error_code, priority and price" in note
+        landing.execute(insert, (1,))
+        landing.execute(insert, (3,))
+        assert landing.rows("SELECT resubmissions, error_code, priority, price FROM job_info WHERE job_id IN (1, 3)") == [(None,) * 4] * 2
 
 
 def test_the_tables_are_made_where_mlclient_never_was(server):
@@ -218,18 +245,18 @@ def test_a_table_that_stays_held_ends_it_with_who_holds_it(server):
         assert 5 * 2 + 4 * 10 <= time.monotonic() - began < 120
         assert longest[0] < 3, "whoever reads and writes meanwhile is held up for 2 s at most"
         said = failed.value.stderr
-        assert "could not add the columns status_read_at and trace_read_at to job_info" in said, said
+        assert "could not add the job details fetcher's columns to job_info" in said, said
         assert "Held by: the-nightly (idle in transaction, AccessShareLock on job_info)" in said and "Kubernetes starts this step again" in said, said
         assert said.count("try ") == 5 and "LOCK TABLE" not in said, said
         assert landing.rows(COLUMNS) == before
         reader.close()
 
 
-@pytest.mark.parametrize("there", ["status_read_at", "trace_read_at"])
-def test_with_only_one_of_the_columns_there_the_other_is_added(server, there):
+@pytest.mark.parametrize("there, kind", [(name, kind) for name, kind, _ in ADDED], ids=[name for name, _, _ in ADDED])
+def test_with_only_one_of_the_columns_there_the_others_are_added(server, there, kind):
     with server.database() as landing:
         before = landing.rows(COLUMNS)
-        landing.execute(f"ALTER TABLE job_info ADD COLUMN {there} timestamptz")
+        landing.execute(f"ALTER TABLE job_info ADD COLUMN {there} {kind}")
         rig.psql(landing, rig.INDEXES)
         assert sorted(landing.rows(COLUMNS)) == sorted(ours(before))
 

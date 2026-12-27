@@ -383,6 +383,7 @@ final class Fetcher {
         known.keySet().retainAll(new HashSet<>(ids)); // nobody else's
         Map<Boolean, List<Work.Job>> listed = jobs.stream().collect(Collectors.partitioningBy(j -> known.containsKey(j.id)));
         metrics.listed(listed.get(true).size(), listed.get(false).size());
+        metrics.queued(known.values());
         if (listed.get(true).isEmpty() && jobs.size() > 1) throw new Rows.Nothing("CERN lists none of these jobs");
         work.notListed(listed.get(false));
         if (!listed.get(true).isEmpty()) writer.write(new Writer.Answer(cern.lease(), cern.sent(), Kind.STATUS, listed.get(true), null, null, known));

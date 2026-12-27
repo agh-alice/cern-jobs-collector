@@ -66,6 +66,10 @@ final class StubJalien {
         String jdl;
         String trace;
         String trouble;
+        int resubmission;
+        int error;
+        int priority;
+        float price;
     }
 
     private static final Map<Long, Known> JOBS = new ConcurrentHashMap<>();
@@ -134,6 +138,11 @@ final class StubJalien {
         job.jdl = text(f[3]);
         job.trace = text(f[4]);
         job.trouble = f[5];
+        String[] queued = f[6].split(",");
+        job.resubmission = Integer.parseInt(queued[0]);
+        job.error = Integer.parseInt(queued[1]);
+        job.priority = Integer.parseInt(queued[2]);
+        job.price = Float.parseFloat(queued[3]);
         JOBS.put(Long.parseLong(f[0]), job);
         if (first == null) first = job;
     }
@@ -290,6 +299,10 @@ final class StubJalien {
         Job job = new Job();
         job.queueId = id;
         job.received = undated ? -(id % 2) : k.received;
+        job.resubmission = k.resubmission;
+        job.error = k.error;
+        job.priority = k.priority;
+        job.price = k.price;
         JobStatus status = JobStatus.WAITING;
         for (int i = 0; i < k.from.length; i++) if (System.currentTimeMillis() >= k.from[i]) status = k.status[i];
         set(job, "status", status);

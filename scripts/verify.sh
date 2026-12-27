@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Whether the jobs are complete, by what is in the database. Fails if less than MINIMUM percent of those that fell silent in
 # the last hour have what they should have, or if a submit time cannot be right. It also says how many jobs the fetcher has
-# stopped asking about without an end, which computing elements have no site's name, and how many of the traces have their
-# row of trace_usage.
+# stopped asking about without an end, which computing elements have no site's name, how many of the traces have their
+# row of trace_usage, and how many of the jobs that ended have each value of CERN's queue that comes with a status.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/cluster.sh"
@@ -37,6 +37,14 @@ if [ "$there" = t ]; then
   echo "Of ${traces:-?} traces read in the last day, ${followed:--} % have their row in trace_usage; ${empty:--} % of those rows hold no line"
 else
   echo "There is no table trace_usage here: the fetcher that makes it has not started yet, or is older"
+fi
+there=$(ask "$(dirname "$0")/sql/queue-columns.sql")
+if [ "$there" = t ]; then
+  answer=$(ask "$(dirname "$0")/sql/queue-values.sql")
+  IFS='|' read -r ended written resubmitted failed priority price <<<"$answer"
+  echo "Of ${ended:-?} jobs of the last day that ended, ${written:--} % have had a status written with what CERN's queue says of them. Of all: ${resubmitted:--} % resubmitted, ${failed:--} % with an error code, ${priority:--} % with a priority, ${price:--} % with a price"
+else
+  echo "job_info has no columns here for what CERN's queue says of a job: the fetcher that adds them has not started yet, or is older"
 fi
 gone=$(ask "$(dirname "$0")/sql/without-end.sql")
 echo "Jobs whose last report is 1 to 2 days old and that have no end, so that nobody asks about them any more: ${gone:-?}"
