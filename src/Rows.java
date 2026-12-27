@@ -1,4 +1,5 @@
 import alien.taskQueue.JDL;
+import alien.taskQueue.JobStatus;
 import lazyj.Format;
 
 import java.io.IOException;
@@ -21,14 +22,18 @@ import java.util.stream.Collectors;
  * tests/test_rows.py compares the result with what the collector's own code writes.
  */
 final class Rows {
+    /** The names of the statuses a job ends with, for SQL: as job_info.status has them. */
+    static final String FINAL = JobStatus.finalStates().stream().map(status -> "'" + status.name() + "'").sorted().collect(Collectors.joining(", "));
     // Rows and flags in one statement. Jobs that are gone are left out, and those whose JDL flag is set already. The first
     // parameter has all the jobs, the others the columns of those that have a row.
     static final String JDL_FLAGS = "UPDATE job_info SET jdl_set = true WHERE job_id = ANY(?) AND jdl_set IS FALSE";
     /**
-     * A trace can be read again, so here the first two parameters are all the jobs and, for each, when the question was sent:
-     * the flag, and the note of that moment, unless a later question's answer is there already.
+     * A trace can be read again, so here the first three parameters are all the jobs and, for each, when the question was
+     * sent and the site that the trace names (see site): the flag, the note of that moment, unless a later question's answer
+     * is there already, and the site of the job's last run, where the trace says it.
      */
-    static final String TRACE_FLAGS = "UPDATE job_info j SET trace_set = true, trace_read_at = v.sent FROM unnest(?::bigint[], ?::timestamptz[]) v (job_id, sent) "
+    static final String TRACE_FLAGS = "UPDATE job_info j SET trace_set = true, trace_read_at = v.sent, site = coalesce(v.site, j.site) "
+            + "FROM unnest(?::bigint[], ?::timestamptz[], ?::text[]) v (job_id, sent, site) "
             + "WHERE j.job_id = v.job_id AND (j.trace_read_at IS NULL OR j.trace_read_at < v.sent)";
     static final String JDLS = "WITH flagged AS (" + JDL_FLAGS + " RETURNING job_id) INSERT INTO mon_jdls (job_id, LPMJobTypeID, full_jdl) "
             + "SELECT v.* FROM unnest(?::bigint[], ?::text[], ?::text[]) v (job_id, type, jdl) JOIN flagged USING (job_id)";
@@ -45,14 +50,16 @@ final class Rows {
             + Arrays.stream(TRACE_COLUMNS.split(", ")).skip(1).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
             + " WHERE t.lastStatusChangeTimestamp IS NULL OR t.lastStatusChangeTimestamp < excluded.lastStatusChangeTimestamp";
     /**
-     * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or
+     * Leaves rows alone that say so already: the nightly reads every row that was written. Those of jobs that have not ended
+     * are written each time, as when one was last seen to run says when to ask again (Fetcher). No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.
      * The last parameter is when the question was sent: an answer to an earlier one replaces nothing.
      */
     static final String STATUSES = "UPDATE job_info j SET status = v.status, job_submit_timestamp = coalesce(v.received, j.job_submit_timestamp, 0), "
             + "status_read_at = v.sent FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[]) v (job_id, status, received, sent) "
             + "WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' AND (j.status_read_at IS NULL OR j.status_read_at < v.sent) "
-            + "AND (j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0))";
+            + "AND ((j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0)) "
+            + "OR v.status NOT IN (" + FINAL + "))";
 
     /**
      * What the image's parser never finds: it throws the [trace ] lines away before it looks for the TTL, and looks for the
@@ -162,6 +169,18 @@ final class Rows {
             }
         }
         return new long[] {ttl, master};
+    }
+
+    /**
+     * The site of a row of trace as job_info spells it, and MLClient did: what follows the last `::`, so CERN-MIRAGE of
+     * ALICE::CERN::CERN-MIRAGE. Null where there is no row, the row names no site, or job_info.site cannot take it.
+     */
+    static String site(Object[] row) {
+        String site = row == null ? null : (String) row[row.length - 2];
+        if (site == null) return null;
+        int colons = site.lastIndexOf("::");
+        String last = colons < 0 ? site : site.substring(colons + 2);
+        return last.isEmpty() || last.length() > 255 ? null : last;
     }
 
     /** Of a row of trace: whether the status has changed after the final state. Then a later run goes on. */

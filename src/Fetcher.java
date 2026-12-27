@@ -33,8 +33,10 @@ final class Fetcher {
      * last days again, by `last_update`, which for the same reason is never written here.
      */
     private static final String LAST_DAY = "last_update > now() - '1 day'::interval";
-    /** Running jobs mostly report every two minutes. */
+    /** Running jobs mostly report every two minutes to MLClient; the new collector hears only when their status changes. */
     private static final double SILENT = 300;
+    /** So long a job that has been seen to run is left alone, unless it reports. */
+    private static final double RUNS_ON = 3600;
     /**
      * Of the jobs whose last report is 7 to 60 minutes old: how many, and which share of them, of 1, has each detail. `make verify`
      * asks the same (scripts/sql/complete.sql), and tests/test_completeness.py holds the two together. A job without a status or a
@@ -96,11 +98,18 @@ final class Fetcher {
     private final Map<String, String> env = System.getenv();
     private final String longSilent = " AND last_update < now() - interval '" + Time.millis(SILENT) + " ms'";
     private final String silent = longSilent + " AND " + LAST_DAY;
+    /**
+     * Its status, read after its last report and lately, was not a final one: it runs. With the new collector nothing tells
+     * that, and nothing has to, as the end is a change of status, which moves last_update. Only an end that is not told is left
+     * to find by asking. So such a job is not asked about again for an hour.
+     */
+    private final String seenRunning = "(status_read_at > last_update AND status_read_at > now() - interval '" + Time.millis(RUNS_ON)
+            + " ms' AND status NOT IN (" + Rows.FINAL + "))";
     private final String silentSince = "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info WHERE ";
     /** The first three have a partial index each, which the chart creates. */
     private final Look[] looks = {
         new Look(new Work.Missing(Kind.JDL, false, 0), 0, "SELECT job_id, 0 FROM job_info WHERE jdl_set IS FALSE AND " + LAST_DAY),
-        new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent),
+        new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent + " AND " + seenRunning + " IS NOT TRUE"),
         // Failed jobs can be started again, and end differently: Work.Missing. This one reads those of all the days in the table,
         // and the first question comes an hour after the last report.
         // Those that have reported since are the next look's.

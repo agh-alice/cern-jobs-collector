@@ -53,6 +53,9 @@ def test_rows_are_what_the_collector_writes(image, key, server, landing, tmp_pat
         a = {i: r for i, r in ours[table].items() if i not in skip}
         b = {i: r for i, r in collectors[table].items() if i not in skip}
         assert a.keys() == b.keys(), table
+        if table == "job_info":  # the site is of the job's last run, from its trace
+            b = {i: rig.but_for_the_site(ours, collectors, i) for i in a}
+            assert sum(row[4] == "ARC" for row in a.values()) > 1900
         if table == "trace":  # two columns differ on purpose: the collector leaves -1 in masterJobID and requestedTTL
             for i in a:
                 said = [re.search(pattern, made[i].trace) for pattern in (r"\[Masterjob is (\d+)\]", r"Job asks for a TTL of (\d+) seconds")]

@@ -23,6 +23,7 @@ from local_stack import PostgresServer
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 CHART = REPO / "charts/cern-jobs-collector"
+TABLES = CHART / "files/job-tables.sql"
 INDEXES = CHART / "files/job-details-indexes.sql"
 PASSPHRASE = "for this test only"
 
@@ -274,6 +275,15 @@ def but_for_what_we_read(ours: tuple, theirs: tuple) -> tuple:
     parser never finds them in what CERN writes and leaves -1, ours reads them from the text (src/Rows.java)."""
     assert (theirs[6], theirs[9]) == (-1, -1), theirs
     return (*theirs[:6], ours[6], *theirs[7:9], ours[9], *theirs[10:])
+
+
+def but_for_the_site(ours: dict[str, dict[int, tuple]], theirs: dict[str, dict[int, tuple]], job: int) -> tuple:
+    """The collector's row of job_info, as `rows` gives it, with our site. That differs on purpose: ours is of the job's last
+    run, as its trace names it (src/Rows.java); the test gave the collector's row its site."""
+    traced = ours["trace"].get(job)
+    named = traced[15] if traced else None
+    site = named.rsplit("::", 1)[-1] if named else "Made-Up"
+    return (*theirs["job_info"][job][:4], site)
 
 
 def collectors_own_rows(image: Image, key: Key, db: PostgresServer, jobs, work: Path) -> dict[str, dict[int, tuple]]:

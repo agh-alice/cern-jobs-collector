@@ -55,6 +55,12 @@ COLUMNS = "SELECT attname, format_type(atttypid, atttypmod), attnotnull FROM pg_
 ADDED = [(name, "timestamp with time zone", False) for name in ("status_read_at", "trace_read_at")]
 
 
+def ours(before: list[tuple]) -> list[tuple]:
+    """MLClient's columns as the index script leaves them: site may be NULL, and two columns more."""
+    assert ("site", "character varying(255)", True) in before
+    return [(name, kind, not_null and name != "site") for name, kind, not_null in before] + ADDED
+
+
 def holding(server, landing, name="the-nightly"):
     """Somebody who reads job_info in a transaction that stays open, as the nightly does."""
     reader = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user", application_name=name)
@@ -68,7 +74,7 @@ def test_the_two_columns_are_added_once_and_without_a_lock_when_they_are_there(s
         landing.execute("INSERT INTO job_info (job_id, site) VALUES (1, 'x')")
         before = landing.rows(COLUMNS)
         rig.psql(landing, rig.INDEXES)
-        assert landing.rows(COLUMNS) == before + ADDED
+        assert landing.rows(COLUMNS) == ours(before)
         assert landing.rows("SELECT status_read_at, trace_read_at FROM job_info") == [(None, None)]
         comments = "SELECT col_description('job_info'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'job_info'::regclass AND attname LIKE '%%_read_at' ORDER BY attnum"
         assert [bool(comment) for (comment,) in landing.rows(comments)] == [True, True]
@@ -80,7 +86,36 @@ def test_the_two_columns_are_added_once_and_without_a_lock_when_they_are_there(s
         rig.psql(landing, rig.INDEXES)
         assert time.monotonic() - began < 2
         reader.close()
-        assert landing.rows(COLUMNS) == before + ADDED
+        assert landing.rows(COLUMNS) == ours(before)
+
+
+def test_a_table_that_has_the_columns_already_gets_a_site_that_may_be_null(server):
+    """An installation that has had the fetcher for a while."""
+    with server.database() as landing:
+        before = landing.rows(COLUMNS)
+        landing.execute("ALTER TABLE job_info ADD COLUMN status_read_at timestamptz, ADD COLUMN trace_read_at timestamptz")
+        rig.psql(landing, rig.INDEXES)
+        assert landing.rows(COLUMNS) == ours(before)
+
+
+def test_the_tables_are_made_where_mlclient_never_was(server):
+    with server.database(tables=False) as empty, server.database() as mlclients:
+        for _ in range(2):  # and again, as at every start
+            rig.psql(empty, rig.TABLES)
+            rig.psql(empty, rig.INDEXES)
+        rig.psql(mlclients, rig.INDEXES)
+        for table in ("job_info", "mon_jdls", "trace"):
+            columns = COLUMNS.replace("'job_info'", f"'{table}'")
+            assert empty.rows(columns) == mlclients.rows(columns), table
+        indexes = "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1"
+        assert set(empty.rows(indexes)) == set(mlclients.rows(indexes)) | {("mon_jdls_job_id_idx",)}
+        # where the tables are there, the step takes no lock on them
+        holder = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=empty.name, user="mon_user")
+        holder.cursor().execute("LOCK TABLE job_info, mon_jdls, trace IN ACCESS EXCLUSIVE MODE")
+        began = time.monotonic()
+        rig.psql(empty, rig.TABLES)
+        assert time.monotonic() - began < 2
+        holder.close()
 
 
 @contextlib.contextmanager
@@ -117,7 +152,7 @@ def test_a_table_that_is_held_for_more_than_one_try_gets_the_columns_all_the_sam
             rig.psql(landing, rig.INDEXES)
         release.join()
         assert time.monotonic() - began > 5, "it had to wait"
-        assert landing.rows(COLUMNS) == before + ADDED
+        assert landing.rows(COLUMNS) == ours(before)
         assert 1 < longest[0] < 3, "the others queue behind a try, which is 2 s"
 
 
@@ -145,7 +180,7 @@ def test_with_only_one_of_the_columns_there_the_other_is_added(server, there):
         before = landing.rows(COLUMNS)
         landing.execute(f"ALTER TABLE job_info ADD COLUMN {there} timestamptz")
         rig.psql(landing, rig.INDEXES)
-        assert sorted(landing.rows(COLUMNS)) == sorted(before + ADDED)
+        assert sorted(landing.rows(COLUMNS)) == sorted(ours(before))
 
 
 def test_whoever_holds_trace_keeps_no_column_away(server):
@@ -156,7 +191,7 @@ def test_whoever_holds_trace_keeps_no_column_away(server):
         holder = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=landing.name, user="mon_user")
         holder.cursor().execute("LOCK TABLE trace IN ACCESS EXCLUSIVE MODE")
         rig.psql(landing, rig.INDEXES)
-        assert landing.rows(COLUMNS) == before + ADDED
+        assert landing.rows(COLUMNS) == ours(before)
         holder.close()
         assert landing.rows(comments) == [(0,)]
         rig.psql(landing, rig.INDEXES)

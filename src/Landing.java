@@ -12,11 +12,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongConsumer;
 
@@ -140,8 +142,15 @@ final class Landing implements Closeable {
         }
     }
 
-    /** @param sent when the question was sent that these answer */
-    void writeStatuses(Collection<Job> jobs, Instant sent) throws SQLException, InterruptedException, Dropped {
+    /**
+     * Many rows of job_info in one statement go in the order of job_id, as the new collector writes them: two that lock rows
+     * in the same order do not lock each other out. (If they ever do, the database ends one, which is tried again.)
+     *
+     * @param sent when the question was sent that these answer
+     */
+    void writeStatuses(Collection<Job> answered, Instant sent) throws SQLException, InterruptedException, Dropped {
+        List<Job> jobs = new ArrayList<>(answered);
+        jobs.sort(Comparator.comparingLong(j -> j.queueId));
         write(Rows.STATUSES, jobs.stream().map(j -> j.queueId).toArray(Long[]::new), jobs.stream().map(Job::getStatusName).toArray(String[]::new),
                 jobs.stream().map(j -> j.received > 0 ? j.received : null).toArray(Long[]::new), jobs.stream().map(j -> sent.toString()).toArray(String[]::new));
     }
@@ -156,12 +165,16 @@ final class Landing implements Closeable {
      *             and nothing is noted for it
      * @return the rows written into mon_jdls or trace
      */
-    int writeDetails(Kind kind, Map<Long, Object[]> rows, Map<Long, Instant> sent, LongConsumer kept) throws SQLException, InterruptedException, Dropped {
+    int writeDetails(Kind kind, Map<Long, Object[]> unordered, Map<Long, Instant> sent, LongConsumer kept) throws SQLException, InterruptedException, Dropped {
+        Map<Long, Object[]> rows = new TreeMap<>(unordered); // see writeStatuses
         try {
             Long[] jobs = rows.keySet().toArray(new Long[0]);
             List<Object[]> columns = new ArrayList<>(); // the parameters, see Rows: what the flags need, then the rows
             columns.add(jobs);
-            if (kind == Kind.TRACE) columns.add(rows.keySet().stream().map(job -> sent.get(job).toString()).toArray(String[]::new));
+            if (kind == Kind.TRACE) {
+                columns.add(rows.keySet().stream().map(job -> sent.get(job).toString()).toArray(String[]::new));
+                columns.add(rows.values().stream().map(Rows::site).toArray(String[]::new));
+            }
             Object[][] full = rows.values().stream().filter(Objects::nonNull).toArray(Object[][]::new);
             if (full.length == 0) {
                 write(kind == Kind.JDL ? Rows.JDL_FLAGS : Rows.TRACE_FLAGS, columns.toArray(new Object[0][]));
