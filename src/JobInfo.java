@@ -2,6 +2,7 @@ import alien.taskQueue.JobStatus;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -10,7 +11,6 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 
 /**
@@ -18,8 +18,8 @@ import java.util.stream.Collectors;
  * a machine, gets a row, and from then on every change of it moves last_update. Changes and rows go in with one statement: both
  * are there or neither, and of two collectors only the one that has added a change touches the row.
  *
- * The changes never wait for job_info. If the one statement fails and theirs alone does not, it was job_info: the jobs that have
- * run are remembered, the changes are written alone for a while, and those jobs are written into job_info, tried every ten
+ * The changes never wait for job_info. If the one statement fails for it (see write), the changes are written alone for a
+ * while, the jobs of those that are new and have run are remembered, and those are written into job_info, tried every ten
  * seconds, until it takes them. A program that ends before that loses them; a job with a later change gets in all the same.
  *
  * Everything but waiting() is for the thread that writes.
@@ -33,18 +33,22 @@ final class JobInfo {
     /** CERN's numbers of the states of a job that is on a machine, and of those a job ends with. */
     private static final Set<Integer> ON_A_MACHINE = numbers(List.of(JobStatus.STARTED, JobStatus.RUNNING, JobStatus.SAVING));
     private static final Set<Integer> FINAL = numbers(JobStatus.finalStates());
-    /** Whether a change says that its job has started or was on a machine. The same as ran(). */
+    /** Whether a change says that its job has started or was on a machine. */
     private static final String RAN = "(status_id IN (" + list(ON_A_MACHINE) + ") OR host IS NOT NULL AND status_id IN (" + list(FINAL) + "))";
-    /**
-     * Before the rows: a table that is held, gone or not ours is found here, within a second, and can be nobody else's fault.
-     * What follows waits for locks as long as the changes alone do, as it may have to wait for the other collector's changes.
-     */
-    private static final String TAKE = "SET LOCAL lock_timeout = '1s'; LOCK TABLE job_info IN ROW EXCLUSIVE MODE; SET LOCAL lock_timeout TO DEFAULT";
+    /** Before the rows: a table that is held, gone or not ours is found here, within a second, and can be nobody else's fault. */
+    private static final String TAKE = "SET LOCAL lock_timeout = '1s'; LOCK TABLE job_info IN ROW EXCLUSIVE MODE";
+    /** What follows with the changes waits for locks as long as theirs alone do: perhaps for the other collector's. */
+    private static final String TAKE_FOR_THE_CHANGES = TAKE + "; SET LOCAL lock_timeout TO DEFAULT";
     private static final String OWED = upsert("unnest(?::bigint[]) AS owed (job_id)");
 
-    /** The changes' insert of one batch: by itself, or with job_info in the same statement, which says how many rows it wrote. */
+    /** Reads what else a row of the answer to the changes' statement says, after the time of the change. */
+    interface Also {
+        void read(ResultSet row) throws SQLException;
+    }
+
+    /** The changes' insert of one batch: with job_info in the same statement (together), or by itself (alone). */
     interface Insert {
-        long[] run(boolean together, LongConsumer rows) throws SQLException;
+        long[] run(boolean together, Also also) throws SQLException;
     }
 
     private final CollectorMetrics metrics;
@@ -75,6 +79,11 @@ final class JobInfo {
                 + "SELECT (extract(epoch FROM status_time) * 1000)::bigint, (SELECT count(*) FROM touched) FROM added";
     }
 
+    /** The changes by themselves, saying of each that is new which job it is and whether that has run: see alone(Insert). */
+    static String alone(String changes) {
+        return changes + " RETURNING (extract(epoch FROM status_time) * 1000)::bigint, job_id, " + RAN;
+    }
+
     /** By the database's clock, like MLClient. A row that is there gets nothing else touched. */
     private static String upsert(String from) {
         return "INSERT INTO job_info (job_id, last_update) SELECT job_id, now() FROM " + from + " ORDER BY job_id "
@@ -89,56 +98,72 @@ final class JobInfo {
         return numbers.stream().sorted().map(String::valueOf).collect(Collectors.joining(", "));
     }
 
-    private static boolean ran(Changes.Change c) {
-        return ON_A_MACHINE.contains(c.statusId) || c.host != null && FINAL.contains(c.statusId);
-    }
-
     /** How many jobs wait to be written into job_info. */
     int waiting() {
         return waiting;
     }
 
-    /** Writes a batch of changes, with the rows of job_info if that can be done. What it throws is the changes' own trouble. */
-    long[] write(Connection db, Changes.Change[] changes, Insert insert) throws SQLException {
+    /**
+     * Writes a batch of changes, with the rows of job_info if that can be done. What it throws is the changes' own trouble. A
+     * statement that fails after job_info has been taken is job_info's doing, unless it is the changes' (see theChangesOwn); of
+     * a deadlock, which somebody who writes many rows of job_info can cause, it is tried once more first. What a refused change
+     * does comes out by itself: the changes alone fail, too.
+     */
+    long[] write(Connection db, Insert insert) throws SQLException {
         // While it fails, only writeOwed tries it: unless there is nothing owed to try it with.
-        if (!failing || owed.isEmpty() && System.nanoTime() - retryAt >= 0) {
+        if (failing && !(owed.isEmpty() && System.nanoTime() - retryAt >= 0)) return alone(insert);
+        for (boolean first = true;; first = false) {
+            boolean[] taken = {false};
             long[] rows = {0};
             try {
-                long[] added = holding(db, () -> insert.run(true, n -> rows[0] = n));
+                long[] added = holding(db, TAKE_FOR_THE_CHANGES, () -> {
+                    taken[0] = true;
+                    return insert.run(true, row -> rows[0] = row.getLong(2));
+                });
                 took(rows[0]);
                 return added;
             } catch (SQLException e) {
-                if (db.isClosed() || waitedForChanges(e)) throw e;
-                long[] added = insert.run(false, null); // if this fails, too, it was not job_info, and this is what is thrown
+                if (db.isClosed() || taken[0] && theChangesOwn(e)) throw e;
+                if (first && "40P01".equals(e.getSQLState())) continue;
+                long[] added = alone(insert); // if this fails, too, it was not job_info, and this is what is thrown
                 failed(e);
-                owe(changes);
                 return added;
             }
         }
-        long[] added = insert.run(false, null);
-        owe(changes);
+    }
+
+    /** The changes by themselves; the jobs of those that are new, so added by this program, and have run are owed to job_info. */
+    private long[] alone(Insert insert) throws SQLException {
+        List<Long> ran = new ArrayList<>();
+        long[] added = insert.run(false, row -> {
+            if (row.getBoolean(3)) ran.add(row.getLong(2));
+        });
+        owe(ran);
         return added;
     }
 
     /**
-     * The other collector writes the same changes, and whoever comes second waits until the first has committed. A batch that
-     * gives up on that has not been kept waiting by job_info: PostgreSQL names the table it was at.
+     * Once job_info is taken: a wait for a lock that PostgreSQL does not name job_info for, such as for the other collector's
+     * changes, and a statement that has run out of time.
      */
-    private static boolean waitedForChanges(SQLException e) {
-        return "55P03".equals(e.getSQLState()) && String.valueOf(e.getMessage()).contains("job_status_changes");
+    private static boolean theChangesOwn(SQLException e) {
+        return "55P03".equals(e.getSQLState()) && !String.valueOf(e.getMessage()).contains("job_info") || "57014".equals(e.getSQLState());
     }
 
     boolean due() {
         return !owed.isEmpty() && (!failing || System.nanoTime() - retryAt >= 0);
     }
 
-    /** One portion of what is owed. It has its own errors: none of them is the changes'. */
-    void writeOwed(Connection db) {
+    /**
+     * One portion of what is owed. What fails is job_info's, and nothing of it holds a lock up for longer than a second; a
+     * connection that is gone is thrown on, for the writer of the changes to see.
+     */
+    void writeOwed(Connection db) throws SQLException {
         List<Long> some = new ArrayList<>(Math.min(PORTION, owed.size()));
         for (Iterator<Long> i = owed.iterator(); i.hasNext() && some.size() < PORTION;) some.add(i.next());
         Pulse.beat();
         try {
-            int rows = holding(db, () -> {
+            int rows = holding(db, TAKE, () -> {
                 try (PreparedStatement s = db.prepareStatement(OWED)) {
                     s.setArray(1, db.createArrayOf("bigint", some.toArray(new Long[0])));
                     return s.executeUpdate();
@@ -150,6 +175,7 @@ final class JobInfo {
             if (owed.isEmpty()) full = false;
             took(rows);
         } catch (SQLException e) {
+            if (db.isClosed()) throw e;
             failed(e);
         }
     }
@@ -159,19 +185,31 @@ final class JobInfo {
     }
 
     /** In one transaction, which takes job_info first. */
-    private static <T> T holding(Connection db, Work<T> work) throws SQLException {
+    private static <T> T holding(Connection db, String take, Work<T> work) throws SQLException {
         db.setAutoCommit(false);
         boolean committed = false;
         try (Statement s = db.createStatement()) {
-            s.execute(TAKE);
+            s.execute(take);
             T result = work.run();
             db.commit();
             committed = true;
             return result;
         } finally {
-            if (!db.isClosed()) {
-                if (!committed) db.rollback();
-                db.setAutoCommit(true);
+            if (!db.isClosed()) leave(db, committed);
+        }
+    }
+
+    /** Back as the changes expect it, or closed: a transaction left open would keep its locks, and take in what comes next. */
+    private static void leave(Connection db, boolean committed) {
+        try {
+            if (!committed) db.rollback();
+            db.setAutoCommit(true);
+        } catch (SQLException e) {
+            Log.line("closing the connection, as its transaction cannot be ended: %s", e.getMessage());
+            try {
+                db.close();
+            } catch (SQLException also) {
+                // it is gone either way
             }
         }
     }
@@ -193,11 +231,12 @@ final class JobInfo {
         Log.line("job_info is not written, the changes are written without it: %s", said);
     }
 
-    private void owe(Changes.Change[] changes) {
+    /** @param ran the job of every change that has run and is not in job_info: once for each change */
+    private void owe(List<Long> ran) {
         long left = 0;
-        for (Changes.Change c : changes) {
-            if (!ran(c) || owed.contains(c.job)) continue;
-            if (owed.size() < MOST_OWED) owed.add(c.job);
+        for (Long job : ran) {
+            if (owed.contains(job)) continue;
+            if (owed.size() < MOST_OWED) owed.add(job);
             else left++;
         }
         waiting = owed.size();

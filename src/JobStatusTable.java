@@ -19,7 +19,6 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -74,6 +73,7 @@ final class JobStatusTable implements Closeable {
             + "ON CONFLICT (job_id, status_time, status_id) DO NOTHING";
     private static final String INSERT = CHANGES + " RETURNING (extract(epoch FROM status_time) * 1000)::bigint";
     private static final String INSERT_AND_JOB_INFO = JobInfo.together(CHANGES);
+    private static final String INSERT_ALONE_FOR_JOB_INFO = JobInfo.alone(CHANGES);
 
     private final String url;
     private final Properties login = new Properties();
@@ -107,7 +107,14 @@ final class JobStatusTable implements Closeable {
 
     private void open() throws SQLException {
         if (db != null) return;
-        db = DriverManager.getConnection(url, login);
+        Connection opened = DriverManager.getConnection(url, login);
+        try (Statement s = opened.createStatement()) {
+            s.execute(Time.IN_UTC);
+        } catch (SQLException e) {
+            opened.close();
+            throw e;
+        }
+        db = opened;
         createIfMissing();
     }
 
@@ -235,11 +242,11 @@ final class JobStatusTable implements Closeable {
 
     private long[] insert(Changes.Change[] sorted) throws SQLException {
         if (jobInfo == null) return run(INSERT, sorted, null);
-        return jobInfo.write(db, sorted, (together, rows) -> run(together ? INSERT_AND_JOB_INFO : INSERT, sorted, together ? rows : null));
+        return jobInfo.write(db, (together, also) -> run(together ? INSERT_AND_JOB_INFO : INSERT_ALONE_FOR_JOB_INFO, sorted, also));
     }
 
-    /** @param second is told the second column of what comes back, where there is one and anything comes back */
-    private long[] run(String statement, Changes.Change[] sorted, LongConsumer second) throws SQLException {
+    /** @param also reads what else each row of the answer says, after the time of the change; null: nothing */
+    private long[] run(String statement, Changes.Change[] sorted, JobInfo.Also also) throws SQLException {
         try (PreparedStatement s = db.prepareStatement(statement)) {
             s.setArray(1, db.createArrayOf("bigint", Arrays.stream(sorted).map(c -> c.job).toArray(Long[]::new)));
             s.setArray(2, db.createArrayOf("integer", Arrays.stream(sorted).map(c -> c.statusId).toArray(Integer[]::new)));
@@ -250,7 +257,7 @@ final class JobStatusTable implements Closeable {
             int n = 0;
             try (ResultSet r = s.executeQuery()) {
                 while (r.next()) {
-                    if (n == 0 && second != null) second.accept(r.getLong(2));
+                    if (also != null) also.read(r);
                     added[n++] = r.getLong(1);
                 }
             }
@@ -262,7 +269,7 @@ final class JobStatusTable implements Closeable {
      * What job_info is still owed, one portion of it, if it is time for that. Only over a connection that is there: a new one
      * behind the back of the changes would keep their writer from learning of a failover.
      */
-    void writeOwed() {
+    void writeOwed() throws SQLException {
         if (jobInfo == null || db == null || !jobInfo.due()) return;
         busy();
         try {

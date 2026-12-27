@@ -153,6 +153,7 @@ final class Work {
         }
     }
 
+    private final double runningAsk; // seconds until a job that has been seen to run is asked about again; 0: ever longer
     private final List<Missing> all;
     private final Map<Kind, Long> useful = new EnumMap<>(Kind.class);
     private Deque<Job> line = new ArrayDeque<>();
@@ -162,6 +163,11 @@ final class Work {
     private int failedTogether; // status questions in a row
 
     Work(Missing... all) {
+        this(0, all);
+    }
+
+    Work(double runningAsk, Missing... all) {
+        this.runningAsk = runningAsk;
         this.all = Arrays.asList(all);
     }
 
@@ -171,9 +177,10 @@ final class Work {
         long waited = Math.min(seconds, 5 * 86_400) * 1_000_000_000L; // no look goes further back
         long since = began - waited;
         // Looks find a job only when it has been silent for five minutes: a later report is at least that much later. (The
-        // seconds are whole ones, hence one more than half of that.) Then a check, or a second read of a trace, begins anew, but
-        // not while a question is under way: the two answers could overtake each other.
-        boolean again = (missing.onlyChecks() || missing.reread) && job != null && !job.asked && since - job.since > Time.nanos(150) + 1_000_000_000L;
+        // seconds are whole ones, hence one more than half of that.) What was found out and waited for is then of no use any
+        // more: it begins anew, but not while a question is under way: the two answers could overtake each other. Mostly a
+        // look has seen the report before the job was silent again, and forgotten the job; not when no look ran meanwhile.
+        boolean again = (missing.first == Kind.STATUS || missing.reread) && job != null && !job.asked && since - job.since > Time.nanos(150) + 1_000_000_000L;
         if (job == null || again || job.over && lost(job, began)) {
             boolean backlog = missing.reread || (missing.freshFor > 0 ? waited > missing.freshFor : !missing.known);
             job = new Job(id, missing, backlog, since, missing.onlyChecks() ? since + Time.nanos(3600) : began, seconds);
@@ -286,8 +293,9 @@ final class Work {
 
     /**
      * Its status is written. If it has ended, the trace is next. If not, its status is asked for again after 1, 2, 4 minutes
-     * and so on, then every hour; if it is only checked, see Missing. But the look for jobs without a trace may leave out one
-     * that was seen to run (Fetcher): it is then forgotten here, and comes back as new.
+     * and so on, then every hour, or after runningAsk where that is set; if it is only checked, see Missing. With runningAsk
+     * the look for jobs without a trace leaves it out meanwhile (Fetcher), so that it is forgotten here and comes back as new;
+     * the wait holds until then, however late that look comes.
      */
     synchronized void status(Job job, boolean ended, boolean done) {
         if (ended && job.wantsTrace) {
@@ -299,9 +307,10 @@ final class Work {
             job.tries = 0;
             job.vain = 0;
             job.part = BATCH;
-            double minutes = job.wantsTrace ? Math.min(60, Math.pow(2, job.goesOn)) : 120 * Math.pow(2, job.goesOn);
+            double seconds = 60 * (job.wantsTrace ? Math.min(60, Math.pow(2, job.goesOn)) : 120 * Math.pow(2, job.goesOn));
+            if (job.wantsTrace && runningAsk > 0) seconds = runningAsk;
             job.goesOn++;
-            job.due = System.nanoTime() + Time.nanos(60 * minutes);
+            job.due = System.nanoTime() + Time.nanos(seconds);
         }
         useful.merge(Kind.STATUS, 1L, Long::sum);
         failedTogether = 0;

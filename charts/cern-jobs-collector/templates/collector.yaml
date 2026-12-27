@@ -309,13 +309,14 @@ spec:
               has come, which is never asked for: look at the subscription at once.
             runbook_url: {{ $runbook }}
         {{- if eq (toString $c.settings.JOB_INFO) "on" }}
-        # Owed: the last try has failed. And no row at all while changes are written: then the rule of which jobs get one
-        # names none, or CERN's numbers of the states are others now.
+        # Owed: the last try has failed. Or jobs are heard to start, run and save, and no row is written: then the programs'
+        # image knows no JOB_INFO, the rule of which jobs get a row names none, or CERN's numbers of the states are others now.
+        # Changes of jobs that only wait in the queue give no row, and are no reason for it.
         - alert: JobsCollectorJobInfo
           expr: >-
             max by (namespace) (jobs_collector_job_info_jobs_owed{{ $sel }}) > 0
-            or (sum by (namespace) (rate(jobs_collector_job_info_rows_written_total{{ $sel }}[10m])) == 0
-              and sum by (namespace) (rate(jobs_collector_rows_written_total{{ $sel }}[10m])) > 0)
+            or (sum by (namespace) (rate(jobs_collector_changes_total{namespace="{{ .Release.Namespace }}", job="{{ $name }}", status=~"STARTED|RUNNING|SAVING"}[10m])) > 0
+              unless sum by (namespace) (rate(jobs_collector_job_info_rows_written_total{{ $sel }}[10m])) > 0)
           for: 10m
           labels: {severity: warning}
           annotations:
@@ -324,7 +325,8 @@ spec:
               The changes are written, job_info is not: the fetcher learns of no new job and of no end. The jobs wait in the
               memory of the programs (jobs_collector_job_info_jobs_owed). What to do: the log of the pods says what the
               database answers. Somebody holds the table, or it lacks something: the fetcher's init container `indexes`
-              lets site be NULL. Do not restart the programs meanwhile: what waits would be gone.
+              lets site be NULL. Do not restart the programs meanwhile: what waits would be gone. No such metric at all: the
+              image of the programs is too old for JOB_INFO.
             runbook_url: {{ $runbook }}
         - alert: JobsCollectorJobInfoDrops
           expr: increase(jobs_collector_job_info_changes_left_out_total{{ $sel }}[10m]) > 0

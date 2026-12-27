@@ -360,8 +360,15 @@ def test_the_database_is_only_read_and_not_for_ever(tmp_path):
     asked = [c for c in cluster.kubectl.calls if "psql" in c]
     assert len(asked) == 5
     for call in asked:
-        assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/mlclient --container=watch -- ")
-        assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call
+        assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/job-details-fetcher --container=ask -- ")
+        assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call and "TimeZone=UTC" in call
+
+
+def test_status_says_so_where_there_is_no_pod_to_ask_the_database_from(tmp_path):
+    cluster = Cluster(tmp_path, labels=False)
+    result = cluster.make("status", *HERE, "MLCLIENT=mlclient")
+    assert result.returncode == 0 and "The database is not looked at" in result.stdout, result.stdout + result.stderr
+    assert not [c for c in cluster.kubectl.calls if "psql" in c]
 
 
 def test_the_database_can_be_asked_in_its_own_pod(tmp_path):

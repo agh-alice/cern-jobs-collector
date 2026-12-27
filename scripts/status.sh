@@ -20,8 +20,17 @@ for part in mlclient collector fetcher; do
     --output='custom-columns=:metadata.name,:status.phase,:status.containerStatuses[*].restartCount,:status.startTime' | sed 's/^/  /'
 done
 
+# Whether there is a pod to ask the database from: the fetcher's, or one of the database that was named.
+can_ask() {
+  [ -n "${DB_POD-}" ] || [ -n "${deployments[fetcher]-}" ]
+}
+if ! can_ask; then
+  echo
+  echo "The database is not looked at: there is no fetcher's pod to ask from. DB_POD= names one of the database."
+fi
+
 # job_info is written by MLClient, by the new collector with JOB_INFO=on, or both; the fetcher takes its work from it.
-if [ -n "${deployments[mlclient]-}" ] || [ -n "${deployments[fetcher]-}" ]; then
+if can_ask && { [ -n "${deployments[mlclient]-}" ] || [ -n "${deployments[fetcher]-}" ]; }; then
   echo
   answer=$(ask "$(dirname "$0")/sql/newest.sql")
   IFS='|' read -r age heard <<<"$answer"
@@ -33,9 +42,11 @@ fi
 
 if [ -n "${deployments[collector]-}" ]; then
   echo
-  answer=$(ask "$(dirname "$0")/sql/newest-change.sql")
-  echo "job_status_changes: newest change ${answer:-never} s ago"
-  if [ -z "$answer" ] || above "$answer" 120; then problem "nobody has written a change into job_status_changes for ${answer:-a long time} s: docs/operations/collector.md"; fi
+  if can_ask; then
+    answer=$(ask "$(dirname "$0")/sql/newest-change.sql")
+    echo "job_status_changes: newest change ${answer:-never} s ago"
+    if [ -z "$answer" ] || above "$answer" 120; then problem "nobody has written a change into job_status_changes for ${answer:-a long time} s: docs/operations/collector.md"; fi
+  fi
 
   # Each by itself: the rows look well as long as one of them hears. One that is only being created or taken away, as in every
   # rollout, is no fault then; one whose image cannot be fetched or that ends again and again is.

@@ -100,6 +100,11 @@ spec:
             - {name: MEAN_REQUESTS_PER_SECOND, value: {{ $f.meanRequestsPerSecond | quote }}}
             {{- end }}
             - {name: MAX_CONNECTIONS, value: {{ $f.maxConnections | quote }}}
+            {{- if not .Values.mlclient.enabled }}
+            # Without MLClient the new collector tells the ends of jobs: one that is seen to run is left alone for an hour. While
+            # MLClient runs, its rows are asked about ever more seldom instead (src/Fetcher.java).
+            - {name: RUNNING_ASK_SECONDS, value: "3600"}
+            {{- end }}
             - {name: JALIEN_SERVER, value: {{ $f.server | quote }}}
             - {name: METRICS_PORT, value: "9404"}
             # Traces on their way to the parser; the brake, a file named `stop`; and what is left of the allowance.
@@ -133,9 +138,8 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
-        {{- if not .Values.mlclient.enabled }}
-        # Does nothing. `make status`, `verify` and the others ask the database from it (scripts/cluster.sh), as from
-        # MLClient's container `watch` where MLClient runs: it has psql and the login, and the database lets this pod in.
+        # Does nothing. `make status`, `verify` and the others ask the database from it (scripts/cluster.sh): it has psql and
+        # the login, and the database lets this pod in.
         - name: ask
           image: {{ include "cern-jobs-collector.image" (dict "image" .Values.psql.image "tag" "") }}
           imagePullPolicy: IfNotPresent
@@ -149,7 +153,6 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
-        {{- end }}
       volumes:
         - name: state
           emptyDir: {medium: Memory, sizeLimit: 600Mi}

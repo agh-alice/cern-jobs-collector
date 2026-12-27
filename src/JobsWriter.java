@@ -105,7 +105,6 @@ final class JobsWriter {
                     changes.done(batch.size());
                 }
                 if (batch.size() < BATCH) lookForUnnamed(); // caught up: what came before is in the table
-                table.writeOwed(); // what job_info is still owed: a portion between two batches of changes
                 if (finishing) {
                     if (committedLately()) ask(); // the connection has to answer once more
                     confirmed = began;
@@ -118,7 +117,10 @@ final class JobsWriter {
                 said = "";
                 wait = 1;
                 // The changes first, always: not while a full batch of them waits, nor on the way to the end.
-                if (batch.size() < BATCH && !finishing) writeCounts();
+                if (batch.size() < BATCH && !finishing) {
+                    table.writeOwed(); // what job_info is still owed, a portion at a time
+                    writeCounts();
+                }
                 // A full batch means there is more: at once.
                 if (batch.size() < BATCH) changes.await(BATCH, Time.nanos(EVERY));
             } catch (SQLException e) {

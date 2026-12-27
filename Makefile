@@ -35,8 +35,8 @@ RELEASE ?=
 MLCLIENT ?=
 COLLECTOR ?=
 FETCHER ?=
-# The database is asked from MLClient's pod. With DB_POD= from that one instead, and then DB_NAMESPACE=, DB_CONTAINER= and
-# DB_NAME= may be needed, too.
+# The database is asked from the fetcher's pod. With DB_POD= from that one instead, and then DB_NAMESPACE=, DB_CONTAINER=
+# and DB_NAME= may be needed, too.
 DB_POD ?=
 DB_NAMESPACE ?=
 DB_CONTAINER ?=

@@ -40,6 +40,7 @@ final class Landing implements Closeable {
     private final Properties login;
     private final int patience;
     private Connection db;
+    private boolean confirming; // a status that says a job still runs is written also when the row says so already
     private boolean only;
     private BooleanSupplier allowed = () -> false;
 
@@ -64,8 +65,15 @@ final class Landing implements Closeable {
 
     private Connection open() throws SQLException {
         if (db == null) {
-            db = DriverManager.getConnection(url, login);
-            db.setNetworkTimeout(Runnable::run, patience);
+            Connection opened = DriverManager.getConnection(url, login);
+            try (Statement s = opened.createStatement()) {
+                opened.setNetworkTimeout(Runnable::run, patience);
+                s.execute(Time.IN_UTC);
+            } catch (SQLException e) {
+                opened.close();
+                throw e;
+            }
+            db = opened;
         }
         return db;
     }
@@ -142,6 +150,11 @@ final class Landing implements Closeable {
         }
     }
 
+    /** The fetcher needs to know when a job was last seen to run: then each such answer is written. */
+    void noteWhenSeenRunning() {
+        confirming = true;
+    }
+
     /**
      * Many rows of job_info in one statement go in the order of job_id, as the new collector writes them: two that lock rows
      * in the same order do not lock each other out. (If they ever do, the database ends one, which is tried again.)
@@ -151,7 +164,7 @@ final class Landing implements Closeable {
     void writeStatuses(Collection<Job> answered, Instant sent) throws SQLException, InterruptedException, Dropped {
         List<Job> jobs = new ArrayList<>(answered);
         jobs.sort(Comparator.comparingLong(j -> j.queueId));
-        write(Rows.STATUSES, jobs.stream().map(j -> j.queueId).toArray(Long[]::new), jobs.stream().map(Job::getStatusName).toArray(String[]::new),
+        write(Rows.statuses(confirming), jobs.stream().map(j -> j.queueId).toArray(Long[]::new), jobs.stream().map(Job::getStatusName).toArray(String[]::new),
                 jobs.stream().map(j -> j.received > 0 ? j.received : null).toArray(Long[]::new), jobs.stream().map(j -> sent.toString()).toArray(String[]::new));
     }
 
