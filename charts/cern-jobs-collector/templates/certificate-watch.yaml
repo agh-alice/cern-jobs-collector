@@ -40,6 +40,20 @@ its first value (docs/metrics.md), so `increase()` alone misses the first error;
 the rule adds a branch `M unless M offset W`.
 Unit tests: tests/alerts/grid-certificate.test.yaml.
 */}}
+{{- /* The exporter's settings; the argument is the certificate's file. By itself, as the pod's checksum is made of them too. */}}
+{{- define "cern-jobs-collector.certificate-watch.config" -}}
+log:
+  level: info
+  format: text
+metrics:
+  exposeSubjectFields: [O]
+  exposeIssuerFields: [CN]
+sources:
+  - kind: file
+    name: grid-certificate
+    paths: [{{ . }}]
+    formats: [pem]
+{{- end }}
 {{- if .Values.certificateWatch.enabled }}
 {{- $name := include "cern-jobs-collector.name" (list $ "certificate-watch") }}
 {{- $mlclient := include "cern-jobs-collector.name" (list $ "mlclient") }}
@@ -60,17 +74,7 @@ metadata:
     {{- include "cern-jobs-collector.labels" (list $ "certificate-watch") | nindent 4 }}
 data:
   config.yaml: |
-    log:
-      level: info
-      format: text
-    metrics:
-      exposeSubjectFields: [O]
-      exposeIssuerFields: [CN]
-    sources:
-      - kind: file
-        name: grid-certificate
-        paths: [{{ $certFile }}]
-        formats: [pem]
+    {{- include "cern-jobs-collector.certificate-watch.config" $certFile | nindent 4 }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -98,6 +102,9 @@ spec:
     metadata:
       labels:
         app: {{ $name }}
+      annotations:
+        # The exporter reads its settings once, when it starts (https://helm.sh/docs/howto/charts_tips_and_tricks/#automatically-roll-deployments).
+        checksum/config: {{ include "cern-jobs-collector.certificate-watch.config" $certFile | sha256sum }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false

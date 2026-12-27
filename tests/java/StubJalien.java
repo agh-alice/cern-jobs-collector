@@ -31,7 +31,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadLocalRandom;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -64,10 +66,15 @@ final class StubJalien {
         String jdl;
         String trace;
         String trouble;
+        int resubmission;
+        int error;
+        int priority;
+        float price;
     }
 
     private static final Map<Long, Known> JOBS = new ConcurrentHashMap<>();
     private static final Set<Socket> OPEN = ConcurrentHashMap.newKeySet();
+    private static final Object END = new Object(); // in place of a request: the connection has ended
     private static volatile long delay = 45;
     private static volatile double errors;
     private static volatile double breaks;
@@ -131,6 +138,11 @@ final class StubJalien {
         job.jdl = text(f[3]);
         job.trace = text(f[4]);
         job.trouble = f[5];
+        String[] queued = f[6].split(",");
+        job.resubmission = Integer.parseInt(queued[0]);
+        job.error = Integer.parseInt(queued[1]);
+        job.priority = Integer.parseInt(queued[2]);
+        job.price = Float.parseFloat(queued[3]);
         JOBS.put(Long.parseLong(f[0]), job);
         if (first == null) first = job;
     }
@@ -175,6 +187,22 @@ final class StubJalien {
         System.exit(0); // the test is gone
     }
 
+    /** Once for each connection, whoever notices its end first. */
+    private static void closed(Socket s) {
+        if (OPEN.remove(s)) log("closed", s, "");
+    }
+
+    /** Takes what comes, in a thread of its own: so the end of a connection is noticed also while an answer is delayed. */
+    private static void read(Socket s, ObjectInputStream in, BlockingQueue<Object> requests) {
+        try {
+            while (true) requests.add(in.readObject());
+        } catch (Exception e) {
+            // the client went away, or this server has hung up
+        }
+        closed(s);
+        requests.add(END);
+    }
+
     private static void serve(Socket s) {
         try {
             OPEN.add(s);
@@ -182,8 +210,9 @@ final class StubJalien {
             ObjectOutputStream out = new ObjectOutputStream(new Dripping(s.getOutputStream()));
             out.flush();
             ObjectInputStream in = new ObjectInputStream(s.getInputStream());
-            while (true) {
-                Object o = in.readObject();
+            BlockingQueue<Object> requests = new LinkedBlockingQueue<>();
+            thread(() -> read(s, in, requests));
+            for (Object o; (o = requests.take()) != END;) {
                 String about = o instanceof GetPS ? ids((GetPS) o).toString().replaceAll("[\\[\\] ]", "") : ((Request) o).getArguments().get(0);
                 log(o.getClass().getSimpleName(), s, about);
                 Thread.sleep(delay);
@@ -197,8 +226,7 @@ final class StubJalien {
         } catch (Exception e) {
             // the client went away
         } finally {
-            OPEN.remove(s);
-            log("closed", s, "");
+            closed(s);
             try {
                 s.close();
             } catch (Exception e) {
@@ -271,6 +299,10 @@ final class StubJalien {
         Job job = new Job();
         job.queueId = id;
         job.received = undated ? -(id % 2) : k.received;
+        job.resubmission = k.resubmission;
+        job.error = k.error;
+        job.priority = k.priority;
+        job.price = k.price;
         JobStatus status = JobStatus.WAITING;
         for (int i = 0; i < k.from.length; i++) if (System.currentTimeMillis() >= k.from[i]) status = k.status[i];
         set(job, "status", status);

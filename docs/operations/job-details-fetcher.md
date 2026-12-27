@@ -15,7 +15,7 @@ connection, and go up in steps, each decided by what the one before has shown (s
 | When | Question to CERN | Then |
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
-| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. Where MLClient is off, one that is seen to run is left alone for an hour instead, unless it reports |
+| a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`, and [what else CERN's queue says of it](../decisions/0012-what-cerns-queue-says-of-a-job.md): `resubmissions`, `error_code`, `priority`, `price`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. Where MLClient is off, one that is seen to run is left alone for an hour instead, unless it reports |
 | its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)); row in `trace_usage` ([the course](#the-course-of-cpu-memory-and-disk)) |
 | it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
@@ -75,10 +75,12 @@ memory and host. It shows by the job's reports.
 - **Which rows may be out of date:** `make traces-out-of-date NAMESPACE=... CONTEXT=...` prints the numbers of the jobs, one
   a line.
 - **Rows from before `trace_read_at`:** where the job's last report came more than 30 minutes after the trace ended, the
-  trace is asked for once, without the status: of the last five days, as CERN keeps a trace that long, the longest silent
-  first, and behind everything else. About 48,000 rows in our installation on 2026-12-25. Where the job had only reported
-  late, the row stays. This writes rows of jobs older than a day: if the database fails over or is restored before the next
-  nightly has read them, run that one with `INGEST_REREAD_SINCE` six days back.
+  status is asked for first, and the trace once that is a final one; where CERN no longer lists the job, the trace. A
+  job that has started again after that looks the same, and is asked for no trace while its status says that it runs. Of
+  the last five days, as CERN keeps a trace that long, the longest silent first, and behind everything else. About 48,000
+  rows in our installation on 2026-12-25. Where the job had only reported late, the row in `trace` stays. This writes rows
+  of jobs older than a day: if the database fails over or is restored before the next nightly has read them, run that one
+  with `INGEST_REREAD_SINCE` six days back.
 
 ### The site of a job
 
@@ -159,9 +161,9 @@ SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS
 ### Before it starts
 
 The container `indexes` makes the tables where MLClient never was, and the names of the sites, adds the three lists of the
-greatest to a `trace_usage` that lacks them (`files/job-tables.sql`), and then adds the two columns, lets `job_info.site`
-be NULL and makes its indexes (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole table, and everybody queues
-behind it while it waits, so it waits 2 seconds, at most five times, 10 seconds apart. Held for good, the container fails and says who holds the table
+greatest to a `trace_usage` that lacks them (`files/job-tables.sql`), and then adds its columns to `job_info`, lets
+`job_info.site` be NULL and makes its indexes (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole table, and
+everybody queues behind it while it waits, so it waits 2 seconds, at most five times, 10 seconds apart. Held for good, the container fails and says who holds the table
 (`kubectl logs ... -c indexes`), and Kubernetes starts it again, after a growing pause. When all that is there, no lock is
 taken. **The image needs the chart of the same release:** without the columns the fetcher writes nothing.
 
@@ -296,6 +298,10 @@ not fail on it.
 And it says which share of the traces read in the last day have their course in `trace_usage`
 ([`usage.sql`](../../scripts/sql/usage.sql)). It does not fail on it.
 
+And which share of the jobs of the last day that ended have each of [what CERN's queue says of a job](../decisions/0012-what-cerns-queue-says-of-a-job.md):
+resubmissions, an error code, a priority, a price ([`queue-values.sql`](../../scripts/sql/queue-values.sql)). A share of 0,
+other than of resubmissions, says that CERN does not fill it. It does not fail on it.
+
 It also looks whether `GetPS` gives submit times in the same unit as the `GetJob` of MLClient's loops did: a job cannot be submitted
 after it was started, nor months before ([`submitted.sql`](../../scripts/sql/submitted.sql)).
 
@@ -314,6 +320,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `allowance_unwritable` | 1 while what is left cannot be written down, and so nothing is asked |
 | `answers_unwritten` | at 500 the database is too slow or away, and the questions wait for it |
 | `status_jobs_total{listed}` | whether CERN's answers name the jobs we ask about |
+| `status_values_total{column}` | of those listed, how many came with `resubmissions`, `error_code`, `priority` or `price` set: other than 0, and an error code other than none |
 | `traces_read_again_total{result}` | jobs that had a trace and were asked about once more. `replaced`: the row is now of a later run. `the_same`: the answer was not later than the row: the report was only late, or we asked before CERN's log had the new run. `gone`: nothing that could take the row's place, the old one stays |
 | `traces_replaced_total` | rows in `trace` replaced by a later run's |
 | `usage_rows_total`, `usage_lines_total` | rows written into `trace_usage`, and the lines of CPU, memory and disk in them |

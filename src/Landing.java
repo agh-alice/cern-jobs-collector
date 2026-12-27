@@ -180,7 +180,9 @@ final class Landing implements Closeable {
         List<Job> jobs = new ArrayList<>(answered);
         jobs.sort(Comparator.comparingLong(j -> j.queueId));
         write(Rows.statuses(confirming), jobs.stream().map(j -> j.queueId).toArray(Long[]::new), jobs.stream().map(Job::getStatusName).toArray(String[]::new),
-                jobs.stream().map(j -> j.received > 0 ? j.received : null).toArray(Long[]::new), jobs.stream().map(j -> sent.toString()).toArray(String[]::new));
+                jobs.stream().map(j -> j.received > 0 ? j.received : null).toArray(Long[]::new), jobs.stream().map(j -> sent.toString()).toArray(String[]::new),
+                jobs.stream().map(j -> (long) j.resubmission).toArray(Long[]::new), jobs.stream().map(Rows::errorCode).toArray(Long[]::new),
+                jobs.stream().map(j -> (long) j.priority).toArray(Long[]::new), jobs.stream().map(j -> Float.toString(j.price)).toArray(String[]::new));
     }
 
     /**

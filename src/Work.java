@@ -54,7 +54,7 @@ final class Work {
             this.next = missing.first;
             this.wantsTrace = missing.wantsTrace;
             this.reread = missing.reread;
-            this.old = missing.old();
+            this.old = missing.old;
             this.rank = old ? seconds : id;
             this.backlog = backlog;
             this.since = since;
@@ -78,39 +78,43 @@ final class Work {
      * and shows: the job reports again. So they are asked about an hour after their last report, then after 2, 4, 8 hours
      * more; and from the beginning when they have reported again. 1% did, of 50,000 on 2026-12-23.
      *
-     * Some have their trace, and it is read once more (reread): of those that have reported since it was asked for
-     * (trace_read_at), and have run again or reported late, first the status and then the trace, as of a job without one. And
-     * the rows from before that column was there, whose last report is long after their trace's end: these begin with the
-     * trace, and come behind all others, the longest silent first, because CERN keeps a trace for five days only. None of
-     * them is in a hurry, so all count as backlog.
+     * Some have their trace, and it is read once more (reread): those that have reported since it was asked for
+     * (trace_read_at), and have run again or reported late, and the rows from before that column was there, whose last report
+     * is long after their trace's end (old). As of a job without one, first the status and then, once that is a final one, the
+     * trace: a job that runs again reports when it starts, and is then silent like one that has ended. The old ones come behind
+     * all others, the longest silent first, because CERN keeps a trace for five days only. None of them is in a hurry, so all
+     * count as backlog.
      */
     static final class Missing {
         private final Kind first;
         private final boolean wantsTrace;
         private final long freshFor;
         private final boolean reread;
+        private final boolean old;
         private final Map<Long, Job> jobs = new HashMap<>();
         private boolean known;
 
         /** @param freshFor seconds after which a job counts as backlog; 0: whatever the first look finds is backlog */
         Missing(Kind first, boolean wantsTrace, double freshFor) {
-            this(first, wantsTrace, freshFor, false);
+            this(first, wantsTrace, freshFor, false, false);
         }
 
-        private Missing(Kind first, boolean wantsTrace, double freshFor, boolean reread) {
+        private Missing(Kind first, boolean wantsTrace, double freshFor, boolean reread, boolean old) {
             this.first = first;
             this.wantsTrace = wantsTrace;
             this.freshFor = Time.nanos(freshFor);
             this.reread = reread;
+            this.old = old;
         }
 
         /** Jobs that have their trace, which is asked for once more. */
-        static Missing reread(Kind first) {
-            return new Missing(first, true, 0, true);
+        static Missing reread() {
+            return new Missing(Kind.STATUS, true, 0, true, false);
         }
 
-        boolean old() {
-            return reread && first == Kind.TRACE;
+        /** The same of the rows from before trace_read_at. */
+        static Missing old() {
+            return new Missing(Kind.STATUS, true, 0, true, true);
         }
 
         boolean onlyChecks() {

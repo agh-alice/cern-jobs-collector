@@ -5,6 +5,38 @@ resources and the paths come from, and what differs from the original on purpose
 
 One replica, and Recreate: two collectors with one Grid identity on one database overloaded it once.
 */}}
+{{- /* The two files of the ConfigMaps below, each by itself, as the pod's checksum is made of them too. */}}
+{{- define "cern-jobs-collector.mlclient.jdbc" -}}
+sslmode={{ .Values.mlclient.sslMode }}
+{{- end }}
+{{- define "cern-jobs-collector.mlclient.watch" -}}
+# See the container `watch` in the Deployment {{ include "cern-jobs-collector.name" (list . "mlclient") }}.
+export PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s'
+trap 'exit 0' TERM
+{{- if .Values.mlclient.detailLoops }}
+last=
+while true; do
+  now=$(psql -XAtc "select n_tup_ins + n_tup_upd from pg_stat_user_tables where relname = 'job_info'" 2>/dev/null)
+  if [ -z "$now" ] || [ "$now" != "$last" ]; then touch /watch/rows-arriving; fi
+  last=$now
+{{- else }}
+# The job details fetcher writes to job_info, too, but last_update only the collector. It has no index, so
+# this looks at the newest 100,000 jobs, through the primary key: 0.03 ms when the first of them has
+# just reported, 0.3 s when none has, however large the table is (2026-12-23). Whatever the rate, many
+# of the newest are running. Do not write it as job_id > max(job_id) - n: that reads the whole table.
+#
+# No answer says nothing about the collector: the database may be away. But not for ever: after some ten
+# minutes of that the file is left to age for two and a half, so the collector is restarted, and so on.
+unknown=0
+while true; do
+  alive=$(psql -XAtc "select exists (select from (select last_update from job_info order by job_id desc limit 100000) newest where last_update > now() - interval '10 s')" 2>/dev/null)
+  case "$alive" in t|f) unknown=0 ;; *) unknown=$(( (unknown + 1) % 75 )) ;; esac
+  if [ "$alive" != f ] && [ "$unknown" -le 60 ]; then touch /watch/rows-arriving; fi
+{{- end }}
+  sleep 10 & wait $!
+done
+{{- end }}
+
 {{- if .Values.mlclient.enabled }}
 {{- $name := include "cern-jobs-collector.name" (list $ "mlclient") }}
 {{- $image := .Values.mlclient.image | default .Values.image }}
@@ -27,7 +59,7 @@ metadata:
     {{- include "cern-jobs-collector.labels" (list $ "mlclient") | nindent 4 }}
 data:
   driverconfig.properties: |
-    sslmode={{ .Values.mlclient.sslMode }}
+    {{- include "cern-jobs-collector.mlclient.jdbc" . | nindent 4 }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -38,31 +70,7 @@ metadata:
     {{- include "cern-jobs-collector.labels" (list $ "mlclient") | nindent 4 }}
 data:
   watch.sh: |
-    # See the container `watch` in the Deployment {{ $name }}.
-    export PGCONNECT_TIMEOUT=5 PGOPTIONS='-c statement_timeout=5s'
-    trap 'exit 0' TERM
-    {{- if .Values.mlclient.detailLoops }}
-    last=
-    while true; do
-      now=$(psql -XAtc "select n_tup_ins + n_tup_upd from pg_stat_user_tables where relname = 'job_info'" 2>/dev/null)
-      if [ -z "$now" ] || [ "$now" != "$last" ]; then touch /watch/rows-arriving; fi
-      last=$now
-    {{- else }}
-    # The job details fetcher writes to job_info, too, but last_update only the collector. It has no index, so
-    # this looks at the newest 100,000 jobs, through the primary key: 0.03 ms when the first of them has
-    # just reported, 0.3 s when none has, however large the table is (2026-12-23). Whatever the rate, many
-    # of the newest are running. Do not write it as job_id > max(job_id) - n: that reads the whole table.
-    #
-    # No answer says nothing about the collector: the database may be away. But not for ever: after some ten
-    # minutes of that the file is left to age for two and a half, so the collector is restarted, and so on.
-    unknown=0
-    while true; do
-      alive=$(psql -XAtc "select exists (select from (select last_update from job_info order by job_id desc limit 100000) newest where last_update > now() - interval '10 s')" 2>/dev/null)
-      case "$alive" in t|f) unknown=0 ;; *) unknown=$(( (unknown + 1) % 75 )) ;; esac
-      if [ "$alive" != f ] && [ "$unknown" -le 60 ]; then touch /watch/rows-arriving; fi
-    {{- end }}
-      sleep 10 & wait $!
-    done
+    {{- include "cern-jobs-collector.mlclient.watch" . | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -83,6 +91,10 @@ spec:
     metadata:
       labels:
         app: {{ $name }}
+      annotations:
+        # Both ConfigMaps are read when the pod starts: the driver's settings through a subPath, which is never brought up to
+        # date, and the script by a shell that runs it for good (https://helm.sh/docs/howto/charts_tips_and_tricks/#automatically-roll-deployments).
+        checksum/config: {{ print (include "cern-jobs-collector.mlclient.jdbc" .) (include "cern-jobs-collector.mlclient.watch" .) | sha256sum }}
     spec:
       initContainers:
         # Same column definitions as the image's own CREATE TABLE IF NOT

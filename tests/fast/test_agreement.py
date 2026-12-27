@@ -76,12 +76,13 @@ def test_no_computing_element_is_named_twice():
 
 
 def test_the_statuses_that_end_a_job_are_the_same_in_the_scripts_as_in_the_library():
-    """scripts/sql/without-end.sql names them; the programs ask the library (JobStatus.finalStates). ERROR_* stands for all
-    of its errors."""
-    script = (REPO / "scripts/sql/without-end.sql").read_text()
-    named = set(re.findall(r"'([A-Z_]+)'", script))
-    assert named == {"DONE", "DONE_WARN", "EXPIRED", "KILLED", "FAILED", "FAULTY", "INCORRECT"}
-    assert r"NOT LIKE 'ERROR\_%'" in script
+    """scripts/sql/without-end.sql and queue-values.sql name them; the programs ask the library (JobStatus.finalStates).
+    ERROR_* stands for all of its errors."""
+    for name, errors in (("without-end.sql", r"NOT LIKE 'ERROR\_%'"), ("queue-values.sql", r"OR status LIKE 'ERROR\_%'")):
+        script = (REPO / "scripts/sql" / name).read_text()
+        named = set(re.findall(r"'([A-Z_]+)'", script))
+        assert named == {"DONE", "DONE_WARN", "EXPIRED", "KILLED", "FAILED", "FAULTY", "INCORRECT"}, name
+        assert errors in script, name
 
 
 def test_the_tables_were_read_from_the_image_ours_is_made_of():

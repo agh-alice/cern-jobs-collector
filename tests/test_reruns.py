@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import time
 
+import pytest
 import rig
 import world
 
@@ -198,12 +199,12 @@ def test_a_new_row_that_the_database_refuses_leaves_the_old_one(image, key, land
     fetcher.kill()
 
 
-def before_the_note(landing, job, silent_for, ended_before_the_last_report, noted=False):
+def before_the_note(landing, job, silent_for, ended_before_the_last_report, noted=False, status="DONE"):
     """A row as written before trace_read_at was there, or with the note."""
     landing.execute(
         "INSERT INTO job_info (job_id, site, last_update, jdl_set, trace_set, status, trace_read_at) "
-        "VALUES (%s, 'Made-Up', now() - %s::interval, true, true, 'DONE', CASE WHEN %s THEN now() END)",
-        (job, silent_for, noted),
+        "VALUES (%s, 'Made-Up', now() - %s::interval, true, true, %s, CASE WHEN %s THEN now() END)",
+        (job, silent_for, status, noted),
     )
     landing.execute(
         "INSERT INTO trace (job_id, host, finalTimestamp, lastStatusChangeTimestamp) SELECT job_id, 'first.example', ms, ms FROM "
@@ -234,7 +235,8 @@ def test_rows_from_before_the_note_are_read_once_the_longest_silent_first(image,
     (tmp_path / "fetcher-state").mkdir()
     (tmp_path / "fetcher-state/stop").touch()  # until every look has been, and everything stands in line
     fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 120, 1, FAST)
-    rig.wait_for(lambda: fetcher.metrics().get('job_details_jobs_waiting{kind="trace",backlog="true"}') == 3, 60)
+    # the three, and the job of the day, which has been silent as long
+    rig.wait_for(lambda: fetcher.metrics().get('job_details_jobs_waiting{kind="status",backlog="true"}') == 4, 60)
     time.sleep(1)
     (fetcher.state / "stop").unlink()
     rig.wait_for(lambda: read_again(fetcher)[:2] == [2, 1] and trace(landing, of_the_day), 60)
@@ -252,6 +254,55 @@ def test_rows_from_before_the_note_are_read_once_the_longest_silent_first(image,
     assert landing.rows(untouched, ([ended_just_before, too_old], True)) == [(2,)]
     assert landing.rows(untouched, ([has_its_note], False)) == [(1,)]
     assert landing.rows(OUT_OF_DATE) == [(too_old,)], "what can no longer be had is still listed"
+    fetcher.kill()
+
+
+@pytest.mark.parametrize("running_ask", [None, 3600], ids=["beside MLClient", "without MLClient"])
+def test_a_job_that_runs_again_is_asked_for_no_trace_until_cern_says_that_it_has_ended(image, key, landing, tmp_path, running_ask):
+    """Its change to RUNNING moves last_update, and the new collector hears nothing more while it runs: silent, it looks like one
+    whose report came late. With the note of when its trace was read, or without, as in the rows from before: CERN is asked
+    for its status first, and for the trace only when it says that the job has ended."""
+    now = int(time.time())
+    noted_one, from_before = JOB, JOB + 1
+    first = world.Run(end=now - 7200, state="ERROR_E", host="first.example")
+    going = world.Run(end=now + 3600, wall=3700, host="second.example", ends=False)  # CERN says RUNNING
+    stub = rig.Stub(image, key, [world.ran(noted_one, first), world.ran(from_before, first, going)], tmp_path)
+    record(landing, noted_one)
+    before_the_note(landing, from_before, "20 min", "2 hours", status="ERROR_E")
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 120, 8, FAST, running_ask=running_ask)
+    rig.wait_for(lambda: trace(landing, noted_one), 60)
+    rig.wait_for(lambda: noted(landing, noted_one) == (True, True, "ERROR_E"), 10)
+    runs_again(stub, landing, world.ran(noted_one, first, going))
+    old = {job: trace(landing, job) for job in (noted_one, from_before)}
+    read_so_far = asked(stub, "GetTraceLog", noted_one)
+
+    time.sleep(4 * 1800 / FAST)  # both looks, again and again, and long enough for five tries
+    assert [asked(stub, "GetTraceLog", job) for job in (noted_one, from_before)] == [read_so_far, 0]
+    assert all(asked(stub, "GetPS", job) >= 1 for job in (noted_one, from_before))
+    assert fetcher.metrics()['job_details_jobs_given_up{kind="trace"}'] == 0 and read_again(fetcher) == [0, 0, 0]
+    assert {job: trace(landing, job) for job in old} == old
+
+    for job in old:
+        report(landing, job)  # before the server says that it has ended: told later, its report would be a late one
+        stub.tell("job " + world.ran(job, first, world.Run(end=now - 60, host="second.example")).line())
+    rig.wait_for(lambda: all(trace(landing, job)["host"] == "second.example" for job in old), 60)
+    rig.wait_for(lambda: all(noted(landing, job) == (True, True, "DONE") for job in old), 10)
+    replaced, _, gone = read_again(fetcher)  # how often the same: a look can take a row whose answer is under way
+    assert (replaced, gone) == (2, 0) and fetcher.metrics()['job_details_jobs_given_up{kind="trace"}'] == 0
+    fetcher.kill()
+
+
+def test_a_row_from_before_the_note_that_cern_no_longer_lists_still_has_its_trace_read(image, key, landing, tmp_path):
+    """The status comes first; where CERN has none any more, the trace says itself whether the job has ended."""
+    now = int(time.time())
+    before_the_note(landing, JOB, "2 days", "1 hour")
+    gone = dataclasses.replace(world.ran(JOB, world.Run(end=now - 2 * 86400, host="last.example")), trouble="unknown")
+    stub = rig.Stub(image, key, [gone], tmp_path)
+    fetcher = fetching(image, key, stub, landing, tmp_path, FAST)
+    rig.wait_for(lambda: trace(landing, JOB)["host"] == "last.example", 60)
+    rig.wait_for(lambda: noted(landing, JOB) == (True, True, "DONE"), 10)
+    kinds = [r.kind for r in stub.requests() if JOB in r.jobs]
+    assert kinds[0] == "GetPS" and kinds[-1] == "GetTraceLog", kinds
     fetcher.kill()
 
 

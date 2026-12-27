@@ -105,6 +105,29 @@ def test_newest_change(landing):
     assert 10 <= age <= 13
 
 
+def test_queue_values(landing):
+    """Of six jobs of the last day that ended, two were written before the columns were there. Jobs that run, and those last
+    heard of earlier, do not count."""
+    insert = (
+        "INSERT INTO job_info (job_id, site, status, last_update, resubmissions, error_code, priority, price) "
+        "SELECT i, 'x', %s, now() - %s::interval, %s, %s, %s, %s FROM generate_series(%s, %s) i"
+    )
+    assert answer(landing, "queue-columns.sql") == ["t"]
+    assert answer(landing, "queue-values.sql") == ["0", "", "", "", "", ""]
+    landing.execute(insert, ("DONE", "1 hour", 0, None, 0, 1, 1, 2))
+    landing.execute(insert, ("ERROR_V", "1 hour", 2, 1, 0, 1, 3, 3))
+    landing.execute(insert, ("EXPIRED", "23 hours", 1, None, 7, 0, 4, 4))
+    landing.execute(insert, ("DONE", "1 hour", None, None, None, None, 5, 6))  # from before
+    landing.execute(insert, ("RUNNING", "1 hour", 1, 1, 1, 1, 7, 7))
+    landing.execute(insert, ("DONE", "2 days", 1, 1, 1, 1, 8, 8))
+    assert answer(landing, "queue-values.sql") == ["6", "66.7", "33.3", "16.7", "16.7", "50.0"]
+
+
+def test_queue_columns_of_a_fetcher_that_is_older(server):
+    with server.database() as landing:  # as MLClient makes it
+        assert answer(landing, "queue-columns.sql") == ["f"]
+
+
 def test_status_and_verify_against_the_real_programs(image, key, landing, tmp_path):
     """The scripts themselves. In place of kubectl something that runs here what it is told to run in a pod."""
     jobs = world.make(20, time.time() - 3600, 1, (10, 20), troubles={})
@@ -143,4 +166,5 @@ esac
     code, said = says("verify.sh")
     assert code == 0 and "Of 20 jobs" in said and "100.0 %  of those that ended have their trace" in said, said
     assert re.search(r"Of \d+ DONE jobs of the last day with a trace, [\d.]+ % have one that ended more than an hour before", said), said
+    assert re.search(r"Of 20 jobs of the last day that ended, 100\.0 % have had a status written with what CERN's queue says", said), said
     fetcher.kill()

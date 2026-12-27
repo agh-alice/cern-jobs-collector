@@ -119,11 +119,12 @@ final class Fetcher {
         // Those that have reported since their trace was asked for, and those found DONE since: a job that failed and is DONE has
         // run again, also if it never reported. Work.Missing. No index can serve this, as none may name last_update
         // (job-details-indexes.sql): it reads the whole table, as measure() does.
-        new Look(Work.Missing.reread(Kind.STATUS), 600, silentSince + "trace_set IS TRUE AND (trace_read_at < last_update"
+        new Look(Work.Missing.reread(), 600, silentSince + "trace_set IS TRUE AND (trace_read_at < last_update"
                 + " OR status = 'DONE' AND status_read_at > coalesce(trace_read_at, '-infinity'))" + silent),
         // The rows from before trace_read_at whose job has reported long after their trace ended: each comes until it has its
-        // note. CERN keeps a trace for five days, so this one, unlike all others, goes that far back.
-        new Look(Work.Missing.reread(Kind.TRACE), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info JOIN trace USING (job_id) "
+        // note. A job that has started again after that looks the same, so its status comes first, as above. CERN keeps a trace
+        // for five days, so this one, unlike all others, goes that far back.
+        new Look(Work.Missing.old(), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info JOIN trace USING (job_id) "
                 + "WHERE trace_set IS TRUE AND trace_read_at IS NULL AND finalTimestamp < 1000 * (extract(epoch FROM last_update::timestamptz) - 1800)"
                 + longSilent + " AND last_update > now() - '5 days'::interval"),
     };
@@ -382,6 +383,7 @@ final class Fetcher {
         known.keySet().retainAll(new HashSet<>(ids)); // nobody else's
         Map<Boolean, List<Work.Job>> listed = jobs.stream().collect(Collectors.partitioningBy(j -> known.containsKey(j.id)));
         metrics.listed(listed.get(true).size(), listed.get(false).size());
+        metrics.queued(known.values());
         if (listed.get(true).isEmpty() && jobs.size() > 1) throw new Rows.Nothing("CERN lists none of these jobs");
         work.notListed(listed.get(false));
         if (!listed.get(true).isEmpty()) writer.write(new Writer.Answer(cern.lease(), cern.sent(), Kind.STATUS, listed.get(true), null, null, known));

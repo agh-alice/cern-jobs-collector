@@ -70,7 +70,7 @@ flowchart LR
 
 | Table | One row is | Written by |
 |---|---|---|
-| `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set`; the fetcher's own `status_read_at`, `trace_read_at`: as of when the status and the trace are | MLClient, or the new collector with `JOB_INFO` on; and the fetcher |
+| `job_info` | a job: `job_id`, `site`, `last_update`, `status`, `job_submit_timestamp` (**seconds**), `jdl_set`, `trace_set`; the fetcher's own `status_read_at`, `trace_read_at`: as of when the status and the trace are; and `resubmissions`, `error_code`, `priority`, `price`, what CERN's queue says of it with its status ([decision 12](decisions/0012-what-cerns-queue-says-of-a-job.md)) | MLClient, or the new collector with `JOB_INFO` on; and the fetcher |
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
 | `trace_usage` | how that went in the job's last run: a list each of the seconds, the core seconds, CPU, CPU time, memory and disk, and of the greatest memory and disk so far, one value for each line of the trace, none where it has no line. Its columns and units are documented in the database | fetcher, unless `fetcher.usage` is off |

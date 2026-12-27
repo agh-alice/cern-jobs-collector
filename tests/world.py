@@ -38,6 +38,8 @@ class Job:
     jdl: str | None
     trace: str
     second_run: tuple[float, float] | None = None
+    #: what CERN's queue says besides the status: resubmission, error, priority, price; here what stands for none but the price
+    queued: tuple[int, int, int, float] = (0, -1, 0, 1.0)
 
     def reports(self, every: float) -> list[float]:
         """When the collector hears of it."""
@@ -58,7 +60,7 @@ class Job:
         return "\t".join([
             str(self.id), ",".join(f"{s}@{int(t * 1000)}" for s, t in states), str(self.received),
             "-" if self.jdl is None else base64.b64encode(self.jdl.encode()).decode(),
-            base64.b64encode(self.trace.encode()).decode(), self.trouble,
+            base64.b64encode(self.trace.encode()).decode(), self.trouble, ",".join("NaN" if v != v else str(v) for v in self.queued),
         ])  # fmt: skip
 
 

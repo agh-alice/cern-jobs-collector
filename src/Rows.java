@@ -1,4 +1,5 @@
 import alien.taskQueue.JDL;
+import alien.taskQueue.Job;
 import alien.taskQueue.JobStatus;
 import lazyj.Format;
 
@@ -75,17 +76,28 @@ final class Rows {
     /**
      * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.
-     * The last parameter is when the question was sent: an answer to an earlier one replaces nothing.
+     * What else CERN's queue says of the job is written along (docs/decisions/0012). Alone it is a reason to write the row
+     * of a job that has ended only: the price of one that runs may move, and it would be written each hour.
+     * The fourth parameter is when the question was sent: an answer to an earlier one replaces nothing.
      *
      * @param confirming whether a job that has not ended is written each time all the same: when it was last seen to run
      *     then says when to ask again (Fetcher)
      */
     static String statuses(boolean confirming) {
         return "UPDATE job_info j SET status = v.status, job_submit_timestamp = coalesce(v.received, j.job_submit_timestamp, 0), "
-                + "status_read_at = v.sent FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[]) v (job_id, status, received, sent) "
+                + "status_read_at = v.sent, resubmissions = v.resubmissions, error_code = v.error_code, priority = v.priority, price = v.price "
+                + "FROM unnest(?::bigint[], ?::text[], ?::bigint[], ?::timestamptz[], ?::integer[], ?::integer[], ?::integer[], ?::real[]) "
+                + "v (job_id, status, received, sent, resubmissions, error_code, priority, price) "
                 + "WHERE j.job_id = v.job_id AND j.status IS DISTINCT FROM 'DONE' AND (j.status_read_at IS NULL OR j.status_read_at < v.sent) "
                 + "AND ((j.status, j.job_submit_timestamp) IS DISTINCT FROM (v.status, coalesce(v.received, j.job_submit_timestamp, 0))"
+                + " OR v.status IN (" + FINAL + ") AND (j.resubmissions, j.error_code, j.priority, j.price) "
+                + "IS DISTINCT FROM (v.resubmissions, v.error_code, v.priority, v.price)"
                 + (confirming ? " OR v.status NOT IN (" + FINAL + "))" : ")");
+    }
+
+    /** A job's error as CERN's queue has it; null where it has none, which the library gives as -1. */
+    static Long errorCode(Job job) {
+        return job.error == -1 ? null : (long) job.error;
     }
 
     /**

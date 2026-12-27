@@ -18,6 +18,6 @@
 **Consequences**
 
 - A job that only reported late costs one question about its status and one about its trace.
-- Rows from before have no note. Those whose last report came more than 30 minutes after their trace ended are read once.
+- Rows from before have no note. Those whose last report came more than 30 minutes after their trace ended are read once. Their status is asked for first, as of the others, and their trace once it is a final one. At first the trace was asked for at once. But a job that starts again looks the same: where only changes of status move `last_update` ([decision 10](0010-the-new-collector-writes-job-info.md)) it is silent while it runs, and was asked five times for a trace that had no end yet, and given up until it ended (seen 2026-12-27).
 - A later run that is never reported is noticed only when a failed job ends DONE in it, and where CERN no longer has the trace the old row stays. `make traces-out-of-date` lists what may be out of date.
 - A trace that is read again is written again into `job_info` even when `trace` does not change.
