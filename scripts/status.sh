@@ -125,6 +125,9 @@ if [ -n "${deployments[fetcher]-}" ]; then
     problem "somebody has stopped the fetcher: make fetcher-go"
   elif above "$unwritable" 0; then
     problem "the fetcher asks nothing: it cannot write down what is left of its allowance (its log says why, a full directory perhaps). The kubelet starts it anew after ten minutes of that"
+  # Whether jobs wait or not: one that never got going knows of none.
+  elif above "$ceiling" 0 && ! above "$allowed" 0; then
+    problem "the fetcher asks nothing: somebody has stopped it (make fetcher-go), or it has no database: its log says which"
   # Only while jobs wait, as the alert JobDetailsSlowedDown: it goes faster again by the answers it gets, and with nothing to
   # ask there are none.
   elif above "$waits" 0 && above "$limit" 0 && above "$(awk -v c="$ceiling" 'BEGIN {print c / 2}')" "$allowed"; then
