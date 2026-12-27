@@ -75,9 +75,9 @@ BEGIN
     COMMENT ON TABLE trace_usage IS
       'How a job used CPU, memory and disk in its last run, from the lines its agent at CERN writes into the trace: at the start, every 10 minutes, at changes of state and at the end. One row a job, written with its row of trace; a job whose trace has no such line has none. All lists of a row have the same length and order, one value for each line; no list and no value is ever NULL';
     COMMENT ON COLUMN trace_usage.job_id IS 'As in trace and job_info';
-    COMMENT ON COLUMN trace_usage.run_seconds IS 'Seconds that the job had been running on its machine at each line (CERN RUNTIME). Never falls';
-    COMMENT ON COLUMN trace_usage.cpu_percent IS 'CPU used, in percent of one core: above 100 for a job that uses several (CERN CPUUSAGE)';
-    COMMENT ON COLUMN trace_usage.cpu_seconds IS 'CPU time used so far, in seconds (CERN CPUTIME)';
+    COMMENT ON COLUMN trace_usage.run_seconds IS 'Core-seconds at each line: the time since the job''s start on its machine, times the number of its cores (CERN RUNTIME, as trace.wallTime). Divided by trace.requestedCPUs: seconds since the start. Never falls';
+    COMMENT ON COLUMN trace_usage.cpu_percent IS 'cpu_seconds in percent of run_seconds: the share of its cores that the job has used since its start, 100 when all were busy all the time; can be above (CERN CPUUSAGE)';
+    COMMENT ON COLUMN trace_usage.cpu_seconds IS 'CPU time used since the start, of all cores together, in seconds (CERN CPUTIME)';
     COMMENT ON COLUMN trace_usage.memory_percent IS 'Memory used, in percent of the machine''s (CERN MEMUSAGE)';
     COMMENT ON COLUMN trace_usage.rss_mb IS 'Resident memory in MiB, shared pages counted in proportion: the PSS (CERN RMEM)';
     COMMENT ON COLUMN trace_usage.virtual_mb IS 'rss_mb and what is swapped out, in MiB: PSS and swap PSS, not the size of the address space (CERN VMEM)';

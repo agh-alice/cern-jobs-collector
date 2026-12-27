@@ -15,6 +15,10 @@ import java.util.stream.Collectors;
  * FRUNTIME | RUNTIME | CPUUSAGE | MEMUSAGE | CPUTIME | RMEM | VMEM | NOCPUS | CPUFAMILY | CPUMHZ | RESOURCEUSAGE | RMEMMAX | VMEMMAX | DISK | DISKMAX
  * </pre>
  *
+ * RUNTIME is not the time of a clock: it is the time since the job's start times the number of its cores (apmon's
+ * MonitoredJob), and CPUUSAGE is CPUTIME in percent of it. They are kept as CERN has them; the columns' comments say what
+ * they are (files/job-tables.sql).
+ *
  * Only the lines of the job's last run count. Any user of the Grid can write such a line, and a line can be cut off: only a
  * whole one with its 15 fields counts, and only where the seven we keep are plain numbers that the database takes. One space
  * divides two fields, so a field that CERN leaves empty keeps its place. No list and no value of a list is ever null.
@@ -29,8 +33,8 @@ final class Usage {
     }
 
     /**
-     * A week at a line every 10 minutes is 1,008 lines, and the image's parser takes no run time of a week or more. Of a
-     * longer course, the last lines are kept: the last one has what the job has used in all.
+     * A week at a line every 10 minutes is 1,008 lines; 65 were the most seen. Of a longer course, the last lines are kept:
+     * the last one has what the job has used in all.
      */
     static final int MOST_LINES = 1100;
 

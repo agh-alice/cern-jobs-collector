@@ -101,10 +101,16 @@ give it its name, which is the one MonALISA's pages and `job_counts.site` use:
 ### The course of CPU, memory and disk
 
 The job's agent at CERN writes into the trace what the job uses, when it starts to watch the job, every 10 minutes, at
-changes of state and at the end. `trace_usage` keeps that, one row a job, with a list for each quantity: `run_seconds`
-(since the job's start on its machine), `cpu_percent` (of one core), `cpu_seconds`, `memory_percent` (of the machine),
-`rss_mb` (the PSS), `virtual_mb` (PSS and swap PSS, not the address space), `disk_mb`
-([decision 11](../decisions/0011-the-course-of-cpu-memory-and-disk.md)). One line of the trace is one place in every list:
+changes of state and at the end. `trace_usage` keeps that, one row a job, with a list for each quantity: `run_seconds`,
+`cpu_percent`, `cpu_seconds`, `memory_percent` (of the machine), `rss_mb` (the PSS), `virtual_mb` (PSS and swap PSS, not
+the address space), `disk_mb` ([decision 11](../decisions/0011-the-course-of-cpu-memory-and-disk.md)).
+
+- **`run_seconds` is core-seconds, not the time of a clock:** the time since the job's start times the number of its
+  cores. So is `trace.wallTime`. Divided by `trace.requestedCPUs` it is seconds since the start.
+- **`cpu_percent` is the average since the start,** of the job's own cores: `cpu_seconds` in percent of `run_seconds`.
+  Between two lines it was the difference of `cpu_seconds` by that of `run_seconds`.
+
+One line of the trace is one place in every list:
 
 ```sql
 SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS l (run_seconds, cpu_percent, rss_mb) WHERE job_id = ...;
