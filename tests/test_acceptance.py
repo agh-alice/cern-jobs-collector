@@ -85,9 +85,17 @@ class Stream(threading.Thread):
         self.program.wait_up(landing)
         self.due = collections.deque(sorted(change for j in jobs for change in changes(j)))
         self.last_report: dict[int, float] = {}
+        self.stopped = False
+
+    def stop(self) -> None:
+        """Tells nothing more, and ends the program, which has had to write job_info without a failure all the while."""
+        self.stopped = True
+        self.join()
+        assert self.program.metrics()["job_info_writes_failed_total"] == 0, self.program.log.read_text()
+        self.program.kill()
 
     def run(self):
-        while self.due:
+        while self.due and not self.stopped:
             now = time.time()
             batch = []
             while self.due and self.due[0][0] <= now:
@@ -178,9 +186,6 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     at(195, "measured")
     cpu = (two.cpu_seconds() - cpu) / 40
 
-    if recorded_by == "stream":
-        assert collector.program.metrics()["job_info_writes_failed_total"] == 0, collector.program.log.read_text()
-        collector.program.kill()
     fine = [j for j in jobs if j.trouble not in world.HOPELESS and j.trouble != "again"]
     last = max(j.reports(REPORT_EVERY)[-1] for j in jobs)
     at(last - begin + ALLOWED + 10, "the end")
@@ -192,6 +197,8 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     ours = rig.rows(landing)
     time.sleep(1)
     requests = stub.requests()
+    if recorded_by == "stream":
+        collector.stop()
 
     # --- the measurements, before anything can fail
     recorded = [j for j in fine if j.id in ours["job_info"]]
@@ -230,7 +237,7 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
         for job in collectors[table].keys() & {j.id for j in recorded}:
             theirs = collectors[table][job]
             if table == "job_info":  # the site is of the job's last run, from its trace
-                theirs = rig.but_for_the_site(ours, collectors, job)
+                theirs = rig.but_for_the_site(ours, collectors, job, "Made-Up" if recorded_by == "mlclient" else None)
             if table == "trace" and job in ours[table]:
                 theirs = rig.but_for_what_we_read(ours[table][job], theirs)  # two columns differ on purpose
             if ours[table].get(job) != theirs:

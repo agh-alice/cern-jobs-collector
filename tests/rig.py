@@ -277,12 +277,13 @@ def but_for_what_we_read(ours: tuple, theirs: tuple) -> tuple:
     return (*theirs[:6], ours[6], *theirs[7:9], ours[9], *theirs[10:])
 
 
-def but_for_the_site(ours: dict[str, dict[int, tuple]], theirs: dict[str, dict[int, tuple]], job: int) -> tuple:
+def but_for_the_site(ours: dict[str, dict[int, tuple]], theirs: dict[str, dict[int, tuple]], job: int, before: str | None = "Made-Up") -> tuple:
     """The collector's row of job_info, as `rows` gives it, with our site. That differs on purpose: ours is of the job's last
-    run, as its trace names it (src/Rows.java); the test gave the collector's row its site."""
+    run, as its trace names it (src/Rows.java); the test gave the collector's row its site. Where our trace names none, ours
+    keeps what was there `before` the fetcher: what whoever recorded the job put into it."""
     traced = ours["trace"].get(job)
     named = traced[15] if traced else None
-    site = named.rsplit("::", 1)[-1] if named else "Made-Up"
+    site = named.rsplit("::", 1)[-1] if named else before
     return (*theirs["job_info"][job][:4], site)
 
 
