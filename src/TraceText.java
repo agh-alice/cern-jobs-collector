@@ -36,6 +36,12 @@ final class TraceText {
     private static final int NEAR = LIMIT / 32;
     /** Where a message begins: its time and its tag, as Mask reads them. */
     private static final Pattern MESSAGE = Pattern.compile("[ \\t]*\\d{9,11} \\[[^\\]\\n]{0,12}\\]:");
+    /**
+     * The address of a job at an ARC computing element ends in an id of letters and digits that the second net takes for base64
+     * (on real texts 12 of 19,688, 28 December 2026): it is masked, and the text kept. Here and not in Mask, which stays as it
+     * was proved. An id longer than this leaves a rest that the second net still finds.
+     */
+    private static final Pattern ARC_JOB = Pattern.compile("((?:gsiftp|https?)://[^/\\s]{1,200}/(?:jobs|arex)/)[A-Za-z0-9]{20,200}");
     /** What stands for a text that could not be made or written: an empty one says that nothing was left. */
     static final String NOT_MADE = "text not kept: could not be made";
     /** A text of fewer bytes need not get smaller: the header and the check of zlib alone are 10. */
@@ -220,7 +226,7 @@ final class TraceText {
         boolean masked = false;
         long began = System.nanoTime();
         for (int i = 0; i < parts.length; i++) {
-            String out = Mask.of(parts[i]);
+            String out = ARC_JOB.matcher(Mask.of(parts[i])).replaceAll("$1<masked>");
             masked |= !out.equals(parts[i]);
             parts[i] = out;
         }

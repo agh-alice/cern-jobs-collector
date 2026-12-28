@@ -277,6 +277,27 @@ final class TextUnits {
         check(unpacked(of("").packed).isEmpty(), "an empty one is a text, too");
     }
 
+    /**
+     * The address of a job at an ARC computing element ends in an id of 54 letters and digits, which the search takes for
+     * base64: it is masked, and the text is kept. Made up here, or it would be found in this file.
+     */
+    static void theIdOfAJobAtAnArcComputingElementIsMasked(Path dir) {
+        String id = "Ab3dEf6hIj9kLm2nOp5q".repeat(2) + "Rs8tUv1wXy4zAb";
+        for (String at : new String[] {"gsiftp://arc.example.org:2811/jobs/", "https://arc.example.org:443/arex/", "http://ce1.example.org/jobs/"}) {
+            String text = "1700000000 [trace     ]: before\n1700000001 [trace     ]: SUBMITTEDTOW: " + at + id + "\n1700000002 [trace     ]: after\n";
+            TraceText made = of(text);
+            check(made.masked && made.withheld == null, at, "masked and kept", made.masked, made.withheld);
+            check(unpacked(made.packed).equals(text.replace(id, "<masked>")), at, "otherwise as it was", unpacked(made.packed));
+            // and with more behind it, and in a text that no line of the course or message surrounds
+            check(unpacked(of(at + id + "/out.log ok").packed).equals(at + "<masked>/out.log ok"), at, "more behind it", unpacked(of(at + id + "/out.log ok").packed));
+        }
+        // no id of this shape elsewhere: such an address is left alone, and a long one is withheld as before
+        String other = "1700000000 [trace     ]: gsiftp://se.example.org:2811/data/short/name.root\n";
+        check(unpacked(of(other).packed).equals(other) && !of(other).masked, "left alone", unpacked(of(other).packed));
+        check(of("1700000000 [trace     ]: gsiftp://se.example.org:2811/abcd/" + id + "\n").withheld != null, "elsewhere it is withheld");
+        check(of("1700000000 [trace     ]: gsiftp://arc.example.org:2811/jobs/" + id.repeat(6) + "\n").withheld != null, "and one longer than any");
+    }
+
     /** The mask leaves "password=ab;cdefg": it takes a value to end at the semicolon. The search does not, and withholds the text. */
     static void aTextInWhichTheSearchFindsSomethingIsWithheld(Path dir) {
         String text = "1700000000 [trace     ]: before\n1700000001 [trace     ]: password=ab;cdefg\n";
