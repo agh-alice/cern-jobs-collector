@@ -6,8 +6,8 @@ import java.util.regex.Pattern;
 /**
  * Takes out of the text of a trace what gives access to something, before the text is kept. What was found in real texts (27 and
  * 28 December 2026): the envelopes with which CERN lets a job read or write one file, in one text of 50 to 900, where the
- * command of a failed copy is printed whole. By JAliEn's source some never expire. The other kinds were not found, and are here
- * because a program can print one tomorrow.
+ * command of a failed copy is printed whole. They give access to files, so nothing of them may be kept. The other kinds were
+ * not found, and are here because a program can print one tomorrow.
  *
  * A whole envelope goes by itself, and the names of the files beside it stay. Of one that is not whole, as a message can begin
  * or end in the middle, everything goes from there to the end of the message, or from its beginning to there: a mask that knew

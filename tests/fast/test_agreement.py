@@ -72,8 +72,9 @@ def test_without_mlclient_the_chart_makes_the_same_tables_but_for_a_site_that_ma
 
 
 def test_the_mask_is_the_one_that_was_proved():
-    """On real texts, 27 and 28 December 2026 (docs/decisions/0013). A change of it needs a new proof."""
-    frozen = "e474a52e3c9e2bcd60bc8735a83d30d20dfe9c93f9b442929ac94677c26267e0"
+    """On real texts, 27 and 28 December 2026 (docs/decisions/0013). A change of it needs a new proof. Its comment alone was
+    changed since: compiled with -g:none it is the class that is proved."""
+    frozen = "0865a8e6552d732eae2f498b256fda68b8290c9e397a0572f49b7925acdcefd2"
     assert hashlib.sha256((REPO / "src/Mask.java").read_bytes()).hexdigest() == frozen
 
 

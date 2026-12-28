@@ -12,18 +12,11 @@
 4. **A second net:** what is left is searched for the kinds of secrets that the search beside the mask knows (`src/Secrets.java`). If it finds one, the line `text withheld: KIND` is written instead, and counted.
 5. **Packed** with `java.util.zip.Deflater`, level 9, with a preset dictionary ([zlib](https://zlib.net/manual.html)), and the md5 of the unpacked bytes. The loader reads it with Python's `zlib.decompressobj(zdict=words)`.
 
-**Never at the cost of a row of `trace` or of a course.** A text that cannot be made is written as the line `text not kept: could not be made`; one the database refuses is written empty, and if that is refused too, without a row. A table that is missing, may not be written or refuses even the empty row is left alone for a minute. Courses and texts are tried apart, so that neither loses the other. A text is made in threads of its own, so that no connection to CERN waits for it.
+**Never at the cost of a row of `trace` or of a course.** A text that cannot be made, or that the database refuses, is written as the line `text not kept: could not be made` (an empty text says that nothing was left); if that line is refused too, there is no row. A table that is missing, may not be written or refuses even that line is left alone for a minute. Courses and texts are tried apart, so that neither loses the other. A text is made in threads of its own, so that no connection to CERN waits for it.
 
 ## What gives access
 
-CERN's programs print the whole command of a failed copy, with the access envelopes behind `authz=` (read in JAliEn 4f06bf5). One in 50 to 900 texts has them, in bursts.
-
-| | Encrypted (`BEGIN SEALED CIPHER`, `SEALED ENVELOPE`) | Signed (`...&signature=`) |
-|---|---|---|
-| For | one file: read, write once, or delete | the same |
-| **Valid** | **without an end:** written as `EXPIRES: 0`, and the check asks only `expires != 0` | 24 hours |
-
-So nothing of them may be kept: an envelope goes from its header to its end, and of one that is not whole everything to the end of the message, or from its beginning. A cut of the shortening leaves such pieces, which go the same way. Passwords, tokens, keys and long random texts were not found in real texts and are masked all the same. A destination of MonALISA's library can carry a password, which is masked.
+CERN's programs print the whole command of a failed copy, with the access envelopes behind `authz=`: one in 50 to 900 texts has them, in bursts. **They give access to files, so nothing of them may be kept:** an envelope goes from its header to its end, and of one that is not whole everything to the end of the message, or from its beginning. A cut of the shortening leaves such pieces, which go the same way. The signed part behind `signature=` goes, and the name and place of the file stay. Passwords, tokens, keys and long random texts were not found in real texts and are masked all the same. A destination of MonALISA's library can carry a password, which is masked.
 
 **The proof** of the mask: on made-up envelopes begun and cut off at every place and written in seven ways, 109,000 cases, nothing is left (`tests/java/Cut.java`); on real texts, masked in the fetcher's pod where they are read and only counted, an earlier form of the mask had touched 309 of 40,504 and nothing was left behind it. A form before this one left pieces in 2 of 24,330: hence the rule about envelopes that are not whole, and the second net. The run for this form, on real texts, comes before it goes live.
 
@@ -51,6 +44,8 @@ The fetcher's processors: some 30 ms a text of 7 kB (on made-up ones, a shared m
 ## The dictionary
 
 One, made on purpose by `make trace-text-dictionary`; the fetcher learns nothing by itself, and without one writes no text. It is made of real text behind the mask, so it lies in its table and in the database's backups only, never in this repository. The names of persons, of machines and the numbers of jobs are taken out first. What is left is learnt as zstd's own dictionary builder does it ([COVER](https://github.com/facebook/zstd/blob/dev/lib/dictBuilder/cover.c), after [Liao, Petri, Moffat and Wirth](https://doi.org/10.1145/2872427.2883042)): of each part of the texts the segment whose pieces of 8 bytes are in the most texts, the best at the end, where deflate reaches them with the fewest bits (zlib's manual, `deflateSetDictionary`). Only pieces that stand in at least 5 texts, and in 1 of 200, go in, as [Cloudflare's dictator](https://github.com/vkrasnov/dictator) does with its threshold: a name that the rules do not know stays out unless many texts have it. The whole is searched once more for every kind, those that are no secrets too, and not written if one is in it. A new one gets the next number; none is changed or removed, as the rows name theirs.
+
+**Before it is written** (none can be taken back): the whole is searched once more, and nothing is written if the search finds something, or if an account of a person that the texts name (by a path, or as who inserted a job) stands in it as a word; the later texts, from which the rules have not learnt, count among them. `DRY=1` goes the same way to the end, writes nothing, and says in counts what the first run on real texts has to show.
 
 **When a new one is due.** `packed_mean` says what a later text took packed with it when it was made. `make verify` says so when the texts of a day take a quarter more. No alert.
 
