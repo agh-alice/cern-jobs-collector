@@ -73,7 +73,7 @@ export PATH := $(TOOLS):$(PATH)
 CHECK := build/check/bin
 TEST := build/test/bin
 SCRIPTS := $(wildcard scripts/*.sh tests/*.sh)
-LONG := acceptance or off_switch or backlog
+LONG := acceptance or off_switch or backlog or MadeToHurt or cut_at_every_place
 
 ##@ General
 
@@ -120,7 +120,7 @@ test-collector: $(TEST) $(TOOLS)/promtool ## The new collector's tests against i
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 JDK_IMAGE="$(IMAGE)" tests/run.sh "$(IMAGE)-collector" -v -s -k "test_collector_" $(ARGS)
 
 .PHONY: test-acceptance
-test-acceptance: $(TEST) $(TOOLS)/promtool ## The long ones: a day with all its troubles, a million jobs waiting; 20 minutes
+test-acceptance: $(TEST) $(TOOLS)/promtool ## The long ones: a day with all its troubles, a million jobs waiting, texts made to hurt; 20 minutes
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "$(LONG)" $(ARGS)
 
 .PHONY: lock
