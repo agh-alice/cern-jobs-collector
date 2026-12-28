@@ -52,7 +52,7 @@ Released, see the [tags](https://github.com/agh-alice/cern-jobs-collector/tags),
 
 ```bash
 make check                              # a minute, needs no image: before every commit
-make build && make test test-acceptance # 50 minutes, Linux and Docker
+make build && make test test-troubles test-acceptance # an hour, Linux and Docker
 ```
 
 `make` fetches what it needs into `build/`, in fixed versions with known checksums; you need Python 3.14, and Docker for the image. GitHub runs the same targets for every pull request. The tests start the image's own Java against a stub of CERN's server and a real PostgreSQL, in a network namespace that has nothing but its own 127.0.0.1. Without that they refuse to run.

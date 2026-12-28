@@ -32,10 +32,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [test, test-collector, test-acceptance]
+        target: [test, test-troubles, test-collector, test-acceptance]
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45  # test, the longest of the three, takes about half an hour
+    timeout-minutes: 45  # test-acceptance, the longest, takes about 25 minutes
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

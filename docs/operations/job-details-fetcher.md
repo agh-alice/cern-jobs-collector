@@ -445,7 +445,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 
 ## 8. Changing it
 
-`make build test test-acceptance` runs all tests, in a network namespace without a way out, with the image's own
+`make build test test-troubles test-acceptance` runs all of the fetcher's tests, in a network namespace without a way out, with the image's own
 Java and library, a stub of CERN's server and a real PostgreSQL. **Never point it at a CERN host.** The
 acceptance test (`test_acceptance.py`, about six minutes, once as MLClient reports and once as the new collector does) plays 40 new jobs a second through slow answers,
 errors, broken connections, a restart and a failover, with writes that take 50 ms and all waiting times six times

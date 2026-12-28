@@ -75,6 +75,8 @@ CHECK := build/check/bin
 TEST := build/test/bin
 SCRIPTS := $(wildcard scripts/*.sh tests/*.sh)
 LONG := acceptance or off_switch or backlog or MadeToHurt or cut_at_every_place or AcrossACut or test_text.py
+# The fetcher when things go wrong, and what it says of its own work: a job of CI of their own, as `test` alone took too long
+TROUBLES := test_troubles.py or test_two_fetchers.py or test_allowance.py or test_completeness.py
 
 ##@ General
 
@@ -111,9 +113,13 @@ build: ## Build the image IMAGE, and the collector's own, IMAGE-collector
 	scripts/build.sh
 
 .PHONY: test
-test: $(TEST) $(TOOLS)/promtool ## The fetcher's tests against IMAGE, without any network, all but the long ones; half an hour. Linux only
+test: $(TEST) $(TOOLS)/promtool ## The fetcher's tests against IMAGE, without any network, all but the long ones and the troubles; 20 minutes. Linux only
 	tests/image_starts.sh "$(IMAGE)"
-	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not (test_collector_ or $(LONG))" $(ARGS)
+	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not (test_collector_ or $(LONG) or $(TROUBLES))" $(ARGS)
+
+.PHONY: test-troubles
+test-troubles: $(TEST) $(TOOLS)/promtool ## The fetcher when things go wrong: failures, two at once, the allowance, how complete; 20 minutes
+	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "($(TROUBLES)) and not ($(LONG))" $(ARGS)
 
 .PHONY: test-collector
 test-collector: $(TEST) $(TOOLS)/promtool ## The new collector's tests against its own image, IMAGE-collector; IMAGE compiles them
