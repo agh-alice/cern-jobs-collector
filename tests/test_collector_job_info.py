@@ -342,7 +342,8 @@ def test_collector_job_info_is_not_blamed_for_a_statement_that_is_cancelled(imag
     collector = start(image, switched, tmp_path)
     switched.execute("CREATE FUNCTION cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE query_canceled; END $$")
     switched.execute("CREATE TRIGGER cancel BEFORE INSERT ON job_info FOR EACH ROW EXECUTE FUNCTION cancel()")
-    changes = life(1, *RAN)
+    # from STARTED on, each with a row of job_info: one of the earlier ones, written by itself, would be in no one's way
+    changes = life(1, *RAN[2:])
     collector.tell(changes)
     rig.wait_for(lambda: collector.metrics()["writes_failed_total"] >= 2, 20)
     assert collector.metrics()["job_info_writes_failed_total"] == 0 and collector_rig.rows(switched) == set()
