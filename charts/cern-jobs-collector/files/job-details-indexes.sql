@@ -93,6 +93,7 @@ BEGIN
   FOR one IN SELECT known.name, known.says FROM (VALUES
     ('requestedttl', 'The time to live, in seconds, that the job asked for, in its last run. -1: not known here; the job''s description has it'),
     ('masterjobid', 'The job that this one is a part of. -1: not known here; the job''s description has it'),
+    ('finaltimestamp', 'When the job reached a final state, in milliseconds since 1970. Where its status says that it has ended and its trace says no end, as of a killed job: the time of the trace''s last line. Such a row, and no other, has savingTimestamp <= 0 OR lastStatusChangeTimestamp < finalTimestamp'),
     ('walltime', 'Core-seconds, not elapsed time'),
     ('maxrss', 'Bytes: the greatest memory (PSS) in the lines of the course in the trace. A line comes every 10 minutes, and the peak between two lines can be higher: trace_usage.rss_max_mb'),
     ('maxvirt', 'Bytes: the greatest memory with what is swapped out (PSS and swap PSS) in the lines of the course in the trace. A line comes every 10 minutes, and the peak between two lines can be higher: trace_usage.virtual_max_mb')

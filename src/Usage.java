@@ -1,6 +1,9 @@
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,6 +31,9 @@ import java.util.stream.Stream;
  * one of the three greatest is not such a number, the line counts all the same, and the greater of the value before it and
  * the line's own stands for it. One space divides two fields, so a field that CERN leaves empty keeps its place. No list that
  * is written here and no value of a list is ever null.
+ *
+ * Where these lists are written, trace_text leaves out the lines that they and the first of them give back (given, TraceText):
+ * one rule says which lines the two tables take.
  */
 final class Usage {
     /** Told what becomes of the courses, for Metrics. */
@@ -52,24 +58,31 @@ final class Usage {
     private static final String DECIMAL = "(\\d{1,12}(?:\\.\\d{1,6})?)"; // neither too large nor too small for a real
     private static final Pattern A_WHOLE = Pattern.compile(WHOLE);
     private static final Pattern A_DECIMAL = Pattern.compile(DECIMAL);
-    private static final String ANY = " [^ \\n]*";
-    private static final String AS_IT_IS = " ([^ \\n]*)"; // any text, kept
     /**
-     * The groups: when, then RUNTIME, CPUUSAGE, MEMUSAGE, CPUTIME, RMEM, VMEM, RMEMMAX, VMEMMAX, DISK, DISKMAX. As in Rows:
-     * only \n ends a line.
+     * A field that may hold any text, and blanks around a line: bounded, as a line is kept whole for trace_text (given), and
+     * CERN writes some 10 characters.
      */
-    private static final Pattern LINE = Pattern.compile("(?md)^[ \\t]*(\\d{1,12}) \\[proc[ \\t]*\\]: [^ \\n]* " // FRUNTIME
+    private static final String TEXT = "([^ \\n]{0,64})";
+    /**
+     * The groups: when, then FRUNTIME, RUNTIME, CPUUSAGE, MEMUSAGE, CPUTIME, RMEM, VMEM, then NOCPUS, CPUFAMILY and CPUMHZ as
+     * one, then RESOURCEUSAGE, RMEMMAX, VMEMMAX, DISK, DISKMAX. As in Rows: only \n ends a line.
+     */
+    private static final Pattern LINE = Pattern.compile("(?md)^[ \\t]{0,64}(\\d{1,12}) \\[proc[ \\t]{0,64}\\]: " + TEXT + " "
             + WHOLE + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL + " " + DECIMAL
-            + ANY + ANY + ANY + ANY // NOCPUS, CPUFAMILY, CPUMHZ, RESOURCEUSAGE
-            + AS_IT_IS + AS_IT_IS // RMEMMAX, VMEMMAX
-            + " " + WHOLE + " ([^ \\n]+)[ \\t\\r]*$"); // DISK, DISKMAX
+            + "((?: [^ \\n]{0,64}){3}) " + TEXT // NOCPUS, CPUFAMILY, CPUMHZ, which a run has one of; RESOURCEUSAGE
+            + " " + TEXT + " " + TEXT // RMEMMAX, VMEMMAX
+            + " " + WHOLE + " ([^ \\n]{1,64})[ \\t\\r]{0,64}$"); // DISK, DISKMAX
     /**
      * For each column of trace_usage after job_id and run_seconds the group of LINE: core_seconds, cpu_percent, cpu_seconds,
      * memory_percent, rss_mb, virtual_mb, disk_mb. The first and the last are whole numbers.
      */
-    private static final int[] GROUP = {2, 3, 5, 4, 6, 7, 10};
+    private static final int[] GROUP = {3, 4, 6, 5, 7, 8, 13};
     /** Then rss_max_mb, virtual_max_mb and disk_max_mb: the groups with the greatest so far of the last three of those. */
-    private static final int[] GREATEST = {8, 9, 11};
+    private static final int[] GREATEST = {11, 12, 14};
+    private static final int FRUNTIME = 2;
+    private static final int CPUTIME = 6;
+    private static final int MACHINE = 9;
+    private static final int RESOURCEUSAGE = 10;
     private static final int OF = GROUP.length - GREATEST.length; // the first column that one of them is the greatest of
     static final int COLUMNS = 1 + GROUP.length + GREATEST.length;
 
@@ -86,11 +99,21 @@ final class Usage {
     private static final class Line {
         static final Comparator<Line> IN_TIME = Comparator.<Line>comparingLong(line -> line.at).thenComparingInt(Line::coreSeconds);
         final long at; // when the central services got it, in seconds
+        final String text; // the line, as it stands in the trace
+        final String clock; // FRUNTIME
+        final double cpuSeconds; // CPUTIME as the line says it
+        final String machine; // NOCPUS, CPUFAMILY and CPUMHZ
+        final String cost; // RESOURCEUSAGE
         final Number[] values = new Number[GROUP.length];
         final Number[] greatest = new Number[GREATEST.length]; // as the line says it; null where that is no number
 
         Line(long at, Matcher m) {
             this.at = at;
+            text = m.group();
+            clock = m.group(FRUNTIME);
+            cpuSeconds = Double.parseDouble(m.group(CPUTIME));
+            machine = m.group(MACHINE);
+            cost = m.group(RESOURCEUSAGE);
             for (int column = 0; column < GROUP.length; column++) values[column] = number(column, m.group(GROUP[column]));
             for (int i = 0; i < GREATEST.length; i++) {
                 String text = m.group(GREATEST[i]).strip(); // the last of them can end in \r
@@ -110,17 +133,52 @@ final class Usage {
         int coreSeconds() {
             return values[0].intValue();
         }
+
+        /**
+         * Whether the lists give this line back, with the run's first line: its greatest so far are numbers, its machine is that
+         * line's, it is no earlier than the start, so that run_seconds still has its time, and the two fields that no list has
+         * say what CERN's agent makes them of: FRUNTIME the RUNTIME as hours, RESOURCEUSAGE the CPU time by the processor's
+         * speed (JobAgent.checkProcessResources).
+         */
+        boolean givenBack(Line first, long started) {
+            return at >= started && machine.equals(first.machine) && Arrays.stream(greatest).allMatch(Objects::nonNull)
+                    && clock.equals(hours(coreSeconds())) && costAsMade();
+        }
+
+        private boolean costAsMade() {
+            String speed = machine.substring(machine.lastIndexOf(' ') + 1);
+            if (!A_DECIMAL.matcher(speed).matches() || !A_DECIMAL.matcher(cost).matches()) return false;
+            return Math.abs(cpuSeconds * Double.parseDouble(speed) / 1000 - Double.parseDouble(cost)) <= 0.02 + 1e-9;
+        }
+
+        private static String hours(int seconds) {
+            return String.format(Locale.ROOT, "%02d:%02d:%02d", seconds / 3600, seconds % 3600 / 60, seconds % 60);
+        }
     }
 
     /** Of a trace without a line of its last run: a row all the same, with empty lists. */
     static final Usage NONE = new Usage(List.of(), 0);
 
     final int lines;
+    /** The lines of the run that trace_text leaves out, each as it stands in the trace: never the first one. */
+    final List<String> given;
     /** A PostgreSQL array as text for each column of trace_usage after job_id, in their order, each with `lines` values. */
     final String[] lists = new String[COLUMNS];
 
+    /** The same lists without the lines: an answer that waits for the database holds no text of the trace. */
+    private Usage(Usage of) {
+        lines = of.lines;
+        given = List.of();
+        System.arraycopy(of.lists, 0, lists, 0, lists.length);
+    }
+
+    Usage withoutText() {
+        return new Usage(this);
+    }
+
     private Usage(List<Line> course, long started) {
         lines = course.size();
+        given = course.stream().skip(1).filter(line -> line.givenBack(course.get(0), started)).map(line -> line.text).collect(Collectors.toList());
         // never negative: the first line can come before the change to STARTED is noted
         lists[0] = array(course.stream().map(line -> Math.min(Integer.MAX_VALUE, Math.max(0, line.at - started))));
         for (int column = 0; column < GROUP.length; column++) {

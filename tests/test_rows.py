@@ -36,7 +36,10 @@ def test_rows_are_what_the_collector_writes(image, key, server, landing, tmp_pat
         return landing.rows("SELECT count(*) FROM job_info WHERE jdl_set AND trace_set AND status IS NOT NULL")[0][0] >= len(fine)
 
     rig.wait_for(all_there, 60)
-    hopeless = [sum(j.trouble in t for j in jobs) for t in ({"no jdl", "bad jdl", "hangup"}, {"no end", "hangup"})]
+    hopeless = [sum(j.trouble in t for j in jobs) for t in ({"no jdl", "bad jdl", "hangup"}, {"hangup"})]
+    # their status is a final one and their trace says no end: at the fifth try we take it as it is, the collector never
+    unended = sorted(j.id for j in jobs if j.trouble == "no end")
+    rig.wait_for(lambda: landing.rows("SELECT count(*) FROM trace WHERE job_id = ANY(%s)", (unended,)) == [(len(unended),)], 30)
     rig.wait_for(lambda: [fetcher.metrics()[f'job_details_jobs_given_up{{kind="{k}"}}'] for k in ("jdl", "trace")] == hopeless, 30)
     check_metrics(fetcher.page("metrics"))
     asked_so_far = len(stub.requests())
@@ -50,9 +53,13 @@ def test_rows_are_what_the_collector_writes(image, key, server, landing, tmp_pat
     # and it asks for one status at a time, in a way that has an answer here.
     skip = {j.id for j in jobs if j.trouble in ("hangup", "garbage")}
     made = {j.id: j for j in jobs}
+    assert unended and not collectors["trace"].keys() & set(unended) and all(ours["job_info"][i][1] for i in unended), "trace_set"
+    told = landing.rows("SELECT job_id FROM trace WHERE savingTimestamp <= 0 OR lastStatusChangeTimestamp < finalTimestamp ORDER BY job_id")
+    assert [i for (i,) in told] == unended, "and no other row fits"
+    skip_rows = {"job_info": set(unended), "trace": set(unended)}
     for table in ours:
-        a = {i: r for i, r in ours[table].items() if i not in skip}
-        b = {i: r for i, r in collectors[table].items() if i not in skip}
+        a = {i: r for i, r in ours[table].items() if i not in skip | skip_rows.get(table, set())}
+        b = {i: r for i, r in collectors[table].items() if i not in skip | skip_rows.get(table, set())}
         assert a.keys() == b.keys(), table
         if table == "job_info":  # the site is of the job's last run, by the element that its trace names
             b = {i: rig.but_for_the_site(ours, collectors, i) for i in a}

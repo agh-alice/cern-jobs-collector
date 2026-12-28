@@ -102,7 +102,8 @@ def test_of_a_job_that_runs_one_of_them_alone_is_no_reason_to_write_its_row(imag
     stub = rig.Stub(image, key, [running], tmp_path)
     record(landing, running)
     fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 120, 8, FAST)
-    rig.wait_for(lambda: kept(landing)[running.id][0] == "RUNNING", 60)
+    # its JDL is asked for, too, and the note of that is a write of the row: only after it
+    rig.wait_for(lambda: kept(landing)[running.id][0] == "RUNNING" and landing.rows("SELECT jdl_set FROM job_info") == [(True,)], 60)
     first = versions(landing)
     stub.tell("job " + dataclasses.replace(running, queued=(0, -1, 5, 2.0)).line())
     time.sleep(0.3)  # the stub reads it in a thread of its own

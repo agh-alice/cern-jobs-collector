@@ -47,6 +47,7 @@ final class Work {
         volatile int vain; // questions about what is next without a useful answer; those in parts left out
         volatile int tries; // those of them that count, see inVain
         volatile int goesOn;
+        volatile boolean ended; // its status, read after its last report, is a final one
         long usefulThen;
 
         Job(long id, Missing missing, boolean backlog, long since, long due, int seconds) {
@@ -67,6 +68,15 @@ final class Work {
 
         boolean givenUp() {
             return over && tries >= TRIES;
+        }
+
+        /**
+         * Whether a trace of it without an end is to be taken as it is (Rows): the job has ended by its status, and four tries
+         * that count have failed, so that the next is the last that can give it up. That one comes an hour and more after the
+         * first, in which an end that is only late has had its time.
+         */
+        boolean takenAsItIs() {
+            return ended && tries >= TRIES - 1;
         }
     }
 
@@ -176,7 +186,7 @@ final class Work {
     }
 
     /** A look at the database, begun at `began`, names this job, which has been waiting for so many seconds. */
-    void found(Missing missing, long began, long id, int seconds) {
+    void found(Missing missing, long began, long id, int seconds, boolean ended) {
         Job job = missing.jobs.get(id);
         long waited = Math.min(seconds, 5 * 86_400) * 1_000_000_000L; // no look goes further back
         long since = began - waited;
@@ -190,6 +200,7 @@ final class Work {
             job = new Job(id, missing, backlog, since, missing.onlyChecks() ? since + Time.nanos(3600) : began, seconds);
             missing.jobs.put(id, job);
         }
+        if (ended) job.ended = true; // what the database says; an answer about its status says more (status)
         job.seen = began;
     }
 
@@ -302,6 +313,7 @@ final class Work {
      * the wait holds until then, however late that look comes.
      */
     synchronized void status(Job job, boolean ended, boolean done) {
+        job.ended = ended;
         if (ended && job.wantsTrace) {
             traceNext(job);
         } else if (done) {

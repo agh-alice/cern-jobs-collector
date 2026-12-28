@@ -12,6 +12,8 @@ A job can be started again under the same number. So one that reports after its 
 
 A trace also says how the job's use of CPU, memory and disk went, a line every 10 minutes. The fetcher writes those of the last run into `trace_usage`, in the statement that writes the row of `trace`: every write of one writes the other ([decision 11](decisions/0011-the-course-of-cpu-memory-and-disk.md)).
 
+CERN deletes a trace after 5 days. The fetcher keeps its text in `trace_text`, in the same statement: masked of what gives access to something, without what `trace_usage` gives back, and packed with a dictionary that somebody has made of such texts ([decision 13](decisions/0013-the-text-of-the-traces.md)).
+
 ## The new collector
 
 It takes the old collector's place ([decision 4](decisions/0004-replace-the-inherited-collector.md)). It is on trial beside it since 2026-12-25; `collector.enabled` is off unless someone turns it on, and nothing loads its table further yet. With `JOB_INFO=on` it also writes `job_info`, so that the old one can go ([decision 10](decisions/0010-the-new-collector-writes-job-info.md)).
@@ -74,6 +76,8 @@ flowchart LR
 | `mon_jdls` | the description of a job, as text. A job can have several; the highest `seq` is the last | fetcher |
 | `trace` | what a job used: times (**milliseconds**), CPU, memory, host | fetcher |
 | `trace_usage` | how that went in the job's last run: a list each of the seconds, the core seconds, CPU, CPU time, memory and disk, and of the greatest memory and disk so far, one value for each line of the trace, none where it has no line. Its columns and units are documented in the database | fetcher, unless `fetcher.usage` is off |
+| `trace_text` | the text of a job's trace, masked, without what `trace_usage` gives back, packed: `job_id`, `dictionary`, `packed`, `md5` of the unpacked bytes. Its columns are documented in the database | fetcher, once there is a dictionary, unless `fetcher.text` is off |
+| `trace_text_dictionary` | a dictionary of zlib: `dictionary`, `words`, `made_at`, `packed_mean`. Never changed or removed | a person, with `make trace-text-dictionary` |
 | `job_status_changes` | one change of a job's status: `job_id`, `status`, `status_time`, `host`, `written_at`, `seq`. One partition a day | new collector |
 | `site_names` | the site of one computing element, as MonALISA names it: what the fetcher makes `job_info.site` of ([decision 10](decisions/0010-the-new-collector-writes-job-info.md)) | the fetcher's first step; a person, for a new element |
 | `job_counts` | CERN's counts of jobs at one time and site, or of all jobs: `at`, `site`, running, waiting, ..., and how many entered each state. Never deleted. Its columns are documented in the database | new collector |

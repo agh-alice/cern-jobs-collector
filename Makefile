@@ -56,12 +56,16 @@ KEY :=
 PASSPHRASE_FILE :=
 SINCE :=
 UNTIL :=
+JOB :=
+TEXTS :=
+MINUTES :=
+DRY :=
 RESOLUTION :=
 SITE :=
 # yes, if the cluster was named on the command line and not only inherited from the environment
 CLUSTER_GIVEN := $(if $(or $(and $(filter command,$(origin KUBECONFIG)),$(KUBECONFIG)),$(and $(filter command,$(origin CONTEXT)),$(CONTEXT))),yes)
 export KUBECONFIG CONTEXT CLUSTER_GIVEN NAMESPACE RELEASE MLCLIENT COLLECTOR FETCHER DB_POD DB_NAMESPACE DB_CONTAINER DB_NAME DB_TIMEOUT
-export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE SINCE UNTIL RESOLUTION SITE
+export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE SINCE UNTIL RESOLUTION SITE JOB TEXTS MINUTES DRY
 
 CHART := charts/cern-jobs-collector
 CHART_VERSION = $(shell sed -n 's/^version: //p' $(CHART)/Chart.yaml)
@@ -70,7 +74,9 @@ export PATH := $(TOOLS):$(PATH)
 CHECK := build/check/bin
 TEST := build/test/bin
 SCRIPTS := $(wildcard scripts/*.sh tests/*.sh)
-LONG := acceptance or off_switch or backlog
+LONG := acceptance or off_switch or backlog or MadeToHurt or cut_at_every_place or AcrossACut or test_text.py
+# The fetcher when things go wrong, and what it says of its own work: a job of CI of their own, as `test` alone took too long
+TROUBLES := test_troubles.py or test_two_fetchers.py or test_allowance.py or test_completeness.py
 
 ##@ General
 
@@ -107,9 +113,13 @@ build: ## Build the image IMAGE, and the collector's own, IMAGE-collector
 	scripts/build.sh
 
 .PHONY: test
-test: $(TEST) $(TOOLS)/promtool ## The fetcher's tests against IMAGE, without any network, all but the long ones; half an hour. Linux only
+test: $(TEST) $(TOOLS)/promtool ## The fetcher's tests against IMAGE, without any network, all but the long ones and the troubles; 20 minutes. Linux only
 	tests/image_starts.sh "$(IMAGE)"
-	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not (test_collector_ or $(LONG))" $(ARGS)
+	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "not (test_collector_ or $(LONG) or $(TROUBLES))" $(ARGS)
+
+.PHONY: test-troubles
+test-troubles: $(TEST) $(TOOLS)/promtool ## The fetcher when things go wrong: failures, two at once, the allowance, how complete; 20 minutes
+	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "($(TROUBLES)) and not ($(LONG))" $(ARGS)
 
 .PHONY: test-collector
 test-collector: $(TEST) $(TOOLS)/promtool ## The new collector's tests against its own image, IMAGE-collector; IMAGE compiles them
@@ -117,7 +127,7 @@ test-collector: $(TEST) $(TOOLS)/promtool ## The new collector's tests against i
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 JDK_IMAGE="$(IMAGE)" tests/run.sh "$(IMAGE)-collector" -v -s -k "test_collector_" $(ARGS)
 
 .PHONY: test-acceptance
-test-acceptance: $(TEST) $(TOOLS)/promtool ## The long ones: a day with all its troubles, a million jobs waiting; 20 minutes
+test-acceptance: $(TEST) $(TOOLS)/promtool ## The long ones: a day with all its troubles, a million jobs waiting, the texts of the traces; 25 minutes
 	PATH="$(CURDIR)/$(TEST):$$PATH" REQUIRE_PROMTOOL=1 tests/run.sh "$(IMAGE)" -v -s -k "$(LONG)" $(ARGS)
 
 .PHONY: lock
@@ -191,6 +201,10 @@ traces-out-of-date: ## The numbers of the jobs whose trace may be of an earlier 
 counts: ## CERN's counts of jobs by site as CSV: SINCE=, UNTIL=, RESOLUTION=2m, 1h or 1d, SITE= ('*' for all)
 	@scripts/counts.sh
 
+.PHONY: trace-text
+trace-text: ## The text of JOB='s trace as trace_text has it, unpacked
+	@scripts/trace-text.sh
+
 .PHONY: logs
 logs: ## The log of PART=mlclient, collector or fetcher; TAIL=50, FOLLOW=yes
 	@scripts/logs.sh
@@ -224,6 +238,10 @@ mlclient-restart: ## Restart MLClient: after a new certificate or password
 .PHONY: collector-restart
 collector-restart: ## Restart the new collector, one pod after the other: after a new password
 	@scripts/restart.sh collector
+
+.PHONY: trace-text-dictionary
+trace-text-dictionary: ## A new dictionary for trace_text, made of the texts the fetcher reads now: TEXTS=2000, MINUTES=30, DRY=1
+	@scripts/trace-text-dictionary.sh
 
 .PHONY: certificate-renew
 certificate-renew: ## Put CERTIFICATE=, KEY= and PASSPHRASE_FILE= (all files) into SECRET=, if they belong together

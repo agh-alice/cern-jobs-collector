@@ -41,6 +41,7 @@ It can have 43 connections to the database at once (10 as a rule), and changes a
 - **`JOB_INFO` on needs the fetcher**, whose pod prepares the table: its init container makes the tables where MLClient never was, and `site_names`, and lets `site` be NULL. The collector's own pods do not wait for any of that: a collector must start and write its changes whatever `job_info` is.
 - **The fetcher's pod has a container `ask`** that does nothing but have `psql` and the login: from it `make status`, `verify` and the others ask the database, with MLClient or without.
 - **`fetcher.usage`, on by default,** keeps the course of each job's CPU, memory and disk in `trace_usage` ([decision 11](decisions/0011-the-course-of-cpu-memory-and-disk.md)). The table is made at the fetcher's start whether it is on or off.
+- **`fetcher.text`, on by default,** keeps the text of each job's trace in `trace_text`, masked and packed ([decision 13](decisions/0013-the-text-of-the-traces.md)). The tables are made at the fetcher's start whether it is on or off, and stay empty until somebody makes a dictionary.
 - **Without MLClient the fetcher gets `RUNNING_ASK_SECONDS=3600`**, and leaves a job that is seen to run alone for an hour: the new collector tells its end.
 
 ## The images

@@ -59,20 +59,38 @@ final class Rows {
         "disk_max_mb integer[]"}; // as Usage and files/job-tables.sql have them
     private static final String USAGE_COLUMNS = Arrays.stream(USAGE_LISTS).map(c -> c.split(" ")[0]).collect(Collectors.joining(", "));
     /**
-     * TRACES, and in the same statement, for the rows of trace that it writes and for no others, their rows of trace_usage
-     * (Usage): with empty lists where the trace has no line of a course. Nothing is ever deleted there: whoever loads it
-     * further goes by what was written. After the parameters of TRACES: the jobs with a row, then for each list of trace_usage
-     * the text of each job's array, as one array of texts: unnest would take arrays of different lengths apart (PostgreSQL,
-     * functions-array). Returns how many rows of trace and of trace_usage it has written, and the lines in the latter.
+     * For the rows of trace that a statement writes and for no others, their rows of trace_usage (Usage): with empty lists where
+     * the trace has no line of a course. Nothing is ever deleted there: whoever loads it further goes by what was written. The
+     * parameters: the jobs with a row, then for each list the text of each job's array, as one array of texts: unnest would take
+     * arrays of different lengths apart (PostgreSQL, functions-array).
      */
-    static final String TRACES_AND_USAGE = FLAGGED + ", written AS (" + TRACE_ROWS + " RETURNING t.job_id), "
-            + "kept AS (INSERT INTO trace_usage (job_id, " + USAGE_COLUMNS + ") SELECT job_id, "
+    private static final String KEPT = "kept AS (INSERT INTO trace_usage (job_id, " + USAGE_COLUMNS + ") SELECT job_id, "
             + Arrays.stream(USAGE_LISTS).map(c -> c.replace(" ", "::")).collect(Collectors.joining(", "))
             + " FROM unnest(?::bigint[]" + ", ?::text[]".repeat(USAGE_LISTS.length) + ") v (job_id, " + USAGE_COLUMNS + ") "
             + "JOIN written USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
             + Arrays.stream(USAGE_COLUMNS.split(", ")).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
-            + " RETURNING cardinality(run_seconds) AS lines) "
-            + "SELECT (SELECT count(*) FROM written), count(*), coalesce(sum(lines), 0) FROM kept";
+            + " RETURNING cardinality(run_seconds) AS lines)";
+    /**
+     * And their rows of trace_text (TraceText), in the same way: a row is replaced as a whole and none is deleted. The
+     * parameters: the jobs with a text, their dictionaries, the packed bytes and their md5.
+     */
+    private static final String TEXTS = "texts AS (INSERT INTO trace_text (job_id, dictionary, packed, md5) SELECT job_id, dictionary::integer, packed, md5 "
+            + "FROM unnest(?::bigint[], ?::text[], ?::bytea[], ?::text[]) v (job_id, dictionary, packed, md5) JOIN written USING (job_id) "
+            + "ON CONFLICT (job_id) DO UPDATE SET dictionary = excluded.dictionary, packed = excluded.packed, md5 = excluded.md5 RETURNING job_id)";
+
+    /**
+     * TRACES, and in the same statement the rows of trace_usage, of trace_text, or of both (KEPT, TEXTS), after its parameters
+     * and theirs in this order. Returns how many rows of trace it has written; with trace_usage, then the rows written there and
+     * the lines in them; with trace_text, then the jobs whose text it has written.
+     */
+    static String traces(boolean usage, boolean text) {
+        if (!usage && !text) return TRACES;
+        return FLAGGED + ", written AS (" + TRACE_ROWS + " RETURNING t.job_id)" + (usage ? ", " + KEPT : "") + (text ? ", " + TEXTS : "")
+                + " SELECT (SELECT count(*) FROM written)"
+                + (usage ? ", (SELECT count(*) FROM kept), (SELECT coalesce(sum(lines), 0) FROM kept)" : "")
+                + (text ? ", (SELECT array_agg(job_id) FROM texts)" : "");
+    }
+
     /**
      * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.
@@ -113,6 +131,9 @@ final class Rows {
             + "Job asks for a TTL of (\\d{1,18}) seconds"
             + "|Job (?:\\d+ )?inserted .*\\[Master ?[Jj]ob is (\\d{1,18})\\])[ \\t\\r]*$");
 
+    /** A message of a trace begins with the time the central services got it. */
+    private static final Pattern MESSAGE = Pattern.compile("(?md)^[ \\t]{0,64}(\\d{1,12}) \\[[^\\]\\n]{0,12}\\]:");
+
     private final Path traces;
 
     /** @param traces a directory of our own, in memory; the pod's command empties it before every start */
@@ -152,8 +173,11 @@ final class Rows {
         }
     }
 
-    /** @return a row of trace; the same null as above */
-    Object[] trace(long job, String text) throws Nothing {
+    /**
+     * @param asItIs whether a trace without an end is taken all the same, ended at its last line (endAtTheLastLine)
+     * @return a row of trace; the same null as above
+     */
+    Object[] trace(long job, String text, boolean asItIs) throws Nothing {
         if (text == null || text.isEmpty()) throw new Nothing("no trace");
         Path file = traces.resolve(job / 10000 + "/" + job + ".log");
         Trace t;
@@ -178,15 +202,37 @@ final class Rows {
             Runtime.getRuntime().halt(1);
             return null;
         }
-        if (t.getFinalTimestamp() <= 0) throw new Nothing("the trace has no end yet");
+        if (t.getFinalTimestamp() <= 0 && !asItIs) throw new Nothing("the trace has no end yet");
         // The collector's INSERT fails on a number like Infinity.
         if (!Float.isFinite(t.getAliEnCpuEfficiency()) || !Float.isFinite(t.getCpuTime())) return null;
         long[] unread = unread(text);
         long master = t.getMasterJobID() < 0 ? unread[1] : t.getMasterJobID();
         long ttl = t.getRequestedTTL() < 0 ? unread[0] : t.getRequestedTTL();
-        return new Object[] {job, number(t.getAliEnCpuEfficiency()), number(t.getCpuTime()), stored(t.getHost()), t.getMaxRSS(), stored(t.getCpuEfficiency()),
+        Object[] row = {job, number(t.getAliEnCpuEfficiency()), number(t.getCpuTime()), stored(t.getHost()), t.getMaxRSS(), stored(t.getCpuEfficiency()),
             t.getFinalTimestamp(), master, t.getPID(), (long) t.getNumCores(), ttl, t.getRunningTimestamp(),
             t.getSavingTimestamp(), t.getStartedTimestamp(), (long) t.getWallTime(), t.getMaxVirt(), stored(t.getSite()), t.getLastStatusChangeTimestamp()};
+        if (t.getFinalTimestamp() <= 0) endAtTheLastLine(row, text);
+        return row;
+    }
+
+    /**
+     * Ends the row of a job that has ended by its status and whose trace does not say so: of a job that CERN kills, as it does
+     * a whole master job at once, the trace can simply stop. Its end is then the time of its last line, none from the future.
+     * Whoever reads the table tells such a row by savingTimestamp <= 0 OR lastStatusChangeTimestamp < finalTimestamp, which no
+     * row with an end of its own fits: the parser gives each of those a time of saving, making one up where the trace has none,
+     * and its end is a change of status. It gives no time of saving where the job never came to save. A job killed as it began
+     * to save can have that change as its last line: then the end is 1 ms later, or the row would not be told.
+     */
+    private static void endAtTheLastLine(Object[] row, String text) throws Nothing {
+        long last = 1000 * Usage.latest(MESSAGE, text);
+        if (last == 0) throw new Nothing("the trace has no end yet, and no line with a time");
+        long changed = (Long) row[row.length - 1], end = Math.max(last, changed);
+        row[6] = (Long) row[12] > 0 && end == changed ? end + 1 : end; // finalTimestamp; savingTimestamp is row[12]
+    }
+
+    /** Of a row of trace: whether its trace had no end, and it was ended at its last line. */
+    static boolean withoutAnEnd(Object[] row) {
+        return (Long) row[12] <= 0 || (Long) row[row.length - 1] < (Long) row[6];
     }
 
     /**

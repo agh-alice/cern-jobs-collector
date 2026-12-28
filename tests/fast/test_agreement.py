@@ -5,6 +5,7 @@ could not load a single real row. tests/collector_schema.sql is what the collect
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -54,6 +55,9 @@ def test_the_chart_adds_the_seq_that_the_tests_run_with():
 def test_without_mlclient_the_chart_makes_the_same_tables_but_for_a_site_that_may_be_null():
     ours, theirs = created_tables(without_comments(TABLES)), created_tables(without_comments(SCHEMA))
     assert ours.pop("site_names") == "trace_site text primary key,site text not null"  # ours, not MLClient's
+    # ours, as agreed with whoever loads them: a change of a name or a type needs a word with them first
+    assert ours.pop("trace_text") == "job_id bigint primary key,dictionary integer not null references trace_text_dictionary,packed bytea not null,md5 text not null"
+    assert ours.pop("trace_text_dictionary") == "dictionary integer primary key,words bytea not null,made_at timestamptz not null,packed_mean real"
     # ours, as agreed with whoever reads it further: a change of a name or a type needs a word with them first
     assert ours.pop("trace_usage") == (
         "job_id bigint primary key,run_seconds integer[] not null,core_seconds integer[] not null,cpu_percent real[] not null,cpu_seconds real[] not null,"
@@ -65,6 +69,19 @@ def test_without_mlclient_the_chart_makes_the_same_tables_but_for_a_site_that_ma
     # the column and the index that MLClient's own step adds
     assert "ALTER TABLE mon_jdls ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY" in TABLES
     assert "CREATE INDEX mon_jdls_job_id_idx ON mon_jdls (job_id)" in TABLES and "CREATE INDEX mon_jdls_job_id_idx ON mon_jdls (job_id)" in COLLECTOR
+
+
+def test_the_mask_is_the_one_that_was_proved():
+    """On real texts, 27 and 28 December 2026 (docs/decisions/0013). A change of it needs a new proof. Its comment alone was
+    changed since: compiled with -g:none it is the class that is proved."""
+    frozen = "0865a8e6552d732eae2f498b256fda68b8290c9e397a0572f49b7925acdcefd2"
+    assert hashlib.sha256((REPO / "src/Mask.java").read_bytes()).hexdigest() == frozen
+
+
+def test_the_limit_of_a_text_is_the_one_that_the_database_tells():
+    shift = int(re.search(r"static final int LIMIT = 1 << (\d+);", (REPO / "src/TraceText.java").read_text())[1])
+    for said in (TABLES, (REPO / "docs/operations/job-details-fetcher.md").read_text(), (REPO / "docs/decisions/0013-the-text-of-the-traces.md").read_text()):
+        assert f"{1 << shift:,} bytes" in said
 
 
 def test_no_computing_element_is_named_twice():

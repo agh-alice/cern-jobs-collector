@@ -16,3 +16,4 @@ Why things are as they are, one page each, in the form of [architecture decision
 | [10](0010-the-new-collector-writes-job-info.md) | The new collector writes job_info | accepted |
 | [11](0011-the-course-of-cpu-memory-and-disk.md) | The course of a job's CPU, memory and disk comes from its trace | accepted |
 | [12](0012-what-cerns-queue-says-of-a-job.md) | What CERN's queue says of a job is kept with its status | accepted |
+| [13](0013-the-text-of-the-traces.md) | The text of each job's trace is kept, masked and packed | accepted, not live yet |

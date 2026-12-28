@@ -13,6 +13,7 @@ tests:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_REQUESTS_PER_SECOND, value: "15"}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MAX_CONNECTIONS, value: "1"}}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: KEEP_USAGE, value: "true"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: KEEP_TEXT, value: "true"}}
   - it: hands the limits to the program
     documentSelector: {path: kind, value: Deployment}
     set: {fetcher.maxRequestsPerSecond: 120, fetcher.maxConnections: 8}
@@ -55,6 +56,10 @@ tests:
     documentSelector: {path: kind, value: Deployment}
     set: {fetcher.usage: false}
     asserts: [{contains: {path: "spec.template.spec.containers[0].env", content: {name: KEEP_USAGE, value: "false"}}}]
+  - it: keeps no text of the traces where that is switched off
+    documentSelector: {path: kind, value: Deployment}
+    set: {fetcher.text: false}
+    asserts: [{contains: {path: "spec.template.spec.containers[0].env", content: {name: KEEP_TEXT, value: "false"}}}]
   - it: asks ever more seldom about a job that goes on while MLClient runs
     documentSelector: {path: kind, value: Deployment}
     asserts: [{notContains: {path: "spec.template.spec.containers[0].env", content: {name: RUNNING_ASK_SECONDS}, any: true}}]

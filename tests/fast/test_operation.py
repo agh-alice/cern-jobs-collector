@@ -46,7 +46,7 @@ class Cluster:
     """What kubectl answers. `labels`: whether the Deployments were installed with the chart."""
 
     def __init__(self, tmp_path: Path, labels=True, mlclient="mlclient", collector="", ready="1", newest="1|12345", change="2", complete="1000|100.0|99.9|99.8|20.0|99.7",
-                 wrong="0", earlier="900|0.04", usage="950|99.4|1.2", usage_table="t", queue="900|100.0|9.5|7.0|0.0|100.0", queue_columns="t", without_end="3", unnamed=(), allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
+                 wrong="0", earlier="900|0.04", usage="950|99.4|1.2", usage_table="t", queue="900|100.0|9.5|7.0|0.0|100.0", queue_columns="t", text="900|99.4|2|1150|1121", text_table="t", without_end="3", unnamed=(), allowed=120.0, trace=300, stopped=False, pods=None, states=None):  # fmt: skip
         self.bin, self.state = tmp_path / "bin", tmp_path / "state"
         self.state.mkdir(exist_ok=True)
         if stopped:
@@ -69,9 +69,12 @@ class Cluster:
             # name|when it is deleted|why it waits|ready|restarts, of the new collector; `states` for the ones that do not just run
             "*'get pods '*deletionTimestamp*": f"printf '%s\\n' {' '.join(shlex.quote(pod + '|' + (states or {}).get(pod, '||true|0')) for pod in pods)}",
             "*'get pods '*": "echo 'a-pod Running 0,0 2026-12-25T00:00:00Z'",
-            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"trace_read_at < last_update"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *"NOT LIKE"*) echo "{without_end}" ;; *site_names*) printf "%s\\n" {" ".join(shlex.quote(line) for line in unnamed)} ;; *pg_attribute*) echo {queue_columns} ;; *resubmissions*) echo "{queue}" ;; *job_status_changes*) echo {change} ;; *to_regclass*) echo {usage_table} ;; *trace_usage*) echo "{usage}" ;; *) echo "{newest}" ;; esac',
+            "*' psql '*": f'sql=$(cat); case "$sql" in *"TO STDOUT"*) echo "at,site,running_jobs" ;; *jdl_set*) echo "{complete}" ;; *startedtimestamp*) echo {wrong} ;; *"trace_read_at < last_update"*) printf "%s\\n" 101 102 ;; *finaltimestamp*) echo "{earlier}" ;; *"NOT LIKE"*) echo "{without_end}" ;; *site_names*) printf "%s\\n" {" ".join(shlex.quote(line) for line in unnamed)} ;; *pg_attribute*) echo {queue_columns} ;; *resubmissions*) echo "{queue}" ;; *job_status_changes*) echo {change} ;; *to_regclass*trace_text*) echo {text_table} ;; *trace_text*) echo "{text}" ;; *to_regclass*) echo {usage_table} ;; *trace_usage*) echo "{usage}" ;; *) echo "{newest}" ;; esac',
             "*' exec pod/'*/metrics": f'all="$*"; pod=${{all##*exec pod/}}; date "+# now %s"; cat "{tmp_path}/page-${{pod%% *}}"',
             "*' curl '*/metrics": f"cat {tmp_path}/page",
+            # the two things done with the texts of the traces, by the fetcher's own program in its pod
+            "*'TextTool read '*": "echo 'a made-up text'",
+            "*'TextTool dictionary '*": "echo done",
             # what the scripts let a pod do, with the directory of the test as its own
             "*' -- sh -c '*": f'while [ "$1" != -- ]; do shift; done; shift; STATE_DIR={self.state} "$@"',
             "*' rollout '*|*' logs '*": "echo done",
@@ -84,11 +87,11 @@ class Cluster:
 
     @property
     def changes(self) -> list[str]:
-        return [c for c in self.kubectl.calls if " rollout " in c or "touch" in c or "rm -f" in c or " patch " in c]
+        return [c for c in self.kubectl.calls if " rollout " in c or "touch" in c or "rm -f" in c or " patch " in c or "TextTool dictionary" in c and not c.endswith(" dry")]
 
 
-READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher"), ("counts",), ("traces-out-of-date",)]
-CHANGING = [("fetcher-stop",), ("fetcher-go",), ("fetcher-restart",), ("mlclient-restart",)]
+READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher"), ("counts",), ("traces-out-of-date",), ("trace-text", "JOB=1")]
+CHANGING = [("fetcher-stop",), ("fetcher-go",), ("fetcher-restart",), ("mlclient-restart",), ("trace-text-dictionary",)]
 
 
 def ids(arguments):
@@ -358,7 +361,7 @@ def test_the_database_is_only_read_and_not_for_ever(tmp_path):
     cluster = Cluster(tmp_path)
     assert cluster.make("verify", *HERE, "DB_TIMEOUT=30s").returncode == 0
     asked = [c for c in cluster.kubectl.calls if "psql" in c]
-    assert len(asked) == 9
+    assert len(asked) == 11
     for call in asked:
         assert call.startswith("--context=ours exec --stdin --namespace=jobs deployment/job-details-fetcher --container=ask -- ")
         assert "statement_timeout=30s" in call and "default_transaction_read_only=on" in call and "TimeZone=UTC" in call
@@ -452,6 +455,60 @@ def test_verify_goes_on_where_there_is_no_table_trace_usage(tmp_path):
     result = cluster.make("verify", *HERE)
     assert result.returncode == 0 and "There is no table trace_usage here" in result.stdout and "Submit times that cannot be" in result.stdout, result.stdout + result.stderr
     assert "Of 950 traces" not in result.stdout
+
+
+def test_verify_says_how_well_the_texts_of_the_traces_pack(tmp_path):
+    result = Cluster(tmp_path, text="900|99.4|2|1150|1121").make("verify", *HERE)
+    said = "Of 900 traces read in the last day, 99.4 % have their text; packed with dictionary 2 one takes 1150 bytes in the mean, 1121 when that was made\n"
+    assert result.returncode == 0 and said in result.stdout, result.stdout + result.stderr
+    # a quarter more: CERN's texts have changed
+    result = Cluster(tmp_path, text="900|99.4|2|1402|1121").make("verify", *HERE)
+    assert result.returncode == 0 and "1121 when that was made: a new dictionary is due" in result.stdout, result.stdout
+    for text in ("900|0.0|2||1121", "0||2||", "900|99.4|2|5000|"):
+        result = Cluster(tmp_path, text=text).make("verify", *HERE)
+        assert result.returncode == 0 and "is due" not in result.stdout and "All is well." in result.stdout, result.stdout + result.stderr
+    result = Cluster(tmp_path, text="900|0.0|||").make("verify", *HERE)
+    assert result.returncode == 0 and "no dictionary yet, so no text is kept: make trace-text-dictionary" in result.stdout, result.stdout
+    result = Cluster(tmp_path, text_table="f").make("verify", *HERE)
+    assert result.returncode == 0 and "trace_text" not in result.stdout, result.stdout
+
+
+def test_the_text_of_a_job_goes_to_standard_output_and_only_it(tmp_path):
+    result = Cluster(tmp_path).make("trace-text", *HERE, "JOB=3500000000")
+    assert result.returncode == 0 and result.stdout == "a made-up text\n", result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("job", ["", "1;reboot", "-1", "x"])
+def test_a_job_is_a_number(tmp_path, job):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("trace-text", *HERE, f"JOB={job}")
+    assert result.returncode == 2 and "JOB= is the number of a job" in result.stderr and cluster.kubectl.calls == []
+
+
+def test_a_dry_run_writes_nothing_and_needs_no_word(tmp_path):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("trace-text-dictionary", *HERE, "DRY=1")
+    assert result.returncode == 0 and "writes nothing" in result.stdout, result.stdout + result.stderr
+    assert [c for c in cluster.kubectl.calls if "TextTool dictionary" in c][-1].endswith(" sh 2000 30 dry") and cluster.changes == []
+    # the cluster on the command line all the same: it runs a program there
+    assert cluster.make("trace-text-dictionary", "NAMESPACE=jobs", "DRY=1", CONTEXT="theirs").returncode == 2
+
+
+@pytest.mark.parametrize("word", ["yes", "true", "0", "1 "])
+def test_a_word_for_a_dry_run_that_is_not_understood_makes_nothing(tmp_path, word):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("trace-text-dictionary", *HERE, "CONFIRM=yes", f"DRY={word}")
+    assert result.returncode == 2 and "DRY= is 1 or nothing" in result.stderr and cluster.kubectl.calls == []
+
+
+def test_a_dictionary_is_made_of_as_many_texts_as_asked(tmp_path):
+    cluster = Cluster(tmp_path)
+    assert cluster.make("trace-text-dictionary", *HERE, "CONFIRM=yes").returncode == 0
+    assert cluster.changes[-1].endswith(" sh 2000 30"), cluster.changes
+    assert cluster.make("trace-text-dictionary", *HERE, "CONFIRM=yes", "TEXTS=3000", "MINUTES=5").returncode == 0
+    assert cluster.changes[-1].endswith(" sh 3000 5"), cluster.changes
+    result = cluster.make("trace-text-dictionary", *HERE, "CONFIRM=yes", "TEXTS=9")
+    assert result.returncode == 2 and "TEXTS=" in result.stderr
 
 
 def test_verify_says_how_often_cerns_queue_fills_what_it_says_of_a_job(tmp_path):

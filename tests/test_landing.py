@@ -161,13 +161,14 @@ def test_the_tables_are_made_where_mlclient_never_was(server):
             columns = COLUMNS.replace("'job_info'", f"'{table}'")
             assert empty.rows(columns) == mlclients.rows(columns), table
         indexes = "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1"
-        assert set(empty.rows(indexes)) == set(mlclients.rows(indexes)) | {("mon_jdls_job_id_idx",), ("site_names_pkey",), ("trace_usage_pkey",)}
+        ours = {("mon_jdls_job_id_idx",), ("site_names_pkey",), ("trace_usage_pkey",), ("trace_text_pkey",), ("trace_text_dictionary_pkey",)}
+        assert set(empty.rows(indexes)) == set(mlclients.rows(indexes)) | ours
         # what each column of trace_usage holds, and in which unit, the database says itself
         described = "SELECT attname FROM pg_attribute WHERE attrelid = 'trace_usage'::regclass AND attnum > 0 AND col_description(attrelid, attnum) IS NULL"
         assert empty.rows(described) == [] and empty.rows("SELECT obj_description('trace_usage'::regclass) LIKE '%%last run%%'") == [(True,)]
         # where the tables are there, the step takes no lock on them
         holder = psycopg2.connect(host="127.0.0.1", port=server.port, dbname=empty.name, user="mon_user")
-        holder.cursor().execute("LOCK TABLE job_info, mon_jdls, trace, trace_usage IN ACCESS EXCLUSIVE MODE")
+        holder.cursor().execute("LOCK TABLE job_info, mon_jdls, trace, trace_usage, trace_text, trace_text_dictionary IN ACCESS EXCLUSIVE MODE")
         began = time.monotonic()
         rig.psql(empty, rig.TABLES)
         assert time.monotonic() - began < 2
@@ -351,7 +352,7 @@ def test_whoever_holds_trace_keeps_no_column_away(server):
         holder.close()
         assert landing.rows(comments) == [(0,)]
         rig.psql(landing, rig.INDEXES)
-        assert landing.rows(comments) == [(5,)]
+        assert landing.rows(comments) == [(6,)]
 
 
 def test_the_collectors_sign_of_life(server, landing):

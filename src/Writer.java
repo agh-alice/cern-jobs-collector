@@ -31,15 +31,17 @@ final class Writer {
         final List<Work.Job> jobs;
         final Object[] row; // of a JDL or a trace; null: only the flag
         final Usage course; // of a trace: what goes into trace_usage; null: there is no row of trace, or that table is not kept
+        final TraceText text; // of a trace: what goes into trace_text; null: there is no row of trace, or no text is kept
         final Map<Long, Job> known; // for a status
 
-        Answer(long lease, Instant sent, Kind kind, List<Work.Job> jobs, Object[] row, Usage course, Map<Long, Job> known) {
+        Answer(long lease, Instant sent, Kind kind, List<Work.Job> jobs, Object[] row, Usage course, TraceText text, Map<Long, Job> known) {
             this.lease = lease;
             this.sent = sent;
             this.kind = kind;
             this.jobs = jobs;
             this.row = row;
             this.course = course;
+            this.text = text;
             this.known = known;
         }
     }
@@ -106,14 +108,18 @@ final class Writer {
         Map<Long, Object[]> rows = new LinkedHashMap<>();
         Map<Long, Instant> sent = new HashMap<>();
         Map<Long, Usage> courses = new HashMap<>();
+        Map<Long, TraceText> texts = new HashMap<>();
         latest(these).forEach((job, a) -> {
             rows.put(job, a.row);
             sent.put(job, a.sent);
             if (a.course != null) courses.put(job, a.course);
+            if (a.text != null) texts.put(job, a.text);
         });
         Set<Long> refused = new HashSet<>(); // of those read again: they keep their old row, and are not asked about any more
-        int written = db.writeDetails(kind, rows, sent, courses, reread ? refused::add : null);
+        int written = db.writeDetails(kind, rows, sent, courses, texts, reread ? refused::add : null);
         if (reread) metrics.readAgain(written, rows.size() - written - refused.size(), refused.size());
+        if (kind == Kind.TRACE) metrics.withoutAnEnd(rows.entrySet().stream()
+                .filter(row -> row.getValue() != null && !refused.contains(row.getKey()) && Rows.withoutAnEnd(row.getValue())).count());
         for (Answer a : these) {
             if (refused.contains(a.jobs.get(0).id)) work.giveUp(a.jobs.get(0));
             else work.written(a.jobs.get(0));

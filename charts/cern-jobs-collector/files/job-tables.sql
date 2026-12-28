@@ -152,6 +152,68 @@ EXCEPTION WHEN lock_not_available OR insufficient_privilege THEN
 END
 $$;
 
+-- Ours: the text of each job's trace, masked and packed with a dictionary (docs/decisions/0013), and the dictionaries. CERN
+-- keeps a trace for 5 days. Made here, empty, so that they are there before the first row, as whoever loads them wants it. The
+-- fetcher writes a row in every statement that writes a row of trace, once there is a dictionary, and deletes none; a
+-- dictionary is made by hand (make trace-text-dictionary), gets the next number, and is never changed or removed. packed is
+-- packed already: PostgreSQL is not to try again. Where these tables cannot be made, or their comments not written, the step
+-- goes on: a text is not worth the fetcher's start. The comments in a block of their own: what fails there takes no table
+-- away again.
+DO $$
+BEGIN
+  IF to_regclass('trace_text_dictionary') IS NULL THEN
+    CREATE TABLE trace_text_dictionary (
+      dictionary integer PRIMARY KEY,
+      words bytea NOT NULL,
+      made_at timestamptz NOT NULL,
+      packed_mean real
+    );
+  END IF;
+  IF to_regclass('trace_text') IS NULL THEN
+    CREATE TABLE trace_text (
+      job_id bigint PRIMARY KEY,
+      dictionary integer NOT NULL REFERENCES trace_text_dictionary,
+      packed bytea NOT NULL,
+      md5 text NOT NULL
+    );
+    ALTER TABLE trace_text ALTER COLUMN packed SET STORAGE EXTERNAL;
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'the tables of the texts of the traces are not made: %', SQLERRM;
+END
+$$;
+
+-- A comment locks its table: written only where it is missing or says something else.
+DO $$
+DECLARE
+  one record;
+BEGIN
+  SET LOCAL lock_timeout = '2s';
+  FOR one IN SELECT known.* FROM (VALUES
+    ('trace_text', NULL, 'The text of a job''s trace, masked of what gives access to something, without the lines that trace_usage gives back where that is written. One row a job, written with every write of its row of trace. An empty text: nothing was left. The line "text not kept: could not be made" or "text withheld: KIND" stands for one that is not kept'),
+    ('trace_text', 'job_id', 'As in trace and job_info'),
+    ('trace_text', 'dictionary', 'The dictionary that packed is packed with: trace_text_dictionary'),
+    ('trace_text', 'packed', 'The text in UTF-8, at most 524,288 bytes (of a longer one the beginning and the end), as zlib with words as its preset dictionary (RFC 1950; Java''s Deflater, Python''s zlib.decompressobj(zdict=words))'),
+    ('trace_text', 'md5', 'Of the unpacked bytes, in hex'),
+    ('trace_text_dictionary', NULL, 'The dictionaries of trace_text, made by hand from masked texts, without the names of persons, machines and jobs. None is changed or removed'),
+    ('trace_text_dictionary', 'dictionary', 'Its number: a new one is one above the last'),
+    ('trace_text_dictionary', 'words', 'The preset dictionary of zlib, the most frequent pieces at its end'),
+    ('trace_text_dictionary', 'made_at', 'When it was made'),
+    ('trace_text_dictionary', 'packed_mean', 'The bytes a text took packed with it in the mean, on the later texts of those it was made from. NULL: not known. More in operation says that CERN''s texts have changed, and a new one is due')
+  ) AS known (relation, name, says)
+  LOOP
+    IF one.name IS NULL AND obj_description(one.relation::regclass) IS DISTINCT FROM one.says THEN
+      EXECUTE format('COMMENT ON TABLE %I IS %L', one.relation, one.says);
+    ELSIF one.name IS NOT NULL AND (SELECT col_description(attrelid, attnum) FROM pg_attribute WHERE attrelid = one.relation::regclass AND attname = one.name)
+        IS DISTINCT FROM one.says THEN
+      EXECUTE format('COMMENT ON COLUMN %I.%I IS %L', one.relation, one.name, one.says);
+    END IF;
+  END LOOP;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'the comments of the tables of the texts are not brought up to date this time: %', SQLERRM;
+END
+$$;
+
 -- Ours: the names MonALISA gives the sites, which job_info.site has, as MLClient writes it, and job_counts.site. A trace
 -- names the computing element that the job ran on, ALICE::FZK::HTC, from which no rule gives the site, FZK_HTC: so the
 -- fetcher looks it up here when it writes a trace, and an element that is not here gives NULL, not a guess.
