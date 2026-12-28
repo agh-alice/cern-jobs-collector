@@ -50,7 +50,7 @@ public class TextPairs {
         int bytes = unit.getBytes(StandardCharsets.UTF_8).length;
         int times = (TraceText.LIMIT - 5) / bytes; // room for the end
         String end = "x".repeat(TraceText.LIMIT - 1 - times * bytes - 4) + "\uD834\uDD1E";
-        cases.add(of("just below 1 MiB", unit.repeat(times) + end, new LinkedHashMap<>(Map.of("unit", unit, "times", times, "end", end)), words));
+        cases.add(of("just below the limit", unit.repeat(times) + end, new LinkedHashMap<>(Map.of("unit", unit, "times", times, "end", end)), words));
         Map<String, Object> all = new LinkedHashMap<>();
         all.put("about", "Made up, not of any real text. words: the preset dictionary of zlib (base64). Of each case: its text, or unit times over with end behind it; "
                 + "the bytes of that in UTF-8, their md5, and packed (base64) as the fetcher makes it. Written by tests/java/TextPairs.java");

@@ -167,17 +167,19 @@ something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)
 |---|---|
 | `job_id` | as in `trace` |
 | `dictionary` | the number in `trace_text_dictionary` of the dictionary that `packed` is packed with |
-| `packed` | the text in UTF-8, at most 1,048,576 bytes, as zlib with that dictionary |
+| `packed` | the text in UTF-8, at most 131,072 bytes, as zlib with that dictionary |
 | `md5` | of the unpacked bytes |
 
 - **What is left out** is only what `trace_usage` gives back: the lines of the course of the last run but its first one.
   Where the course is not written (switched off, or the database refuses it), the text keeps them.
 - **What is masked:** CERN's access envelopes, the parts behind `authz=` and `signature=`, passwords, tokens, keys, long
   random texts. The text is searched once more behind the mask; if something is found there, the line
-  `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it. A text above 1 MiB is
-  shortened in its middle, and says how much is missing.
+  `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it.
+- **A text above 131,072 bytes** keeps its beginning and its end, with a line between them that says how much is missing.
+- **A text that cannot be made** is the line `text not kept: could not be made`, counted in
+  `job_details_text_refused_total`; the log says why.
 - **Every write of a row of `trace` writes its row here,** in the same statement, once there is a dictionary. An empty text:
-  nothing was left, or it could not be kept (`job_details_text_refused_total`). Nothing is deleted: the rows leave by the
+  nothing was left, or the database would not take it (`job_details_text_refused_total`). Nothing is deleted: the rows leave by the
   retention of whoever loads them.
 - **It never costs a row of `trace`, nor a course.** What the database will not take is written as an empty text, or if
   that fails too without a row here. Where the table is missing or may not be written, every trace is written without, and

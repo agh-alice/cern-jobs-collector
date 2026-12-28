@@ -77,6 +77,12 @@ def test_the_mask_is_the_one_that_was_proved():
     assert hashlib.sha256((REPO / "src/Mask.java").read_bytes()).hexdigest() == frozen
 
 
+def test_the_limit_of_a_text_is_the_one_that_the_database_tells():
+    shift = int(re.search(r"static final int LIMIT = 1 << (\d+);", (REPO / "src/TraceText.java").read_text())[1])
+    for said in (TABLES, (REPO / "docs/operations/job-details-fetcher.md").read_text(), (REPO / "docs/decisions/0013-the-text-of-the-traces.md").read_text()):
+        assert f"{1 << shift:,} bytes" in said
+
+
 def test_no_computing_element_is_named_twice():
     """The step adds the names that are not there, and would pass over a second name for one element without a word."""
     pairs = re.findall(r"^  \('([^']*)', '([^']*)'\)[,]?$", TABLES, re.MULTILINE)

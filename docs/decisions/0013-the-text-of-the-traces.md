@@ -6,13 +6,13 @@
 
 **Decision.** `trace_text`, one row a job, written in the statement that writes the row of `trace`, replaced as a whole, never deleted; its dictionaries in `trace_text_dictionary`. In order:
 
-1. **The mask** (`src/Mask.java`) comes first. It is the one that was tried on real texts, frozen: a test holds its checksum, and a change needs a new proof.
-2. **What is left out** is what `trace_usage` gives back: the lines of the course of the last run but its first, one rule with `Usage`. Where the course is not written, the text keeps them.
-3. **At most 1,048,576 bytes of UTF-8**, a longer text shortened in its middle with a line that says how much is missing; no NUL, no half of a surrogate pair.
+1. **At most 131,072 bytes of UTF-8** (128 KiB): many long texts of one error would else fill a partition of the lake. Of a longer text the beginning and the end are kept, about half each, cut where a message begins if one does within 16 KiB, else on a whole character, with a line between them that says how many bytes are left out. This comes before the mask, which takes each end for itself, so it cannot take that line along. No NUL, no half of a surrogate pair.
+2. **The mask** (`src/Mask.java`) comes next. It is the one that was tried on real texts, frozen: a test holds its checksum, and a change needs a new proof.
+3. **What is left out** is what `trace_usage` gives back: the lines of the course of the last run but its first, one rule with `Usage`. Where the course is not written, the text keeps them. The lines go before a text is judged too long.
 4. **A second net:** what is left is searched for the kinds of secrets that the search beside the mask knows (`src/Secrets.java`). If it finds one, the line `text withheld: KIND` is written instead, and counted.
 5. **Packed** with `java.util.zip.Deflater`, level 9, with a preset dictionary ([zlib](https://zlib.net/manual.html)), and the md5 of the unpacked bytes. The loader reads it with Python's `zlib.decompressobj(zdict=words)`.
 
-**Never at the cost of a row of `trace` or of a course.** A text that cannot be made is written empty; one the database refuses is written empty, and if that is refused too, without a row. A table that is missing, may not be written or refuses even the empty row is left alone for a minute. Courses and texts are tried apart, so that neither loses the other. A text is made in threads of its own, so that no connection to CERN waits for it.
+**Never at the cost of a row of `trace` or of a course.** A text that cannot be made is written as the line `text not kept: could not be made`; one the database refuses is written empty, and if that is refused too, without a row. A table that is missing, may not be written or refuses even the empty row is left alone for a minute. Courses and texts are tried apart, so that neither loses the other. A text is made in threads of its own, so that no connection to CERN waits for it.
 
 ## What gives access
 
@@ -23,7 +23,7 @@ CERN's programs print the whole command of a failed copy, with the access envelo
 | For | one file: read, write once, or delete | the same |
 | **Valid** | **without an end:** written as `EXPIRES: 0`, and the check asks only `expires != 0` | 24 hours |
 
-So nothing of them may be kept: an envelope goes from its header to its end, and of one that is not whole everything to the end of the message, or from its beginning. Passwords, tokens, keys and long random texts were not found in real texts and are masked all the same. A destination of MonALISA's library can carry a password, which is masked.
+So nothing of them may be kept: an envelope goes from its header to its end, and of one that is not whole everything to the end of the message, or from its beginning. A cut of the shortening leaves such pieces, which go the same way. Passwords, tokens, keys and long random texts were not found in real texts and are masked all the same. A destination of MonALISA's library can carry a password, which is masked.
 
 **The proof** of the mask: on made-up envelopes begun and cut off at every place and written in seven ways, 109,000 cases, nothing is left (`tests/java/Cut.java`); on real texts, masked in the fetcher's pod where they are read and only counted, an earlier form of the mask had touched 309 of 40,504 and nothing was left behind it. A form before this one left pieces in 2 of 24,330: hence the rule about envelopes that are not whole, and the second net. The run for this form, on real texts, comes before it goes live.
 
@@ -67,5 +67,6 @@ One, made on purpose by `make trace-text-dictionary`; the fetcher learns nothing
 - Texts are kept from the first trace after there is a dictionary; CERN has the earlier ones for 5 days only, and none is read again for this.
 - With `fetcher.text: false` the tables are not touched: a job that runs again meanwhile keeps the text of its earlier run.
 - A dictionary number that the table does not have would refuse every text: none is ever removed.
-- Whoever loads `trace_text` further unpacks each, checks its md5 and refuses more than 1,048,576 bytes. `tests/trace_text_pairs.json` has made-up pairs for the tests of both.
+- Whoever loads `trace_text` further unpacks each, checks its md5 and refuses more than 1 MiB; the fetcher writes an eighth of that at most.
+- A value whose word stands on the other side of a cut (`password=` before it, the value behind) is not known as one. It takes a message of more than 16 KiB with the cut just there; envelopes are not concerned. `tests/trace_text_pairs.json` has made-up pairs for the tests of both.
 - Nothing here deletes from `trace_text`: its rows leave by the retention of `landing`.

@@ -3,29 +3,37 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 /**
- * The text of a trace as trace_text keeps it (docs/decisions/0013): first masked (Mask), then without the lines that
- * trace_usage gives back where that is written (Usage.given), at most a mebibyte of UTF-8, searched once more for what gives
- * access to something (Secrets), and packed with a dictionary. A text in which the search still finds something is not kept:
- * the line "text withheld: KIND" stands for it. Nothing of a text is ever logged.
+ * The text of a trace as trace_text keeps it (docs/decisions/0013): masked (Mask), without the lines that trace_usage gives
+ * back where that is written (Usage.given), at most LIMIT bytes of UTF-8, searched once more for what gives access to
+ * something (Secrets), and packed with a dictionary. A longer text is shortened in its middle before the mask. A text in which
+ * the search still finds something is not kept: the line "text withheld: KIND" stands for it, and for one that cannot be made
+ * the line NOT_MADE. Nothing of a text is ever logged.
  *
  * A text is made in the thread that has the trace, and only its packed bytes are carried to the writer.
  */
 final class TraceText {
-    /** The most bytes of UTF-8 that a text may have: the loader refuses more. */
-    static final int LIMIT = 1 << 20;
-    /** Of a longer text so many bytes of each end are kept, with a line between them. */
-    private static final int HALF = (LIMIT - 100) / 2;
-    /** And so many more of each end are masked, so that the mask has seen what stood around the cuts. */
-    private static final int AROUND = 1 << 16;
+    /**
+     * The most bytes of UTF-8 that a text is kept with: many long texts of one error would else fill a partition of the lake.
+     * The loader takes up to 1 MiB.
+     */
+    static final int LIMIT = 1 << 17;
+    /** Of a longer text at most so many bytes of each end are kept, with a line between them. */
+    static final int HALF = (LIMIT - 100) / 2;
+    /** So many characters before or after a cut the start of a message is looked for. */
+    private static final int NEAR = LIMIT / 8;
+    /** Where a message begins: its time and its tag, as Mask reads them. */
+    private static final Pattern MESSAGE = Pattern.compile("[ \\t]*\\d{9,11} \\[[^\\]\\n]{0,12}\\]:");
+    /** What stands for a text that could not be made: an empty one says that nothing was left. */
+    static final String NOT_MADE = "text not kept: could not be made";
     /** A text of fewer bytes need not get smaller: the header and the check of zlib alone are 10. */
     private static final int SMALL = 200;
 
@@ -36,12 +44,14 @@ final class TraceText {
         /** The bytes a text took packed with it, in the mean, when it was made; NaN where the table does not say. */
         final double madeAt;
         private final Packed empty;
+        private final Packed notMade;
 
         Words(int number, byte[] words, double madeAt) {
             this.number = number;
             this.words = words.clone();
             this.madeAt = madeAt;
             empty = pack("", words);
+            notMade = pack(NOT_MADE, words);
         }
     }
 
@@ -100,7 +110,7 @@ final class TraceText {
     final Packed empty;
     final boolean masked;
     final String withheld; // the kind that the search has found; else null
-    final boolean failed; // could not be made: empty stands for it
+    final boolean failed; // could not be made: the line NOT_MADE stands for it
 
     private TraceText(Words words, Packed lean, Packed all, boolean masked, String withheld, boolean failed) {
         this.dictionary = words.number;
@@ -112,9 +122,9 @@ final class TraceText {
         this.failed = failed;
     }
 
-    /** An empty text, which replaces what an earlier run has left: for one that could not be made. */
+    /** For a text that could not be made: the line that says so, which replaces what an earlier run has left. */
     static TraceText failed(Words words) {
-        return new TraceText(words, words.empty, words.empty, false, null, true);
+        return new TraceText(words, words.notMade, words.notMade, false, null, true);
     }
 
     /** @param course of the trace, where trace_usage is kept; else null */
@@ -139,30 +149,63 @@ final class TraceText {
 
     private static Kept kept(String text, Usage course) {
         String clean = storable(text);
-        long bytes = utf8(clean, 0, clean.length());
-        // of a text far too long only the ends are masked: the mask has been tried up to a mebibyte
-        String[] parts = bytes <= LIMIT ? new String[] {clean} : new String[] {start(clean, HALF + AROUND), end(clean, HALF + AROUND)};
+        Behind whole = behind(clean);
+        String lean = whole.text;
+        boolean masked = whole.masked;
+        List<String> given = course == null ? List.of() : course.given;
+        if (!given.isEmpty()) {
+            if (utf8(clean, 0, clean.length()) <= LIMIT) {
+                lean = without(whole.text, given);
+            } else {
+                // the lines go first: a long course is no reason to shorten what is left without it
+                Behind rest = behind(without(clean, given));
+                lean = rest.text;
+                masked |= rest.masked;
+            }
+        }
+        // on exactly what is packed: lines that are taken out bring others together
+        String found = Secrets.in(whole.text);
+        if (found == null && !lean.equals(whole.text)) found = Secrets.in(lean);
+        if (found == null) return new Kept(whole.text, lean, masked, null);
+        String instead = "text withheld: " + found;
+        return new Kept(instead, instead, masked, found);
+    }
+
+    /** A text behind the mask, and whether that has changed it. */
+    private static final class Behind {
+        final String text;
+        final boolean masked;
+
+        Behind(String text, boolean masked) {
+            this.text = text;
+            this.masked = masked;
+        }
+    }
+
+    /** At most LIMIT bytes: the two ends of a longer text are cut out of it first, and each is masked for itself. */
+    private static Behind behind(String text) {
+        long bytes = utf8(text, 0, text.length());
+        String[] parts = bytes <= LIMIT ? new String[] {text} : new String[] {start(text, HALF), end(text, HALF)};
+        long missing = bytes <= LIMIT ? 0 : bytes - utf8(parts[0], 0, parts[0].length()) - utf8(parts[1], 0, parts[1].length());
         boolean masked = false;
         for (int i = 0; i < parts.length; i++) {
             String out = Mask.of(parts[i]);
             masked |= !out.equals(parts[i]);
             parts[i] = out;
         }
-        String all = fitted(parts, bytes);
-        List<String> given = course == null ? List.of() : course.given;
-        String lean = all;
-        if (!given.isEmpty()) {
-            String[] rest = Arrays.stream(parts).map(part -> without(part, given)).toArray(String[]::new);
-            long gone = 0;
-            for (int i = 0; i < parts.length; i++) gone = Math.max(gone, utf8(parts[i], 0, parts[i].length()) - utf8(rest[i], 0, rest[i].length()));
-            lean = fitted(rest, bytes - gone);
+        String joined = parts.length == 1 ? parts[0] : joined(parts[0], parts[1], missing);
+        // the mask can lengthen a short value: then the ends are cut once more, now that nothing is left to hide
+        long length = utf8(joined, 0, joined.length());
+        if (length > LIMIT) {
+            String head = start(joined, HALF), tail = end(joined, HALF);
+            joined = joined(head, tail, missing + length - utf8(head, 0, head.length()) - utf8(tail, 0, tail.length()));
         }
-        // on exactly what is packed: lines that are taken out bring others together
-        String found = Secrets.in(all);
-        if (found == null && !lean.equals(all)) found = Secrets.in(lean);
-        if (found == null) return new Kept(all, lean, masked, null);
-        String instead = "text withheld: " + found;
-        return new Kept(instead, instead, masked, found);
+        return new Behind(joined, masked);
+    }
+
+    /** The line between the two says how much is missing. It is added behind the mask, which can so not take it along. */
+    private static String joined(String head, String tail, long missing) {
+        return head + (head.endsWith("\n") ? "" : "\n") + "text shortened: " + missing + " bytes are left out here\n" + tail;
     }
 
     /** As PostgreSQL and Parquet take it: no NUL and no half of a surrogate pair. The same text where there is none. */
@@ -196,7 +239,12 @@ final class TraceText {
         return bytes;
     }
 
-    /** The start of the text, at most `most` bytes, to the end of a line where one ends in its second half. */
+    /** Whether a line that begins a message begins at `at`. */
+    private static boolean message(String text, int at) {
+        return MESSAGE.matcher(text).region(at, text.length()).lookingAt();
+    }
+
+    /** The start of the text, at most `most` bytes: to where a message begins, if one does near there, else to a whole character. */
     private static String start(String text, int most) {
         int end = 0;
         for (int bytes = 0; end < text.length();) {
@@ -206,11 +254,13 @@ final class TraceText {
             end += Character.charCount(c);
         }
         if (end == text.length()) return text;
-        int line = text.lastIndexOf('\n', end - 1);
-        return text.substring(0, line >= end / 2 ? line + 1 : end);
+        for (int line = text.lastIndexOf('\n', end - 1); line >= 0 && end - line <= NEAR; line = text.lastIndexOf('\n', line - 1)) {
+            if (message(text, line + 1)) return text.substring(0, line + 1);
+        }
+        return text.substring(0, end);
     }
 
-    /** The end of the text, at most `most` bytes, from the start of a line where one starts in its first half. */
+    /** The end of the text, at most `most` bytes: from where a message begins, if one does near there, else from a whole character. */
     private static String end(String text, int most) {
         int from = text.length();
         for (int bytes = 0; from > 0;) {
@@ -220,22 +270,10 @@ final class TraceText {
             from -= Character.charCount(c);
         }
         if (from == 0) return text;
-        int line = text.indexOf('\n', from);
-        return text.substring(line >= 0 && line - from < (text.length() - from) / 2 ? line + 1 : from);
-    }
-
-    /**
-     * @param parts the whole text behind the mask; or of one far too long its two ends
-     * @param bytes what the whole had
-     * @return the text, or of one above LIMIT its start and its end with a line between them that says how much is missing
-     */
-    private static String fitted(String[] parts, long bytes) {
-        if (parts.length == 1 && utf8(parts[0], 0, parts[0].length()) <= LIMIT) return parts[0];
-        String head = start(parts[0], HALF);
-        String tail = end(parts[parts.length - 1], HALF);
-        long all = parts.length == 1 ? utf8(parts[0], 0, parts[0].length()) : bytes;
-        long missing = Math.max(0, all - utf8(head, 0, head.length()) - utf8(tail, 0, tail.length()));
-        return head + (head.endsWith("\n") ? "" : "\n") + "text shortened: " + missing + " bytes are left out here\n" + tail;
+        for (int line = text.indexOf('\n', from - 1); line >= 0 && line - from < NEAR; line = text.indexOf('\n', line + 1)) {
+            if (message(text, line + 1)) return text.substring(line + 1);
+        }
+        return text.substring(from);
     }
 
     /** The text without these lines, each as often as it is named. */

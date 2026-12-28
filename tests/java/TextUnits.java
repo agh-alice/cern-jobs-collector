@@ -121,18 +121,20 @@ final class TextUnits {
 
     /**
      * Any user of the Grid can write into a trace, so nothing may take long on a text made to hurt. A mebibyte of each, through
-     * all that is done to a text: the mask, the search, the packing. Seconds were some 3 on a slow machine.
+     * all that is done to a text: the cut, the mask, the search, the packing.
      */
-    static void textsMadeToHurtAreNoTroubleWithinAMebibyte(Path dir) {
+    static void textsMadeToHurtAreNoTrouble(Path dir) {
         String[] made = {"-----BEGIN X-----", "-----BEGIN ", "-----BEGIN X-----\n", "aB3", "a", "password=", "token   =   ", "://a:b", "://", "eyJaaaaaaaaaaaa", "eyJ",
             "=aB3aB3aB3aB3aB3aB3aB3", " ", "secret", "token", "api_key", "APMON_CONFIG=", "pwd ", "-pwd ", "bearer ", "signature=", "X=", "1700000001 [proc      ]: 00:00:28 28 165.78 0.19\n"};
         for (String piece : made) {
-            String text = piece.repeat(TraceText.LIMIT / piece.length());
-            long began = System.nanoTime();
-            TraceText out = of(text);
-            double seconds = (System.nanoTime() - began) / 1e9;
-            check(seconds < 30 && !out.failed, "seconds, or not made", piece, seconds, out.failed);
-            check(out.lean.plain <= TraceText.LIMIT && out.all.plain <= TraceText.LIMIT, "too long", piece, out.all.plain);
+            for (int size : new int[] {TraceText.LIMIT, 1 << 20}) {
+                String text = piece.repeat(size / piece.length());
+                long began = System.nanoTime();
+                TraceText out = of(text);
+                double seconds = (System.nanoTime() - began) / 1e9;
+                check(seconds < 30 && !out.failed, "seconds, or not made", piece, seconds, out.failed);
+                check(out.lean.plain <= TraceText.LIMIT && out.all.plain <= TraceText.LIMIT, "too long", piece, out.all.plain);
+            }
         }
     }
 
@@ -219,23 +221,38 @@ final class TextUnits {
         return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    static void aTextAboveAMebibyteIsShortenedInItsMiddle(Path dir) {
-        StringBuilder lines = new StringBuilder();
-        for (int i = 0; i < 60_000; i++) lines.append("1700000000 [trace     ]: line ").append(i).append(" \u017C\u00F3\u0142\u0107 \uD834\uDD1E\n");
-        String text = lines.toString();
-        check(bytes(text) > 2 * TraceText.LIMIT, "long enough", bytes(text));
+    private static final String SHORTENED = "text shortened: ";
+
+    /** The head and the tail of a shortened text, and how many bytes its line says are left out. */
+    private static String[] shortened(String out) {
+        int at = out.indexOf(SHORTENED), end = out.indexOf('\n', at);
+        check(at > 0 && out.indexOf(SHORTENED, end) < 0 && out.substring(at, end).endsWith(" bytes are left out here"), "one line that says so", at);
+        return new String[] {out.substring(0, at), out.substring(end + 1), out.substring(at, end).split(" ")[2]};
+    }
+
+    static void aTextAboveTheLimitIsShortenedInItsMiddle(Path dir) {
+        check(TraceText.LIMIT == 131_072, "the limit that was agreed", TraceText.LIMIT);
+        StringBuilder messages = new StringBuilder();
+        for (int i = 0; bytes(messages.toString()) < 4 * TraceText.LIMIT; i += 100) {
+            for (int j = i; j < i + 100; j++) messages.append("1700000000 [trace     ]: message ").append(j).append("\n  goes on \u017C\u00F3\u0142\u0107 \uD834\uDD1E\n  and ends\n");
+        }
+        String text = messages.toString();
         String out = unpacked(of(text).lean);
         check(bytes(out) <= TraceText.LIMIT && bytes(out) > TraceText.LIMIT - 1000, "bytes", bytes(out));
-        String marker = out.lines().filter(line -> line.startsWith("text shortened: ")).collect(Collectors.joining());
-        long missing = Long.parseLong(marker.split(" ")[2]);
-        check(marker.equals("text shortened: " + missing + " bytes are left out here"), "the line", marker);
-        check(Math.abs(missing - (bytes(text) - bytes(out))) < 100, "how much is missing", missing, bytes(text) - bytes(out));
-        String head = out.substring(0, out.indexOf("text shortened")), tail = out.substring(out.indexOf(marker) + marker.length() + 1);
-        check(text.startsWith(head) && text.endsWith(tail) && head.endsWith("\n") && tail.startsWith("1700000000 "), "its start and its end, in whole lines");
-        // no code point is cut where no line ends
-        String one = "\uD834\uDD1E".repeat(TraceText.LIMIT / 3);
+        String[] parts = shortened(out);
+        check(text.startsWith(parts[0]) && text.endsWith(parts[1]), "its start and its end");
+        check(Math.abs(bytes(parts[0]) - bytes(parts[1])) < 200, "about half each", bytes(parts[0]), bytes(parts[1]));
+        check(Long.parseLong(parts[2]) == bytes(text) - bytes(parts[0]) - bytes(parts[1]), "how much is missing", parts[2]);
+        // no message is halved: each part begins and ends where one does
+        check(parts[0].endsWith("  and ends\n") && parts[1].startsWith("1700000000 [trace     ]: message "), "whole messages");
+        // where no message begins near: anywhere, but no code point is cut
+        String one = "\uD834\uDD1E".repeat(TraceText.LIMIT);
         String cut = unpacked(of(one).lean);
-        check(bytes(cut) <= TraceText.LIMIT && !cut.contains("\uFFFD") && cut.startsWith("\uD834\uDD1E\uD834\uDD1E"), "whole code points", bytes(cut));
+        parts = shortened(cut);
+        check(bytes(cut) <= TraceText.LIMIT && bytes(cut) > TraceText.LIMIT - 1000 && !cut.contains("\uFFFD"), "whole code points", bytes(cut));
+        check(one.startsWith(parts[0].substring(0, parts[0].length() - 1)) && one.endsWith(parts[1]), "its start and its end, also of one line");
+        String exact = "x".repeat(TraceText.LIMIT);
+        check(unpacked(of(exact).lean).equals(exact) && unpacked(of(exact + "x").lean).contains(SHORTENED), "the limit itself is kept whole");
     }
 
     /** The mask makes a short value longer: a text just below the limit can come above it. */
@@ -244,19 +261,55 @@ final class TextUnits {
         String text = line.repeat(TraceText.LIMIT / line.length());
         check(bytes(text) <= TraceText.LIMIT && bytes(Mask.of(text)) > TraceText.LIMIT, "as meant", bytes(text), bytes(Mask.of(text)));
         String out = unpacked(of(text).lean);
-        check(bytes(out) <= TraceText.LIMIT && out.contains("text shortened: ") && out.contains("authz=<masked>"), "shortened", bytes(out));
+        check(bytes(out) <= TraceText.LIMIT && out.contains(SHORTENED) && out.contains("authz=<masked>"), "shortened", bytes(out));
     }
 
-    /** The mask sees what stood around a cut, so that nothing loses what tells it apart. */
-    static void whatIsCutByTheShorteningIsMaskedBefore(Path dir) {
-        String filler = "1700000000 [trace     ]: " + "x ".repeat(50) + "\n";
-        String secret = "1700000000 [trace     ]: password=Tr0ub4dor\n";
-        for (int at : new int[] {TraceText.LIMIT / 2 - 60, TraceText.LIMIT / 2 - 20, 3 * TraceText.LIMIT - TraceText.LIMIT / 2 + 40}) {
-            StringBuilder text = new StringBuilder(filler.repeat(at / filler.length()));
-            text.append("y".repeat(at - text.length())).append('\n').append(secret).append(filler.repeat(3 * TraceText.LIMIT / filler.length()));
-            String out = unpacked(of(text.toString()).lean);
-            check(!out.contains("Tr0ub4dor") && !out.contains("ub4dor"), "the secret", at);
+    /**
+     * A made-up pass, the two envelopes of CERN behind authz=, with each of the two cuts falling into it at many places: in a
+     * message of its own, in a long message of many lines, and in one endless line. Nothing of it is left, and the line that
+     * says how much is missing is not taken along by the mask.
+     */
+    static void aPassThatLiesAcrossACutLeavesNothing(Path dir) {
+        Random random = new Random(1);
+        String of = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        String[] content = new String[4];
+        for (int i = 0; i < content.length; i++) content[i] = random.ints(64, 0, 64).mapToObj(c -> String.valueOf(of.charAt(c))).collect(Collectors.joining());
+        String pass = "xrdcp root://se.example.org//d/f?authz=-----BEGIN SEALED CIPHER-----\n" + content[0] + "\n" + content[1] + "\n-----END SEALED CIPHER-----\n"
+                + "-----BEGIN SEALED ENVELOPE-----\n" + content[2] + "\n" + content[3] + "\n-----END SEALED ENVELOPE----- /tmp/f";
+        String message = "1700000000 [trace     ]: " + "word ".repeat(14) + "\n";
+        // what stands around the pass, and what begins its message
+        String[][] around = {{message, "\n1700000001 [trace     ]: ", "\n1700000002 [trace     ]: "}, {"word word word\n", "", ""}, {"word ", "", ""}};
+        for (String[] one : around) {
+            for (boolean atTheTail : new boolean[] {false, true}) {
+                for (int at = 0; at < pass.length(); at += 29) {
+                    // so that the cut falls `at` characters into the pass: it is HALF from the start, or from the end
+                    int before = atTheTail ? 2 * TraceText.LIMIT : TraceText.HALF - at;
+                    int behind = atTheTail ? TraceText.HALF - (pass.length() - at) : 2 * TraceText.LIMIT;
+                    String head = one[0].repeat(before / one[0].length() + 1).substring(0, before - one[1].length()) + one[1];
+                    String tail = one[2] + one[0].repeat(behind / one[0].length() + 1).substring(0, behind - one[2].length());
+                    String out = unpacked(of(head + pass + tail).lean);
+                    check(bytes(out) <= TraceText.LIMIT && out.contains("\n" + SHORTENED), "shortened", one[0], atTheTail, at);
+                    for (String line : content) {
+                        for (int i = 0; i + 16 <= line.length(); i += 4) check(!out.contains(line.substring(i, i + 16)), "a piece of the pass is left", one[0], atTheTail, at);
+                    }
+                }
+            }
         }
+    }
+
+    /** A long course is no reason to shorten what is left without it. */
+    static void theLinesOfTheCourseGoBeforeATextIsJudgedLong(Path dir) {
+        StringBuilder course = new StringBuilder("100 [state     ]: Job state transition from ASSIGNED to STARTED\n");
+        for (int i = 0; i < 1000; i++) course.append(proc(200 + 600L * i, 600 * i + 1));
+        String rest = "1700000000 [trace     ]: " + "word ".repeat(14) + "\n";
+        String text = course + rest.repeat(60_000 / rest.length()) + "1700000001 [trace     ]: authz=Ab3dEf6h\n";
+        check(bytes(text) > TraceText.LIMIT, "as meant", bytes(text));
+        TraceText made = of(text);
+        String lean = unpacked(made.lean);
+        check(!lean.contains(SHORTENED) && made.masked, "whole without the course", bytes(lean));
+        check(lean.lines().filter(line -> line.contains("[proc")).count() == 1 && lean.contains("word word") && lean.contains("authz=<masked>"), "the first of its lines stays", bytes(lean));
+        String all = unpacked(made.all);
+        check(all.contains(SHORTENED) && bytes(all) <= TraceText.LIMIT, "where the course is not written, all is too long", bytes(all));
     }
 
     static void ATextThatDoesNotGetSmallerIsNotKept(Path dir) {
@@ -266,7 +319,9 @@ final class TextUnits {
         for (int i = 0; i < 230; i++) text.append(of.charAt(random.nextInt(of.length())));
         TraceText made = of(text.toString());
         check(made.failed && made.withheld == null, "not kept", made.failed, made.lean.plain, made.lean.bytes.length);
-        check(unpacked(made.lean).isEmpty(), "an empty one stands for it");
+        check(unpacked(made.lean).equals("text not kept: could not be made") && unpacked(made.all).equals(unpacked(made.lean)), "the line that says so", unpacked(made.lean));
+        check(unpacked(made.empty).isEmpty(), "and an empty one, for where the database will not take it");
+        check(unpacked(TraceText.failed(WORDS).lean).equals("text not kept: could not be made"), "as for one that cannot be made at all");
         check(!of(text.substring(0, 100)).failed, "a short one need not get smaller");
     }
 

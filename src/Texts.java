@@ -75,14 +75,14 @@ final class Texts {
     }
 
     /**
-     * Nothing that goes wrong in here may cost the job its row of trace: then an empty text stands for it. What went wrong is
-     * named by its sort only, as a message can quote the text.
+     * Nothing that goes wrong in here may cost the job its row of trace: then the line that says so stands for the text. What
+     * went wrong is named by its sort only, as a message can quote the text.
      */
     private static TraceText of(long job, String text, Usage course, TraceText.Words words) {
         try {
             return TraceText.of(text, course, words);
         } catch (RuntimeException | StackOverflowError | OutOfMemoryError e) {
-            Log.line("trace of %d: its text cannot be made, an empty one stands for it: %s", job, e.getClass().getSimpleName());
+            Log.line("trace of %d: its text cannot be made: %s", job, e.getClass().getSimpleName());
             return TraceText.failed(words);
         }
     }
