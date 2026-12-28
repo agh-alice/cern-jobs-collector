@@ -180,7 +180,7 @@ BEGIN
     ALTER TABLE trace_text ALTER COLUMN packed SET STORAGE EXTERNAL;
   END IF;
   SET LOCAL lock_timeout = '2s';
-  FOR one IN SELECT known.name, known.says FROM (VALUES
+  FOR one IN SELECT known.* FROM (VALUES
     ('trace_text', NULL, 'The text of a job''s trace, masked of what gives access to something, without the lines that trace_usage gives back where that is written. One row a job, written with every write of its row of trace. An empty text: nothing was left, or it could not be kept'),
     ('trace_text', 'job_id', 'As in trace and job_info'),
     ('trace_text', 'dictionary', 'The dictionary that packed is packed with: trace_text_dictionary'),
@@ -191,13 +191,13 @@ BEGIN
     ('trace_text_dictionary', 'words', 'The preset dictionary of zlib, the most frequent pieces at its end'),
     ('trace_text_dictionary', 'made_at', 'When it was made'),
     ('trace_text_dictionary', 'packed_mean', 'The bytes a text took packed with it in the mean, on the later texts of those it was made from. NULL: not known. More in operation says that CERN''s texts have changed, and a new one is due')
-  ) AS known (of, name, says)
+  ) AS known (relation, name, says)
   LOOP
-    IF one.name IS NULL AND obj_description(one.of::regclass) IS DISTINCT FROM one.says THEN
-      EXECUTE format('COMMENT ON TABLE %I IS %L', one.of, one.says);
-    ELSIF one.name IS NOT NULL AND (SELECT col_description(attrelid, attnum) FROM pg_attribute WHERE attrelid = one.of::regclass AND attname = one.name)
+    IF one.name IS NULL AND obj_description(one.relation::regclass) IS DISTINCT FROM one.says THEN
+      EXECUTE format('COMMENT ON TABLE %I IS %L', one.relation, one.says);
+    ELSIF one.name IS NOT NULL AND (SELECT col_description(attrelid, attnum) FROM pg_attribute WHERE attrelid = one.relation::regclass AND attname = one.name)
         IS DISTINCT FROM one.says THEN
-      EXECUTE format('COMMENT ON COLUMN %I.%I IS %L', one.of, one.name, one.says);
+      EXECUTE format('COMMENT ON COLUMN %I.%I IS %L', one.relation, one.name, one.says);
     END IF;
   END LOOP;
 EXCEPTION WHEN OTHERS THEN

@@ -22,14 +22,17 @@ final class Learn {
     /** Deflate's window: more would never be reached. */
     static final int SIZE = 32_768;
     private static final int PIECE = 8;
-    private static final int SEGMENT = 200;
+    /** zstd's k: of 200 and 400 the larger packed made-up texts by 1% better. */
+    private static final int SEGMENT = 400;
     private static final int BITS = 22;
     private static final Set<String> PRODUCTION = Set.of("aliprod", "alitrain", "alihyperloop", "alidaq", "aliperf");
     private static final String NOT_PRODUCTION = "(?!(?:" + String.join("|", PRODUCTION) + ")\\b)";
     /** The ends of names of machines; .cern.ch and the like, and CERN's own .cern. */
-    private static final String MACHINE = "(?:[\\w-]{1,63}+\\.){1,10}?(?:ch|de|it|fr|gov|edu|uk|ro|pl|jp|kr|no|se|nl|cz|sk|hu|ru|in|br|mx|za|cn|at|fi|dk|org|net|com|cern)\\b(?![\\w/-])";
+    private static final String MACHINE = "(?:[\\w-]{1,63}+\\.){1,10}?(?:ch|de|it|fr|gov|edu|uk|ro|pl|jp|kr|no|se|nl|cz|sk|hu|ru|in|br|mx|za|cn|at|fi|dk|org|net|com|cern)\\b";
     /** A name by itself: none that is a part of a path, as cern.ch is in /alice/cern.ch/user. */
-    private static final Pattern A_MACHINE = Pattern.compile("(?<![/\\w.-])" + MACHINE);
+    private static final String BY_ITSELF = "(?<![/\\w.-])" + MACHINE + "(?![\\w/-])";
+    /** Those, and those of addresses. */
+    private static final Pattern A_MACHINE = Pattern.compile("(?<=//)" + MACHINE + "|" + BY_ITSELF);
     private static final Pattern A_PERSON = Pattern.compile("/user/\\w/" + NOT_PRODUCTION + "([\\w.-]{3,60})|\\binserted by " + NOT_PRODUCTION + "([\\w-]{3,60})@");
     private static final Pattern WORD = Pattern.compile("[A-Za-z0-9_]{3,60}+");
     /** What names a person, a machine or one job, and what takes its place. */
@@ -42,7 +45,7 @@ final class Learn {
         {"(://)[^/\\s\"']+", "$1"}, // the machine of an address, whatever its name looks like
         {"[\\w.+-]{1,60}+@[\\w.-]{1,120}+", ""},
         {"\\b[\\w-]{1,63}+(?:\\.[\\w-]{1,63}+){2,30}+", ""}, // machines, versions, slots, numbers of machines
-        {A_MACHINE.pattern(), ""},
+        {BY_ITSELF, ""},
         {"\\b[0-9a-fA-F]{8}-[0-9a-fA-F-]{20,40}+", ""},
         {"(?:[0-9a-fA-F]{0,4}+:){3,7}+[0-9a-fA-F]{0,4}+", ""},
         {"\\d{5,}+", ""}, // numbers of jobs, times

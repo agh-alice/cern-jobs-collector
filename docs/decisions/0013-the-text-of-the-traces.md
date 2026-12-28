@@ -27,7 +27,7 @@ So nothing of them may be kept: an envelope goes from its header to its end, and
 
 **The proof** of the mask: on made-up envelopes begun and cut off at every place and written in seven ways, 109,000 cases, nothing is left (`tests/java/Cut.java`); on real texts, masked in the fetcher's pod where they are read and only counted, an earlier form of the mask had touched 309 of 40,504 and nothing was left behind it. A form before this one left pieces in 2 of 24,330: hence the rule about envelopes that are not whole, and the second net. The run for this form, on real texts, comes before it goes live.
 
-Five kinds of the second net took hours on texts made to hurt (a mebibyte of `secretsecret...`, of `eyJ...`): their parts are bounded here, at more than the mask's bounds, so the search can miss a name of more than 200 characters after `secret`, `token` or `key` that the one beside the mask would have found.
+Five kinds of the second net, as the search beside the mask had them, took a time that grew with the square of the length on texts made to hurt: 53 s for 100 kB of `secretsecret...`, hours for a mebibyte. Their parts are bounded here, at the mask's bounds or more. So the second net misses a value behind more than 200 further characters of the word `secret`, `token` or `...key` belongs to, which the one beside the mask would have found.
 
 ## What it costs
 

@@ -95,14 +95,18 @@ final class TextTool {
         return new ArrayList<>(seen.values());
     }
 
-    private static void dictionary(int wanted, double minutes) throws InterruptedException, SQLException {
+    private static void dictionary(int wanted, double minutes) throws InterruptedException {
         if (wanted < FEWEST) throw new IllegalArgumentException("a dictionary is made of " + FEWEST + " texts at least");
         List<byte[]> seen = seen(new File(need("STATE_DIR"), "traces"), wanted, minutes);
         List<TraceText.Masked> texts = new ArrayList<>();
         for (byte[] file : seen) {
-            String text = new String(file, StandardCharsets.UTF_8);
-            TraceText.Masked masked = TraceText.masked(text, Usage.of(text));
-            if (masked != null) texts.add(masked);
+            try {
+                String text = new String(file, StandardCharsets.UTF_8);
+                TraceText.Masked masked = TraceText.masked(text, Usage.of(text));
+                if (masked != null) texts.add(masked);
+            } catch (RuntimeException | StackOverflowError e) {
+                Log.line("a text is left out: %s", e.getClass().getSimpleName()); // a message could quote it
+            }
         }
         Log.line("%d texts, %d of them behind the mask with nothing left for the search", seen.size(), texts.size());
         if (texts.size() < FEWEST) throw new IllegalStateException("too few texts, no dictionary is made");
@@ -120,6 +124,9 @@ final class TextTool {
         try (Landing db = landing()) {
             int number = TextTables.addWords(db.open(), words, packed);
             Log.line("dictionary %d written: %d bytes, learnt from %d texts", number, words.length, learnt.size());
+        } catch (SQLException e) {
+            // without the database's details, which can quote the row, and so the dictionary
+            throw new IllegalStateException("the dictionary is not written: " + Landing.said(e));
         }
         Log.line("tried on %d later ones: %.0f bytes each in the mean, %.0f packed", tried.size(), plain, packed);
         long persons = Learn.persons(learnt.stream().map(t -> t.text).collect(Collectors.toList())).stream().filter(all::contains).count();

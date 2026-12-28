@@ -42,7 +42,7 @@ def texts(landing) -> dict[int, str]:
 
 def proc(at: int, core: int, rng: random.Random, mhz=2095) -> str:
     """A line as CERN's agent writes it: the time as hours is its RUNTIME, the cost its CPU time by the processor's speed."""
-    cpu, rss, virtual, disk = rng.uniform(0, core), rng.uniform(100, 4000), rng.uniform(4000, 9000), rng.randrange(10, 500)
+    cpu, rss, virtual, disk = round(rng.uniform(0, core), 2), rng.uniform(100, 4000), rng.uniform(4000, 9000), rng.randrange(10, 500)
     hours = f"{core // 3600:02d}:{core % 3600 // 60:02d}:{core % 60:02d}"
     return (
         f"{at} [proc      ]: {hours} {core} {rng.uniform(5, 130):.2f} {rng.uniform(0, 9):.2f} {cpu:.2f} {rss:.2f} {virtual:.2f} 8 6 {mhz} {cpu * mhz / 1000:.2f} "
@@ -55,7 +55,7 @@ def rebuilt(start: int, course: dict, first: str) -> list[str]:
     cores, family, mhz = first.split("]: ")[1].split(" ")[7:10]
     lines = []
     for i in range(1, len(course["run_seconds"])):
-        core, cpu = course["core_seconds"][i], course["cpu_seconds"][i]
+        core, cpu = course["core_seconds"][i], round(course["cpu_seconds"][i], 2)  # a real has the two decimals to 131,072
         hours = f"{core // 3600:02d}:{core % 3600 // 60:02d}:{core % 60:02d}"
         values = [course[name][i] for name in ("cpu_percent", "memory_percent", "cpu_seconds", "rss_mb", "virtual_mb")]
         peaks = [f"{course['rss_max_mb'][i]:.2f}", f"{course['virtual_max_mb'][i]:.2f}", str(course["disk_mb"][i]), str(course["disk_max_mb"][i])]

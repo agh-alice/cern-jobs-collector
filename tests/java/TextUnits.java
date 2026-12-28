@@ -386,5 +386,6 @@ final class TextUnits {
         };
         for (String[] one : cases) check(Learn.nameless(one[0], persons).equals(one[1]), "nameless", one[0], Learn.nameless(one[0], persons));
         check(Learn.machines("in /alice/cern.ch/user/a.b") == 0 && Learn.machines("on eos.cern.ch and b.example.pl") == 2, "parts of paths are no machines");
+        check(Learn.machines("root://eos.example.ch/alice/cern.ch/x") == 1, "the machine of an address is one");
     }
 }

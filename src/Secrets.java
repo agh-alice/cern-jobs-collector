@@ -8,9 +8,9 @@ import java.util.regex.Pattern;
 /**
  * Looks for what gives access to something, by kinds, in a text that Mask has been over: the second net (docs/decisions/0013).
  * A text in which one is found is not written. The kinds are those of the search that was run beside the mask on real texts
- * (27 and 28 December 2026), but for five of them, which took hours on texts made to hurt: any user of the Grid can write into a
- * trace. There the parts that could run to the end of a text are bounded, at more than Mask's bounds, and the one for a JWT
- * looks at each word once.
+ * (27 and 28 December 2026), but for five of them, whose time grew with the square of the length on texts made to hurt (53 s
+ * for 100 kB of "secretsecret...", hours for a mebibyte): any user of the Grid can write into a trace. There the parts that
+ * could run to the end of a text are bounded, at Mask's bounds or more, and the one for a JWT looks at each word once.
  */
 final class Secrets {
     private static final Map<String, Pattern> KINDS = new LinkedHashMap<>();
