@@ -682,10 +682,17 @@ final class TextUnits {
         check(Learn.machines("root://eos.example.ch/alice/cern.ch/x") == 1, "the machine of an address is one");
         // an account is a word of its own, also with an underscore beside it or a - in it
         java.util.Set<String> joined = Learn.persons(List.of("/alice/cern.ch/user/a/ada-byron/x.sh", "/alice/cern.ch/user/a/alovelace.root"));
-        check(joined.equals(java.util.Set.of("ada-byron", "alovelace")), "names", joined);
+        check(joined.equals(java.util.Set.of("ada-byron", "alovelace", "alovelace.root")), "names", joined);
         check(Learn.nameless("job_alovelace_1 of ada-byron, not alovelaces", joined).equals("job__1 of , not alovelaces"), "removed", Learn.nameless("job_alovelace_1 of ada-byron, not alovelaces", joined));
         List<String> naming = List.of("inserted by alovelace@central.example");
         check(Learn.personsLeft(naming, "x job_alovelace_1 y") == 1 && Learn.personsLeft(naming, "alovelace") == 1, "left, as a word");
         check(Learn.personsLeft(naming, "alovelaces and xalovelace, alovelace2") == 0, "other words are no account");
+        // an account with a . in it: as a whole, and by what stands before the dot
+        java.util.Set<String> dotted = Learn.persons(List.of("/alice/cern.ch/user/g/grace.hopper/x.sh", "inserted by ada.king.byron@central.example"));
+        check(dotted.equals(java.util.Set.of("grace.hopper", "grace", "ada.king.byron", "ada")), "dotted", dotted);
+        check(Learn.persons(List.of("see /alice/cern.ch/user/a/alovelace.")).equals(java.util.Set.of("alovelace")), "a dot that ends a sentence");
+        String said = "grace.hopper and ada.king.byron, grace alone, not disgrace";
+        check(Learn.nameless(said, dotted).equals(" and ,  alone, not disgrace"), "removed as a whole", Learn.nameless(said, dotted));
+        check(Learn.personsLeft(List.of("inserted by grace.hopper@central.example"), "by grace.hopper") > 0, "and counted where left");
     }
 }

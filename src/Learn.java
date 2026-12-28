@@ -33,7 +33,8 @@ final class Learn {
     private static final String BY_ITSELF = "(?<![/\\w.-])" + MACHINE + "(?![\\w/-])";
     /** Those, and those of addresses. */
     private static final Pattern A_MACHINE = Pattern.compile("(?<=//)" + MACHINE + "|" + BY_ITSELF);
-    private static final Pattern A_PERSON = Pattern.compile("/user/\\w/" + NOT_PRODUCTION + "([\\w-]{3,60})|\\binserted by " + NOT_PRODUCTION + "([\\w-]{3,60})@");
+    private static final String ACCOUNT = "([\\w-]{1,60}+(?:\\.[\\w-]{1,60}+){0,5}+)";
+    private static final Pattern A_PERSON = Pattern.compile("/user/\\w/" + NOT_PRODUCTION + ACCOUNT + "|\\binserted by " + NOT_PRODUCTION + ACCOUNT + "@");
     /** A word as an account is one: an underscore beside it, as in job_NAME_1, does not make it another. */
     private static final Pattern WORD = Pattern.compile("[A-Za-z0-9]{3,60}+");
     /** What names a person, a machine or one job, and what takes its place. */
@@ -72,21 +73,26 @@ final class Learn {
         return assembled(common(segments(samples), samples, atLeast));
     }
 
-    /** The accounts of persons that the texts name, by a path or as who inserted a job. */
+    /** The accounts of persons that the texts name, by a path or as who inserted a job; of one with a . also what stands before. */
     static Set<String> persons(List<String> texts) {
         Set<String> persons = new HashSet<>();
         for (String text : texts) {
-            for (Matcher m = A_PERSON.matcher(text); m.find();) persons.add(m.group(1) != null ? m.group(1) : m.group(2));
+            for (Matcher m = A_PERSON.matcher(text); m.find();) {
+                String account = m.group(1) != null ? m.group(1) : m.group(2);
+                int dot = account.indexOf('.');
+                for (String name : dot < 0 ? new String[] {account} : new String[] {account, account.substring(0, dot)}) {
+                    if (name.length() >= 3) persons.add(name);
+                }
+            }
         }
         return persons;
     }
 
     static String nameless(String text, Set<String> persons) {
         for (int i = 0; i < NAMELESS.length; i++) text = FIND.get(i).matcher(text).replaceAll(NAMELESS[i][1]);
-        text = WORD.matcher(text).replaceAll(word -> persons.contains(word.group()) ? "" : Matcher.quoteReplacement(word.group()));
-        // an account with a - or a _ in it is more than one such word
+        // an account with a . or a - or a _ in it is more than one word: gone as a whole, before its words are looked at
         for (String person : persons) if (!WORD.matcher(person).matches()) text = asAWord(person).matcher(text).replaceAll("");
-        return text;
+        return WORD.matcher(text).replaceAll(word -> persons.contains(word.group()) ? "" : Matcher.quoteReplacement(word.group()));
     }
 
     private static Pattern asAWord(String name) {
