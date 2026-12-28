@@ -288,14 +288,39 @@ final class TextUnits {
             TraceText made = of(text);
             check(made.masked && made.withheld == null, at, "masked and kept", made.masked, made.withheld);
             check(unpacked(made.packed).equals(text.replace(id, "<masked>")), at, "otherwise as it was", unpacked(made.packed));
-            // and with more behind it, and in a text that no line of the course or message surrounds
-            check(unpacked(of(at + id + "/out.log ok").packed).equals(at + "<masked>/out.log ok"), at, "more behind it", unpacked(of(at + id + "/out.log ok").packed));
+            // and where it ends otherwise: a mark of punctuation, a quote, the end of the text
+            for (String behind : new String[] {"", "/ ok", ". Then", ", then", ": no", ")\n", "\" x", "' x", "\n"}) {
+                String out = unpacked(of(at + id + behind).packed);
+                check(out.equals(at + "<masked>" + behind), at, "ends", behind, out);
+            }
+            // what goes on is left as it is, and the search withholds it as before where it finds it
+            check(!unpacked(of(at + id + "/out.log ok").packed).contains("<masked>"), at, "a path below", unpacked(of(at + id + "/out.log ok").packed));
         }
         // no id of this shape elsewhere: such an address is left alone, and a long one is withheld as before
         String other = "1700000000 [trace     ]: gsiftp://se.example.org:2811/data/short/name.root\n";
         check(unpacked(of(other).packed).equals(other) && !of(other).masked, "left alone", unpacked(of(other).packed));
         check(of("1700000000 [trace     ]: gsiftp://se.example.org:2811/abcd/" + id + "\n").withheld != null, "elsewhere it is withheld");
         check(of("1700000000 [trace     ]: gsiftp://arc.example.org:2811/jobs/" + id.repeat(6) + "\n").withheld != null, "and one longer than any");
+    }
+
+    /**
+     * The rule for those ids masks a run of letters and digits. A token there that goes on is left as it was, or what stood
+     * behind the run would stand behind a mark, where the search takes a value for done with: the rule makes no text be kept
+     * with a piece of one. Such a text is as the mask alone leaves it, or withheld as without the rule.
+     */
+    static void aTokenWhereThatIdStandsIsNeverMaskedInPart(Path dir) {
+        String head = "eyJ" + "hbGciOiJIUzI1NiIsInR5cCI6", rest = "c2VjcmV0UGF5bG9hZDAxMjM0NTY3ODlBQkNERUY";
+        for (String at : new String[] {"gsiftp://arc.example.org:2811/jobs/", "https://arc.example.org/arex/"}) {
+            for (String between : new String[] {".", "-", "_", "+", "=", "==.", "%2F", "%3D", ":", "~", "/", ";", ",", "\\", "|"}) {
+                for (String tail : new String[] {"Zq9Xw8Vu7", rest, rest + between + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV"}) {
+                    for (String token : new String[] {head + between + tail, "Ab3dEf6hIj9kLm2nOp5qRs8t" + between + tail}) {
+                        String text = "1700000000 [trace     ]: " + at + token + " done\n";
+                        String out = unpacked(of(text).packed);
+                        check(out.equals(Mask.of(text)) || out.startsWith("text withheld: "), "in part", between, tail.length(), out);
+                    }
+                }
+            }
+        }
     }
 
     /** The mask leaves "password=ab;cdefg": it takes a value to end at the semicolon. The search does not, and withholds the text. */

@@ -39,9 +39,12 @@ final class TraceText {
     /**
      * The address of a job at an ARC computing element ends in an id of letters and digits that the second net takes for base64
      * (on real texts 12 of 19,688, 28 December 2026): it is masked, and the text kept. Here and not in Mask, which stays as it
-     * was proved. An id longer than this leaves a rest that the second net still finds.
+     * was proved. Only where the id clearly ends, at a blank, a quote or the end, one mark of punctuation before them at most: of
+     * a token that goes on, what stood behind the mark would be taken for done with. Anything else stays as it is, and is
+     * searched as before.
      */
-    private static final Pattern ARC_JOB = Pattern.compile("((?:gsiftp|https?)://[^/\\s]{1,200}/(?:jobs|arex)/)[A-Za-z0-9]{20,200}");
+    private static final Pattern ARC_JOB = Pattern
+            .compile("((?:gsiftp|https?)://[^/\\s]{1,200}/(?:jobs|arex)/)[A-Za-z0-9]{20,200}+(?=[/.,;:)\\]>]?(?:[\\s\"']|$))");
     /** What stands for a text that could not be made or written: an empty one says that nothing was left. */
     static final String NOT_MADE = "text not kept: could not be made";
     /** A text of fewer bytes need not get smaller: the header and the check of zlib alone are 10. */
