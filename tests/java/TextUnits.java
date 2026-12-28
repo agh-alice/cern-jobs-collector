@@ -43,7 +43,7 @@ final class TextUnits {
      */
     private static final String[][] PLANTED = {
         {"password with a value", "1700000000 [trace     ]: connecting with password=Tr0ub4dor"},
-        {"password as an argument", "1700000000 [trace     ]: mysql --password hunter22 -u x"},
+        {"a secret as an argument", "1700000000 [trace     ]: mysql --password hunter22 -u x"},
         {"secret with a value", "1700000000 [trace     ]: client_secret: abcd1234"},
         {"token with a value", "1700000000 [trace     ]: JALIEN_TOKEN=" + "abcdef" + "123456"},
         {"key with a value", "1700000000 [trace     ]: api_" + "key=\"0123456789ab\""},
@@ -61,7 +61,7 @@ final class TextUnits {
         {"a variable of the environment with a value", "1700000000 [trace     ]: HOMEDIR=/home/x"}};
 
     static void theSearchFindsEachKindPlantedAndNoneBehindTheMask(Path dir) {
-        check(Secrets.kinds().size() == 15, "kinds of secrets", Secrets.kinds().size());
+        check(Secrets.kinds().size() == 18, "kinds of secrets", Secrets.kinds().size());
         for (String[] planted : PLANTED) {
             String kind = planted[0], text = planted[1];
             check(Pattern.kindFinds(kind, text), "not found though planted", kind);
@@ -84,6 +84,107 @@ final class TextUnits {
                 throw new IllegalStateException(e);
             }
         }
+    }
+
+    /** 64 characters of base64 as in an envelope, made up, the same for the same seed. */
+    private static String base64(int seed, int length) {
+        String of = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        Random random = new Random(seed);
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < length; i++) out.append(i % 9 == 4 ? '/' : of.charAt(random.nextInt(62)));
+        return out.toString();
+    }
+
+    private static String said(String text) {
+        return "1700000000 [trace     ]: " + text + "\n";
+    }
+
+    /** A message of its own for each line, and others between them. */
+    private static String messages(boolean others, String... lines) {
+        StringBuilder out = new StringBuilder();
+        for (String line : lines) out.append(said(line)).append(others ? said("the job goes on as before") : "");
+        return out.toString();
+    }
+
+    /**
+     * What both nets let through, as a review found it, and more of its sorts: what is secret in it, and the text. All made up.
+     * Some are made of pieces here, or the scan for secrets (make secrets) would find them in this file.
+     */
+    private static List<String[]> leaks() {
+        String rest = "Tr0ub" + "4dorZ", one = "0123abcdef" + "0123abcdef", mixed = "abc123" + "def456";
+        String cipher = base64(1, 64), tail = base64(2, 44), envelope = base64(3, 24);
+        String begin = "-----BEGIN SEALED CIPHER-----", end = "-----END SEALED CIPHER-----";
+        List<String[]> leaks = new ArrayList<>();
+        // the mask stops at , ; & < > and at a blank in quotes, and what follows its mask was taken for done
+        for (String text : new String[] {"password=abcdef;" + rest, "password=abcdef," + rest, "tok" + "en=abcdefg;" + rest, "api_" + "key=abcdefg&" + rest, "password=abcdef<" + rest,
+            "password=abcdef>" + rest, "password=\"my " + rest + " phrase\"", "password=\"abcdef " + rest + "\"", "password='abcdef " + rest + "'", "Bearer abcdefghijkl%2B" + rest,
+            "export APMON_CONFIG=mon.example.org:8884 first,mon2.example.org:8884 " + rest, "APMON_CONFIG=mon.example.org first " + rest, "password=<masked_" + rest + ">",
+            "authz=<masked_" + rest + ">", "token=<masked_" + rest, "://bob:pa@" + rest + "@example.org/x", "password=abcdef;x " + rest}) {
+            leaks.add(new String[] {rest, said(text)});
+        }
+        // other ways to write it
+        for (String text : new String[] {"authz=\"" + one + "\"", "{\"signature\": \"" + one + "\"}", "signature: " + one, "X-Amz-Signature: " + one, "authz%3D" + one,
+            "x?a=1%26signature%3d" + one, "--authz " + one}) {
+            leaks.add(new String[] {one, said(text)});
+        }
+        for (String text : new String[] {"secret-key=" + mixed, "token-id=" + mixed, "api-key-v2: " + mixed, "X-Token-Value: " + mixed,
+            "{\\\"password\\\":\\\"" + mixed + "\\\"}", "{\\\"access_token\\\":\\\"" + mixed + "\\\"}", "{\\\"api_key\\\":\\\"" + mixed + "\\\"}", "run --token " + mixed,
+            "run --secret " + mixed, "run --api-key " + mixed, "Authorization: Token " + mixed, "Cookie: session=" + mixed, "Set-Cookie: id=" + mixed}) {
+            leaks.add(new String[] {mixed, said(text)});
+        }
+        String macaroon = "MDAxY2xvY2F0aW9u" + "IGh0dHBzOi8vZXhhbXBsZS_5vcmcK-abc";
+        leaks.add(new String[] {macaroon, said("got " + macaroon + " from there")});
+        String line = base64(4, 80);
+        for (String text : new String[] {"x=%0a" + line, "x=%0A" + line, "stderr:" + line, "|" + line, "[err]:" + line, "[" + line + "]", ">" + line, line + ".", line + "_x", line + "|",
+            "a\\n" + line}) {
+            leaks.add(new String[] {line.substring(10, 70), said(text)});
+        }
+        // an envelope whose lines are messages of their own, with or without others between them; its short lines
+        for (boolean others : new boolean[] {false, true}) {
+            for (String mark : new String[] {"", "stderr:", "|", "[err]:", "> "}) {
+                for (String behind : new String[] {"", ".", "_"}) {
+                    String[] lines = {begin, mark + cipher + behind, mark + tail + behind, mark + envelope + behind, end};
+                    for (String piece : new String[] {cipher.substring(0, 20), tail.substring(20), envelope}) {
+                        leaks.add(new String[] {piece, messages(others, lines)});
+                        leaks.add(new String[] {piece, messages(others, Arrays.copyOf(lines, 4))}); // never ended
+                        leaks.add(new String[] {piece, messages(others, Arrays.copyOfRange(lines, 1, 5))}); // begun before the trace
+                    }
+                }
+            }
+        }
+        // ... and with continuation lines, and the header alone in one message
+        leaks.add(new String[] {envelope, said("x?authz=" + begin) + said(cipher.substring(0, 30)) + envelope + "\n" + said("after")});
+        leaks.add(new String[] {tail.substring(20), said(begin + "\n" + cipher) + said(tail) + said("after")});
+        return leaks;
+    }
+
+    /** Masked, or withheld, never through: in the text with all its lines and in the one without the course. */
+    static void everyPlantedCaseIsMaskedOrWithheld(Path dir) {
+        List<String[]> leaks = leaks();
+        for (String[] leak : leaks) {
+            TraceText made = of(leak[1]);
+            check(!made.failed, "made", leak[1]);
+            check(!unpacked(made.lean).contains(leak[0]) && !unpacked(made.all).contains(leak[0]), "through", leak[1], unpacked(made.lean), made.withheld);
+        }
+        check(leaks.size() > 200, "cases", leaks.size());
+    }
+
+    /** What an ordinary trace has, which looks a little like the rest: none of it is to be withheld. */
+    static void ordinaryTextsAreNotWithheld(Path dir) {
+        String[] ordinary = {"Uploading file to root://se.example.org:1094//eos/alice/data/2023/LHC23zzh/544116/apass5/0550/o2AOD/AOD.root",
+            "Downloading /alice/cern.ch/user/a/aliprod/LHC24/x.root (Size: 12345678)", "Copying root://se.example.org:1094//pnfs/example.org/data/alice/aa/1234567890abcdefABCDEF.root",
+            "md5sum d41d8cd98f00b204e9800998ecf8427e  o2sim.log", "guid: 1a2b3c4d-1234-5678-9abc-def012345678 size 42", "Job asks for a TTL of 72000 seconds",
+            "root://se//f?authz=-----BEGIN SEALED CIPHER-----\n" + base64(1, 64) + "\n-----END SEALED CIPHER-----\n-----BEGIN SEALED ENVELOPE-----\n" + base64(2, 64)
+                    + "\n-----END SEALED ENVELOPE----- /tmp/f", "o2-sim-digitizer-workflow --configKeyValues HBFUtils.startTime=1 --shm-segment-size 2000000000 --session 1234",
+            "export APMON_CONFIG='mon.example.org' && echo ready", "The token certificate expires in 3600 s", "Signature verified, authorization failed for the old one",
+            "Pinning job to CPUs 7,6,5", "Uploading /alice/sim/2024/LHC24abc1/anchored01+run/0/545289/001/AO2D.root to ALICE::CERN::EOS",
+            "Running JAliEn JobAgent /1.6.1-1 on wn1.example.org", "a text ----- END of the job ----- and more", "Password:"};
+        for (String one : ordinary) {
+            TraceText made = of(said(one) + said("next"));
+            check(made.withheld == null, "withheld", one, made.withheld);
+        }
+        // a header left open, with nothing that could be its lines behind it
+        check(of(said("-----BEGIN SEALED CIPHER-----") + said("the copy failed") + said("Uploading /alice/x to CERN")).withheld == null, "an open header alone");
     }
 
     private static void is(String text, String expected) {
@@ -125,7 +226,9 @@ final class TextUnits {
      */
     static void textsMadeToHurtAreNoTrouble(Path dir) {
         String[] made = {"-----BEGIN X-----", "-----BEGIN ", "-----BEGIN X-----\n", "aB3", "a", "password=", "token   =   ", "://a:b", "://", "eyJaaaaaaaaaaaa", "eyJ",
-            "=aB3aB3aB3aB3aB3aB3aB3", " ", "secret", "token", "api_key", "APMON_CONFIG=", "pwd ", "-pwd ", "bearer ", "signature=", "X=", "1700000001 [proc      ]: 00:00:28 28 165.78 0.19\n"};
+            "=aB3aB3aB3aB3aB3aB3aB3", " ", "secret", "token", "api_key", "APMON_CONFIG=", "pwd ", "-pwd ", "bearer ", "signature=", "X=", "1700000001 [proc      ]: 00:00:28 28 165.78 0.19\n", "password=\"", "password=<masked> ", "password=\"<masked>",
+            "authz=", "signature: ", "token-", "secret-", "Authorization: ", "cookie=", "MDAx", "APMON_CONFIG=a <masked> ", "://a:<masked>@", "-----BEGIN\n1700000001 [x]: ",
+            "1700000001 [x]: -----BEGIN X-----\n", "1700000001 [x]: -----END X-----\n", "1700000001 [x]: aaaaaaaaaaaaaaaaaaaa\n", "[err]:", "stderr:aB3", "%0aaB3", "<masked>", "<masked>%0A"};
         for (String piece : made) {
             for (int size : new int[] {TraceText.LIMIT, 1 << 20}) {
                 String text = piece.repeat(size / piece.length());
@@ -297,6 +400,30 @@ final class TextUnits {
         }
     }
 
+    /**
+     * A signed access is one word, an address or one written as in an address: where a cut falls into it, inside a long message,
+     * nothing of its signature is left without what says what it is.
+     */
+    static void aSignedPassAcrossACutLeavesNothingOfIt(Path dir) {
+        String signature = "0123456789abcdef".repeat(8);
+        String plain = "root://se.example.org//f?authz=turl=root://se.example.org//f&access=read&expires=1700000000&signature=" + signature;
+        String encoded = "root://se.example.org//f?authz=turl%3Droot%253A%252F%252Fse.example.org%252Ff%26expires%3D1700000000%26signature%3D" + signature;
+        String word = "word ".repeat(5_000) + "\n"; // a message without another one near
+        for (String pass : new String[] {plain, encoded}) {
+            for (int at = 0; at < pass.length(); at += 17) {
+                for (boolean atTheTail : new boolean[] {true, false}) {
+                    int before = atTheTail ? TraceText.HALF + 2000 : TraceText.HALF - at;
+                    int behind = atTheTail ? TraceText.HALF - (pass.length() - at) : TraceText.HALF + 2000;
+                    String head = word.repeat(before / word.length() + 1);
+                    String tail = word.repeat(behind / word.length() + 1);
+                    String text = head.substring(head.length() - before + 1) + " " + pass + " " + tail.substring(0, behind - 1);
+                    String out = unpacked(of("1700000000 [trace     ]: " + text).lean);
+                    for (int i = 0; i + 16 <= signature.length(); i += 16) check(!out.contains(signature.substring(i, i + 12)), "a piece of the signature", at, atTheTail);
+                }
+            }
+        }
+    }
+
     /** A long course is no reason to shorten what is left without it. */
     static void theLinesOfTheCourseGoBeforeATextIsJudgedLong(Path dir) {
         StringBuilder course = new StringBuilder("100 [state     ]: Job state transition from ASSIGNED to STARTED\n");
@@ -439,6 +566,7 @@ final class TextUnits {
             {"at 2001:db8:0:1:1:1:1:1 now", "at  now"},
             {"run 00:00:28 of one.C and AO2D.root", "run 00:00:28 of one.C and AO2D.root"},
             {"?authz=abc&signature=def", "?authz=&signature="},
+            {"?authz=<masked envelope>\n<masked envelope> /tmp/f password=<masked>", "?authz=<masked envelope>\n<masked envelope> /tmp/f password=<masked>"},
         };
         for (String[] one : cases) check(Learn.nameless(one[0], persons).equals(one[1]), "nameless", one[0], Learn.nameless(one[0], persons));
         check(Learn.machines("in /alice/cern.ch/user/a.b") == 0 && Learn.machines("on eos.cern.ch and b.example.pl") == 2, "parts of paths are no machines");

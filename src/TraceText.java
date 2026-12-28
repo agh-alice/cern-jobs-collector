@@ -167,6 +167,8 @@ final class TraceText {
 
     private static Kept kept(String text, Usage course) {
         String clean = storable(text);
+        // before the mask, which takes one message at a time and would not know the pieces for what they are
+        if (Envelopes.overSeveralMessages(clean)) return withheld(Envelopes.SPLIT, false, 0, 0);
         Behind whole = behind(clean);
         String lean = whole.text;
         boolean masked = whole.masked;
@@ -189,8 +191,13 @@ final class TraceText {
         if (found == null && !lean.equals(whole.text)) found = Secrets.in(lean);
         long searchNanos = System.nanoTime() - began;
         if (found == null) return new Kept(whole.text, lean, masked, null, maskNanos, searchNanos);
-        String instead = "text withheld: " + found;
-        return new Kept(instead, instead, masked, found, maskNanos, searchNanos);
+        return withheld(found, masked, maskNanos, searchNanos);
+    }
+
+    /** The line that stands for a text in which something is: it says by what, and nothing of the text. */
+    private static Kept withheld(String kind, boolean masked, long maskNanos, long searchNanos) {
+        String instead = "text withheld: " + kind;
+        return new Kept(instead, instead, masked, kind, maskNanos, searchNanos);
     }
 
     /** A text behind the mask, whether that has changed it, and how long it took. */
@@ -299,7 +306,17 @@ final class TraceText {
         for (int line = text.indexOf('\n', from - 1); line >= 0 && line - from < NEAR; line = text.indexOf('\n', line + 1)) {
             if (message(text, line + 1)) return text.substring(line + 1);
         }
+        // Inside a message the first word is what a cut has left of one. A signed access is one word: without what stood
+        // before it, nothing says what its pieces are.
+        for (int at = from; !ends(text.charAt(from - 1)) && at < text.length() && at - from < NEAR; at++) {
+            if (ends(text.charAt(at))) return text.substring(at + 1);
+        }
         return text.substring(from);
+    }
+
+    /** Whether a word ends here. */
+    private static boolean ends(char c) {
+        return Character.isWhitespace(c) || c == '"' || c == '\'';
     }
 
     /** The text without these lines, each as often as it is named. */

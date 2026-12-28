@@ -66,6 +66,7 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         }
         for (Kind kind : QUESTIONS) times.put(kind, new Times());
         for (String kind : Secrets.kinds()) textWithheld.put(kind, 0L);
+        textWithheld.put(Envelopes.SPLIT, 0L);
     }
 
     private static String request(Kind kind, String result) {

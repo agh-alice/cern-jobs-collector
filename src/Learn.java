@@ -38,7 +38,8 @@ final class Learn {
     private static final Pattern WORD = Pattern.compile("[A-Za-z0-9]{3,60}+");
     /** What names a person, a machine or one job, and what takes its place. */
     private static final String[][] NAMELESS = {
-        {"(?i)\\b(authz|signature)=[^\\s\"'&]+", "$1="},
+        // not a mask: what is left of one would be taken for a value by the search, and its whole piece dropped
+        {"(?i)\\b(authz|signature)=(?!<masked)[^\\s\"'&]+", "$1="},
         {"(/user/\\w/)" + NOT_PRODUCTION + "[^\\s,;)\\]\"']*", "$1"},
         {"(\\binserted by )" + NOT_PRODUCTION + "\\S+", "$1"},
         {"(\\b(?:node|spyurl): )\\S+", "$1"},

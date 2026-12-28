@@ -174,7 +174,8 @@ something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)
   Where the course is not written (switched off, or the database refuses it), the text keeps them.
 - **What is masked:** CERN's access envelopes, the parts behind `authz=` and `signature=`, passwords, tokens, keys, long
   random texts. The text is searched once more behind the mask; if something is found there, the line
-  `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it.
+  `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it. So is a text in which
+  an envelope stands over several messages (`an envelope over several messages`).
 - **A text above 524,288 bytes** keeps its beginning and its end, with a line between them that says how much is missing.
 - **A text that cannot be made, or that the database refuses,** is the line `text not kept: could not be made`, counted in
   `job_details_text_refused_total`; the log says why.
