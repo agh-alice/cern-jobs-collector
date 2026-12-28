@@ -9,6 +9,7 @@ import dataclasses
 import hashlib
 import os
 import random
+import re
 import subprocess
 import time
 import zlib
@@ -20,6 +21,8 @@ from test_reruns import FASTER, JOB, noted, read_again, record, report, runs_aga
 from test_rows import check_metrics
 from test_usage import courses, started
 
+#: the most bytes of UTF-8 that a text is kept with
+LIMIT = 1 << int(re.search(r"static final int LIMIT = 1 << (\d+);", (rig.REPO / "src/TraceText.java").read_text())[1])
 #: made up, as TextTool would make one
 WORDS = b"1700000000 [state     ]: Job state transition from WAITING to ASSIGNED |=| procinfotime: \n1700000000 [trace     ]: Running JAliEn JobAgent\n"
 CIPHER = "-----BEGIN SEALED CIPHER-----\nAb3dEf6hIj9lMn2pQr5t\n-----END SEALED CIPHER-----"
@@ -34,7 +37,7 @@ def texts(landing) -> dict[int, str]:
     found = {}
     for job, words, packed, md5 in landing.rows("SELECT job_id, words, packed, md5 FROM trace_text JOIN trace_text_dictionary USING (dictionary)"):
         unpacking = zlib.decompressobj(zdict=bytes(words))
-        out = unpacking.decompress(bytes(packed), 1 << 20)
+        out = unpacking.decompress(bytes(packed), LIMIT)
         assert unpacking.eof and hashlib.md5(out).hexdigest() == md5
         found[job] = out.decode()
     return found

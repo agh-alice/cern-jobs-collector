@@ -22,14 +22,14 @@ import java.util.zip.Inflater;
  */
 final class TraceText {
     /**
-     * The most bytes of UTF-8 that a text is kept with: many long texts of one error would else fill a partition of the lake.
-     * The loader takes up to 1 MiB.
+     * The most bytes of UTF-8 that a text is kept with, and the most that whoever loads them bears. The longest real texts had
+     * some 350 kB: jobs that CERN had put back again and again, with what each run did (docs/decisions/0013).
      */
-    static final int LIMIT = 1 << 17;
+    static final int LIMIT = 1 << 19;
     /** Of a longer text at most so many bytes of each end are kept, with a line between them. */
     static final int HALF = (LIMIT - 100) / 2;
-    /** So many characters before or after a cut the start of a message is looked for. */
-    private static final int NEAR = LIMIT / 8;
+    /** So many characters before or after a cut the start of a message is looked for: 16 Ki. */
+    private static final int NEAR = LIMIT / 32;
     /** Where a message begins: its time and its tag, as Mask reads them. */
     private static final Pattern MESSAGE = Pattern.compile("[ \\t]*\\d{9,11} \\[[^\\]\\n]{0,12}\\]:");
     /** What stands for a text that could not be made: an empty one says that nothing was left. */

@@ -231,11 +231,9 @@ final class TextUnits {
     }
 
     static void aTextAboveTheLimitIsShortenedInItsMiddle(Path dir) {
-        check(TraceText.LIMIT == 131_072, "the limit that was agreed", TraceText.LIMIT);
+        check(TraceText.LIMIT == 524_288, "the limit that was agreed", TraceText.LIMIT);
         StringBuilder messages = new StringBuilder();
-        for (int i = 0; bytes(messages.toString()) < 4 * TraceText.LIMIT; i += 100) {
-            for (int j = i; j < i + 100; j++) messages.append("1700000000 [trace     ]: message ").append(j).append("\n  goes on \u017C\u00F3\u0142\u0107 \uD834\uDD1E\n  and ends\n");
-        }
+        for (int j = 0; messages.length() < 2 * TraceText.LIMIT; j++) messages.append("1700000000 [trace     ]: message ").append(j).append("\n  goes on \u017C\u00F3\u0142\u0107 \uD834\uDD1E\n  and ends\n");
         String text = messages.toString();
         String out = unpacked(of(text).lean);
         check(bytes(out) <= TraceText.LIMIT && bytes(out) > TraceText.LIMIT - 1000, "bytes", bytes(out));
@@ -281,10 +279,11 @@ final class TextUnits {
         String[][] around = {{message, "\n1700000001 [trace     ]: ", "\n1700000002 [trace     ]: "}, {"word word word\n", "", ""}, {"word ", "", ""}};
         for (String[] one : around) {
             for (boolean atTheTail : new boolean[] {false, true}) {
-                for (int at = 0; at < pass.length(); at += 29) {
-                    // so that the cut falls `at` characters into the pass: it is HALF from the start, or from the end
-                    int before = atTheTail ? 2 * TraceText.LIMIT : TraceText.HALF - at;
-                    int behind = atTheTail ? TraceText.HALF - (pass.length() - at) : 2 * TraceText.LIMIT;
+                for (int at = 0; at < pass.length(); at += 37) {
+                    // so that the cut falls `at` characters into the pass: it is HALF from the start, or from the end. The other
+                    // side is just long enough for the text to be cut at all.
+                    int before = atTheTail ? TraceText.HALF + 2000 : TraceText.HALF - at;
+                    int behind = atTheTail ? TraceText.HALF - (pass.length() - at) : TraceText.HALF + 2000;
                     String head = one[0].repeat(before / one[0].length() + 1).substring(0, before - one[1].length()) + one[1];
                     String tail = one[2] + one[0].repeat(behind / one[0].length() + 1).substring(0, behind - one[2].length());
                     String out = unpacked(of(head + pass + tail).lean);
@@ -302,7 +301,8 @@ final class TextUnits {
         StringBuilder course = new StringBuilder("100 [state     ]: Job state transition from ASSIGNED to STARTED\n");
         for (int i = 0; i < 1000; i++) course.append(proc(200 + 600L * i, 600 * i + 1));
         String rest = "1700000000 [trace     ]: " + "word ".repeat(14) + "\n";
-        String text = course + rest.repeat(60_000 / rest.length()) + "1700000001 [trace     ]: authz=Ab3dEf6h\n";
+        // without the course it fits, with the 100 kB of the course it does not
+        String text = course + rest.repeat((TraceText.LIMIT - 40_000) / rest.length()) + "1700000001 [trace     ]: authz=Ab3dEf6h\n";
         check(bytes(text) > TraceText.LIMIT, "as meant", bytes(text));
         TraceText made = of(text);
         String lean = unpacked(made.lean);

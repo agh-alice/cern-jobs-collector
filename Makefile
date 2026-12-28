@@ -73,7 +73,7 @@ export PATH := $(TOOLS):$(PATH)
 CHECK := build/check/bin
 TEST := build/test/bin
 SCRIPTS := $(wildcard scripts/*.sh tests/*.sh)
-LONG := acceptance or off_switch or backlog or MadeToHurt or cut_at_every_place or test_text.py
+LONG := acceptance or off_switch or backlog or MadeToHurt or cut_at_every_place or AcrossACut or test_text.py
 
 ##@ General
 

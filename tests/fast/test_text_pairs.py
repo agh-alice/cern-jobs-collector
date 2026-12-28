@@ -11,9 +11,8 @@ import zlib
 
 from stand_in import REPO
 
-#: the most bytes of UTF-8 that the fetcher keeps of a text, and the most the loader takes
+#: the most bytes of UTF-8 that the fetcher keeps of a text, and the loader bears
 LIMIT = 1 << int(re.search(r"static final int LIMIT = 1 << (\d+);", (REPO / "src/TraceText.java").read_text())[1])
-LOADERS = 1 << 20
 
 
 def test_the_made_up_texts_come_back_as_the_loader_reads_them():
@@ -23,8 +22,8 @@ def test_the_made_up_texts_come_back_as_the_loader_reads_them():
     for case in pair["cases"]:
         text = case["text"] if "text" in case else case["unit"] * case["times"] + case["end"]
         unpacking = zlib.decompressobj(zdict=words)
-        out = unpacking.decompress(base64.b64decode(case["packed"]), LOADERS)
+        out = unpacking.decompress(base64.b64decode(case["packed"]), LIMIT)
         assert unpacking.eof and not unpacking.unconsumed_tail, case["name"]
         assert out == text.encode() and hashlib.md5(out).hexdigest() == case["md5"] and len(out) == case["bytes"], case["name"]
-        assert "\0" not in text and len(out) <= LIMIT <= LOADERS
+        assert "\0" not in text and len(out) <= LIMIT
     assert pair["cases"][-1]["bytes"] == LIMIT - 1

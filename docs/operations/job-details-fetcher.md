@@ -167,7 +167,7 @@ something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)
 |---|---|
 | `job_id` | as in `trace` |
 | `dictionary` | the number in `trace_text_dictionary` of the dictionary that `packed` is packed with |
-| `packed` | the text in UTF-8, at most 131,072 bytes, as zlib with that dictionary |
+| `packed` | the text in UTF-8, at most 524,288 bytes, as zlib with that dictionary |
 | `md5` | of the unpacked bytes |
 
 - **What is left out** is only what `trace_usage` gives back: the lines of the course of the last run but its first one.
@@ -175,7 +175,7 @@ something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)
 - **What is masked:** CERN's access envelopes, the parts behind `authz=` and `signature=`, passwords, tokens, keys, long
   random texts. The text is searched once more behind the mask; if something is found there, the line
   `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it.
-- **A text above 131,072 bytes** keeps its beginning and its end, with a line between them that says how much is missing.
+- **A text above 524,288 bytes** keeps its beginning and its end, with a line between them that says how much is missing.
 - **A text that cannot be made** is the line `text not kept: could not be made`, counted in
   `job_details_text_refused_total`; the log says why.
 - **Every write of a row of `trace` writes its row here,** in the same statement, once there is a dictionary. An empty text:

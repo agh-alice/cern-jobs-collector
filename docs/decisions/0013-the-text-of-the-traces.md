@@ -6,7 +6,7 @@
 
 **Decision.** `trace_text`, one row a job, written in the statement that writes the row of `trace`, replaced as a whole, never deleted; its dictionaries in `trace_text_dictionary`. In order:
 
-1. **At most 131,072 bytes of UTF-8** (128 KiB): many long texts of one error would else fill a partition of the lake. Of a longer text the beginning and the end are kept, about half each, cut where a message begins if one does within 16 KiB, else on a whole character, with a line between them that says how many bytes are left out. This comes before the mask, which takes each end for itself, so it cannot take that line along. No NUL, no half of a surrogate pair.
+1. **At most 524,288 bytes of UTF-8** (512 KiB). Of 9,785 real texts, by their length (28 December 2026), 99% were under 20 kB and the longest had 354 kB; 15 had 310 to 355 kB. Those are no floods of one line but jobs that CERN had put back up to 26 times, with what each run did: a limit of 128 KiB, as first asked for so that many long texts of one error could not fill a partition of the lake, would have cut just that. Those who load the table bear 512 KiB, not 1 MiB. Of a longer text the beginning and the end are kept, about half each, cut where a message begins if one does within 16 KiB, else on a whole character, with a line between them that says how many bytes are left out. This comes before the mask, which takes each end for itself, so it cannot take that line along. No NUL, no half of a surrogate pair.
 2. **The mask** (`src/Mask.java`) comes next. It is the one that was tried on real texts, frozen: a test holds its checksum, and a change needs a new proof.
 3. **What is left out** is what `trace_usage` gives back: the lines of the course of the last run but its first, one rule with `Usage`. Where the course is not written, the text keeps them. The lines go before a text is judged too long.
 4. **A second net:** what is left is searched for the kinds of secrets that the search beside the mask knows (`src/Secrets.java`). If it finds one, the line `text withheld: KIND` is written instead, and counted.
@@ -67,6 +67,6 @@ One, made on purpose by `make trace-text-dictionary`; the fetcher learns nothing
 - Texts are kept from the first trace after there is a dictionary; CERN has the earlier ones for 5 days only, and none is read again for this.
 - With `fetcher.text: false` the tables are not touched: a job that runs again meanwhile keeps the text of its earlier run.
 - A dictionary number that the table does not have would refuse every text: none is ever removed.
-- Whoever loads `trace_text` further unpacks each, checks its md5 and refuses more than 1 MiB; the fetcher writes an eighth of that at most.
+- Whoever loads `trace_text` further unpacks each and checks its md5; the fetcher writes 524,288 bytes at most.
 - A value whose word stands on the other side of a cut (`password=` before it, the value behind) is not known as one. It takes a message of more than 16 KiB with the cut just there; envelopes are not concerned. `tests/trace_text_pairs.json` has made-up pairs for the tests of both.
 - Nothing here deletes from `trace_text`: its rows leave by the retention of `landing`.
