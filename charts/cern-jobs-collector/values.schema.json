@@ -107,6 +107,7 @@
         "nobodyAsks": {"type": "boolean"},
         "server": {"type": "string", "pattern": "^[^:\\s]+:[0-9]+$"},
         "usage": {"type": "boolean"},
+        "text": {"type": "boolean"},
         "resources": {"type": "object"}
       }
     },

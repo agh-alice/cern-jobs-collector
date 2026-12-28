@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# A new dictionary for trace_text (docs/decisions/0013), made of the texts of the traces that the fetcher reads while this
+# runs, masked, and written into trace_text_dictionary with the next number. The fetcher packs with it from within a minute.
+# A second program in the fetcher's container: it asks CERN nothing, writes no text anywhere, and prints counts only.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+. "$(dirname "$0")/cluster.sh"
+texts=${TEXTS:-2000}
+minutes=${MINUTES:-30}
+[[ $texts =~ ^[0-9]{3,5}$ ]] || die "TEXTS= is a number, 100 at least"
+[[ $minutes =~ ^[0-9]{1,3}$ ]] || die "MINUTES= is a number"
+cluster_was_given
+which_cluster
+name=$(deployment fetcher)
+echo "Makes a new dictionary for the texts of the traces in deployment/$name, of $texts of them, for $minutes minutes at most"
+confirmed
+# shellcheck disable=SC2016 # expanded in the pod
+kube exec "deployment/$name" --container=fetcher -- sh -c 'cd /app && exec java -Xmx400m -Dfile.encoding=UTF-8 -cp "fetcher:bin$(printf ":%s" lib/*.jar)" TextTool dictionary "$1" "$2"' sh "$texts" "$minutes"

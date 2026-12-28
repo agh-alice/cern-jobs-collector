@@ -6,7 +6,7 @@ Collects data about the jobs of the ALICE experiment at CERN, as they run on the
 |---|---|---|
 | **MLClient**, the inherited collector | MonALISA, ALICE's monitoring system: reports of the running jobs of all sites | one row per job: `job_info` |
 | **jobs-collector**, the new one | MonALISA: every change of status of every job, and CERN's counts of jobs by site, every two minutes | one row per change: `job_status_changes`; the counts: `job_counts`; with `JOB_INFO` on, one row per job that runs: `job_info`, as MLClient does |
-| **job details fetcher** | JAliEn, ALICE's Grid middleware: description (JDL), status and trace of each job | `mon_jdls`, `trace`, from the trace how CPU, memory and disk went in `trace_usage`, and in `job_info` the status with what CERN's queue says of the job |
+| **job details fetcher** | JAliEn, ALICE's Grid middleware: description (JDL), status and trace of each job | `mon_jdls`, `trace`, from the trace how CPU, memory and disk went in `trace_usage` and its masked text in `trace_text`, and in `job_info` the status with what CERN's queue says of the job |
 
 ```mermaid
 flowchart LR

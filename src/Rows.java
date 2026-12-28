@@ -59,20 +59,38 @@ final class Rows {
         "disk_max_mb integer[]"}; // as Usage and files/job-tables.sql have them
     private static final String USAGE_COLUMNS = Arrays.stream(USAGE_LISTS).map(c -> c.split(" ")[0]).collect(Collectors.joining(", "));
     /**
-     * TRACES, and in the same statement, for the rows of trace that it writes and for no others, their rows of trace_usage
-     * (Usage): with empty lists where the trace has no line of a course. Nothing is ever deleted there: whoever loads it
-     * further goes by what was written. After the parameters of TRACES: the jobs with a row, then for each list of trace_usage
-     * the text of each job's array, as one array of texts: unnest would take arrays of different lengths apart (PostgreSQL,
-     * functions-array). Returns how many rows of trace and of trace_usage it has written, and the lines in the latter.
+     * For the rows of trace that a statement writes and for no others, their rows of trace_usage (Usage): with empty lists where
+     * the trace has no line of a course. Nothing is ever deleted there: whoever loads it further goes by what was written. The
+     * parameters: the jobs with a row, then for each list the text of each job's array, as one array of texts: unnest would take
+     * arrays of different lengths apart (PostgreSQL, functions-array).
      */
-    static final String TRACES_AND_USAGE = FLAGGED + ", written AS (" + TRACE_ROWS + " RETURNING t.job_id), "
-            + "kept AS (INSERT INTO trace_usage (job_id, " + USAGE_COLUMNS + ") SELECT job_id, "
+    private static final String KEPT = "kept AS (INSERT INTO trace_usage (job_id, " + USAGE_COLUMNS + ") SELECT job_id, "
             + Arrays.stream(USAGE_LISTS).map(c -> c.replace(" ", "::")).collect(Collectors.joining(", "))
             + " FROM unnest(?::bigint[]" + ", ?::text[]".repeat(USAGE_LISTS.length) + ") v (job_id, " + USAGE_COLUMNS + ") "
             + "JOIN written USING (job_id) ON CONFLICT (job_id) DO UPDATE SET "
             + Arrays.stream(USAGE_COLUMNS.split(", ")).map(c -> c + " = excluded." + c).collect(Collectors.joining(", "))
-            + " RETURNING cardinality(run_seconds) AS lines) "
-            + "SELECT (SELECT count(*) FROM written), count(*), coalesce(sum(lines), 0) FROM kept";
+            + " RETURNING cardinality(run_seconds) AS lines)";
+    /**
+     * And their rows of trace_text (TraceText), in the same way: a row is replaced as a whole and none is deleted. The
+     * parameters: the jobs with a text, their dictionaries, the packed bytes and their md5.
+     */
+    private static final String TEXTS = "texts AS (INSERT INTO trace_text (job_id, dictionary, packed, md5) SELECT job_id, dictionary::integer, packed, md5 "
+            + "FROM unnest(?::bigint[], ?::text[], ?::bytea[], ?::text[]) v (job_id, dictionary, packed, md5) JOIN written USING (job_id) "
+            + "ON CONFLICT (job_id) DO UPDATE SET dictionary = excluded.dictionary, packed = excluded.packed, md5 = excluded.md5 RETURNING job_id)";
+
+    /**
+     * TRACES, and in the same statement the rows of trace_usage, of trace_text, or of both (KEPT, TEXTS), after its parameters
+     * and theirs in this order. Returns how many rows of trace it has written; with trace_usage, then the rows written there and
+     * the lines in them; with trace_text, then the jobs whose text it has written.
+     */
+    static String traces(boolean usage, boolean text) {
+        if (!usage && !text) return TRACES;
+        return FLAGGED + ", written AS (" + TRACE_ROWS + " RETURNING t.job_id)" + (usage ? ", " + KEPT : "") + (text ? ", " + TEXTS : "")
+                + " SELECT (SELECT count(*) FROM written)"
+                + (usage ? ", (SELECT count(*) FROM kept), (SELECT coalesce(sum(lines), 0) FROM kept)" : "")
+                + (text ? ", (SELECT array_agg(job_id) FROM texts)" : "");
+    }
+
     /**
      * Leaves rows alone that say so already: the nightly reads every row that was written. No submit time (null here, 0 or
      * less from CERN) replaces none: whether GetPS fills it in as the collector's GetJob does, only CERN's servers can show.

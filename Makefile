@@ -56,12 +56,15 @@ KEY :=
 PASSPHRASE_FILE :=
 SINCE :=
 UNTIL :=
+JOB :=
+TEXTS :=
+MINUTES :=
 RESOLUTION :=
 SITE :=
 # yes, if the cluster was named on the command line and not only inherited from the environment
 CLUSTER_GIVEN := $(if $(or $(and $(filter command,$(origin KUBECONFIG)),$(KUBECONFIG)),$(and $(filter command,$(origin CONTEXT)),$(CONTEXT))),yes)
 export KUBECONFIG CONTEXT CLUSTER_GIVEN NAMESPACE RELEASE MLCLIENT COLLECTOR FETCHER DB_POD DB_NAMESPACE DB_CONTAINER DB_NAME DB_TIMEOUT
-export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE SINCE UNTIL RESOLUTION SITE
+export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE SINCE UNTIL RESOLUTION SITE JOB TEXTS MINUTES
 
 CHART := charts/cern-jobs-collector
 CHART_VERSION = $(shell sed -n 's/^version: //p' $(CHART)/Chart.yaml)
@@ -191,6 +194,10 @@ traces-out-of-date: ## The numbers of the jobs whose trace may be of an earlier 
 counts: ## CERN's counts of jobs by site as CSV: SINCE=, UNTIL=, RESOLUTION=2m, 1h or 1d, SITE= ('*' for all)
 	@scripts/counts.sh
 
+.PHONY: trace-text
+trace-text: ## The text of JOB='s trace as trace_text has it, unpacked
+	@scripts/trace-text.sh
+
 .PHONY: logs
 logs: ## The log of PART=mlclient, collector or fetcher; TAIL=50, FOLLOW=yes
 	@scripts/logs.sh
@@ -224,6 +231,10 @@ mlclient-restart: ## Restart MLClient: after a new certificate or password
 .PHONY: collector-restart
 collector-restart: ## Restart the new collector, one pod after the other: after a new password
 	@scripts/restart.sh collector
+
+.PHONY: trace-text-dictionary
+trace-text-dictionary: ## A new dictionary for trace_text, made of the texts the fetcher reads now: TEXTS=2000, MINUTES=30
+	@scripts/trace-text-dictionary.sh
 
 .PHONY: certificate-renew
 certificate-renew: ## Put CERTIFICATE=, KEY= and PASSPHRASE_FILE= (all files) into SECRET=, if they belong together

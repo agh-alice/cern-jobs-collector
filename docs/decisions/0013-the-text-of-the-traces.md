@@ -1,0 +1,71 @@
+# 13. The text of each job's trace is kept, masked and packed
+
+2026-12-28, accepted. Not live until the proof of the mask on real texts is done.
+
+**Situation.** CERN deletes a trace after 5 days. The fetcher reads each one, keeps from it the row of `trace` and the course ([decision 11](0011-the-course-of-cpu-memory-and-disk.md)), and dropped the rest. The text is to be kept, as something a model can be trained on: in the lake plain, in `landing` on its way only. It is written by any program of any user of the Grid, and CERN's own programs print into it what gives access to files.
+
+**Decision.** `trace_text`, one row a job, written in the statement that writes the row of `trace`, replaced as a whole, never deleted; its dictionaries in `trace_text_dictionary`. In order:
+
+1. **The mask** (`src/Mask.java`) comes first. It is the one that was tried on real texts, frozen: a test holds its checksum, and a change needs a new proof.
+2. **What is left out** is what `trace_usage` gives back: the lines of the course of the last run but its first, one rule with `Usage`. Where the course is not written, the text keeps them.
+3. **At most 1,048,576 bytes of UTF-8**, a longer text shortened in its middle with a line that says how much is missing; no NUL, no half of a surrogate pair.
+4. **A second net:** what is left is searched for the kinds of secrets that the search beside the mask knows (`src/Secrets.java`). If it finds one, the line `text withheld: KIND` is written instead, and counted.
+5. **Packed** with `java.util.zip.Deflater`, level 9, with a preset dictionary ([zlib](https://zlib.net/manual.html)), and the md5 of the unpacked bytes. The loader reads it with Python's `zlib.decompressobj(zdict=words)`.
+
+**Never at the cost of a row of `trace` or of a course.** A text that cannot be made is written empty; one the database refuses is written empty, and if that is refused too, without a row. A table that is missing, may not be written or refuses even the empty row is left alone for a minute. Courses and texts are tried apart, so that neither loses the other. A text is made in threads of its own, so that no connection to CERN waits for it.
+
+## What gives access
+
+CERN's programs print the whole command of a failed copy, with the access envelopes behind `authz=` (read in JAliEn 4f06bf5). One in 50 to 900 texts has them, in bursts.
+
+| | Encrypted (`BEGIN SEALED CIPHER`, `SEALED ENVELOPE`) | Signed (`...&signature=`) |
+|---|---|---|
+| For | one file: read, write once, or delete | the same |
+| **Valid** | **without an end:** written as `EXPIRES: 0`, and the check asks only `expires != 0` | 24 hours |
+
+So nothing of them may be kept: an envelope goes from its header to its end, and of one that is not whole everything to the end of the message, or from its beginning. Passwords, tokens, keys and long random texts were not found in real texts and are masked all the same. A destination of MonALISA's library can carry a password, which is masked.
+
+**The proof** of the mask: on made-up envelopes begun and cut off at every place and written in seven ways, 109,000 cases, nothing is left (`tests/java/Cut.java`); on real texts, masked in the fetcher's pod where they are read and only counted, an earlier form of the mask had touched 309 of 40,504 and nothing was left behind it. A form before this one left pieces in 2 of 24,330: hence the rule about envelopes that are not whole, and the second net. The run for this form, on real texts, comes before it goes live.
+
+Five kinds of the second net took hours on texts made to hurt (a mebibyte of `secretsecret...`, of `eyJ...`): their parts are bounded here, at more than the mask's bounds, so the search can miss a name of more than 200 characters after `secret`, `token` or `key` that the one beside the mask would have found.
+
+## What it costs
+
+Measured on real texts in `landing` (27 December 2026, temporary tables; texts of 6 to 7 kB plain):
+
+| | bytes a row, with key and TOAST | to pack one |
+|---|---|---|
+| plain, PostgreSQL's lz4 or pglz | 3,132, 2,956 | 0.03, 0.1 ms |
+| zstd 19 alone | 1,950 | 6.8 ms |
+| **deflate 9 with a dictionary of 32 KB** (zstd's trainer) | **786, on later and longer texts 1,012** | 0.75 ms |
+| the same, the dictionary without names | **1,121** on those | |
+| zstd 3 with 32, 110, 256 KB | 781, 744, 738 | 0.1 to 0.2 ms |
+| zstd 19 with 32, 110, 256 KB | 631, 584, 567 | 8 to 10 ms |
+
+Some 1,120 bytes a row: 13 GB for 14 days in `landing` at 820,000 jobs a day, some 0.2 TB a year in the lake, which the owner has agreed to.
+
+The fetcher's processors: some 30 ms a text of 7 kB (on made-up ones, a shared machine), the mask 10, the two searches 8 each (one with the course's lines, one without), packing 3. At 10 jobs a second a third of a processor, at the busiest hour of 2018 to 2026, 42 a second, some 1.3.
+
+**Why not zstd.** It is one library more on two sides, the fetcher and the loader, for about a quarter less (567 to 631 bytes against 786, at 8 to 10 ms a text; at its fast level no gain at all).
+
+## The dictionary
+
+One, made on purpose by `make trace-text-dictionary`; the fetcher learns nothing by itself, and without one writes no text. It is made of real text behind the mask, so it lies in its table and in the database's backups only, never in this repository. The names of persons, of machines and the numbers of jobs are taken out first. What is left is learnt as zstd's own dictionary builder does it ([COVER](https://github.com/facebook/zstd/blob/dev/lib/dictBuilder/cover.c), after [Liao, Petri, Moffat and Wirth](https://doi.org/10.1145/2872427.2883042)): of each part of the texts the segment whose pieces of 8 bytes are in the most texts, the best at the end, where deflate reaches them with the fewest bits (zlib's manual, `deflateSetDictionary`). Only pieces that stand in at least 5 texts, and in 1 of 200, go in, as [Cloudflare's dictator](https://github.com/vkrasnov/dictator) does with its threshold: a name that the rules do not know stays out unless many texts have it. The whole is searched once more for every kind, those that are no secrets too, and not written if one is in it. A new one gets the next number; none is changed or removed, as the rows name theirs.
+
+**When a new one is due.** `packed_mean` says what a later text took packed with it when it was made. `make verify` says so when the texts of a day take a quarter more. No alert.
+
+## Considered
+
+| | |
+|---|---|
+| zstd's trainer, or dictator | another library or program in the image for what some 60 lines do |
+| the text plain in `landing` | some 3,500 bytes a row, 40 GB for 14 days |
+| leaving the changes of state out, too | 27 bytes a row in the lake, and the one thing that says when the run began |
+
+## Consequences
+
+- Texts are kept from the first trace after there is a dictionary; CERN has the earlier ones for 5 days only, and none is read again for this.
+- With `fetcher.text: false` the tables are not touched: a job that runs again meanwhile keeps the text of its earlier run.
+- A dictionary number that the table does not have would refuse every text: none is ever removed.
+- Whoever loads `trace_text` further unpacks each, checks its md5 and refuses more than 1,048,576 bytes. `tests/trace_text_pairs.json` has made-up pairs for the tests of both.
+- Nothing here deletes from `trace_text`: its rows leave by the retention of `landing`.

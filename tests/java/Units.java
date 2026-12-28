@@ -835,8 +835,8 @@ final class Units {
         work.lineUp();
         List<Work.Job> job = List.of(one(work));
         Instant now = Instant.now();
-        Writer.Answer earlier = new Writer.Answer(1, now, Kind.TRACE, job, null, null, null);
-        Writer.Answer later = new Writer.Answer(1, now.plusSeconds(1), Kind.TRACE, job, null, null, null);
+        Writer.Answer earlier = new Writer.Answer(1, now, Kind.TRACE, job, null, null, null, null);
+        Writer.Answer later = new Writer.Answer(1, now.plusSeconds(1), Kind.TRACE, job, null, null, null, null);
         check(Writer.latest(List.of(earlier, later)).get(1L) == later, "in the order of the questions");
         check(Writer.latest(List.of(later, earlier)).get(1L) == later, "the earlier question's answer came last");
     }

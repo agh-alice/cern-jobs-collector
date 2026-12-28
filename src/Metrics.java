@@ -12,9 +12,11 @@ import java.util.Locale;
 import java.util.Map;
 
 /** What Prometheus reads, in its text format. How many jobs still wait is counted in the database, at every look. */
-final class Metrics implements Usage.Counts {
+final class Metrics implements Usage.Counts, TraceText.Counts {
     private static final double[] BUCKETS = {0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 10, 60};
     private static final Kind[] QUESTIONS = {Kind.STATUS, Kind.TRACE, Kind.JDL};
+    /** So many of the last texts weigh most in the mean of their bytes packed. */
+    private static final int RECENT_TEXTS = 1000;
     /** What Fetcher.RECENT has after the number of jobs, in its order. */
     private static final String[] SHARES = {"jdl", "status", "submitted", "trace_of_ended"};
 
@@ -42,6 +44,16 @@ final class Metrics implements Usage.Counts {
     private long usageLines;
     private long usageWithoutLines;
     private long usageRefused;
+    private long textRows;
+    private long textPlain;
+    private long textPacked;
+    private long textMasked;
+    private long textRefused;
+    private final Map<String, Long> textWithheld = new LinkedHashMap<>();
+    private int dictionary; // the number of the one in use; 0: none
+    private double madeAt = Double.NaN;
+    private long recentTexts;
+    private double recentPacked = Double.NaN;
     private long lastLook;
     private int unwritten;
     private double[] recent = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}; // not measured yet
@@ -53,6 +65,7 @@ final class Metrics implements Usage.Counts {
             for (String result : kind == Kind.CONNECT ? new String[] {"ok", "failed"} : new String[] {"ok", "in_vain", "failed"}) requests.put(request(kind, result), 0L);
         }
         for (Kind kind : QUESTIONS) times.put(kind, new Times());
+        for (String kind : Secrets.kinds()) textWithheld.put(kind, 0L);
     }
 
     private static String request(Kind kind, String result) {
@@ -113,6 +126,33 @@ final class Metrics implements Usage.Counts {
         usageRefused += traces;
     }
 
+    @Override
+    public synchronized void text(int plain, int packed, boolean masked, String withheld) {
+        textRows++;
+        textPlain += plain;
+        textPacked += packed;
+        if (masked) textMasked++;
+        if (withheld != null) {
+            textWithheld.merge(withheld, 1L, Long::sum);
+            return; // the short line that stands for a text says nothing about how CERN's texts pack
+        }
+        recentTexts = Math.min(recentTexts + 1, RECENT_TEXTS);
+        recentPacked = recentTexts == 1 ? packed : recentPacked + (packed - recentPacked) / recentTexts;
+    }
+
+    @Override
+    public synchronized void textsRefused(long traces) {
+        textRefused += traces;
+    }
+
+    /** The dictionary that texts are packed with from now on. */
+    synchronized void words(int number, double madeAtBytes) {
+        dictionary = number;
+        madeAt = madeAtBytes;
+        recentTexts = 0;
+        recentPacked = Double.NaN;
+    }
+
     synchronized void lookFailed() {
         looksFailed++;
     }
@@ -159,6 +199,16 @@ final class Metrics implements Usage.Counts {
         one(s, "usage_lines_total", "counter", "Lines of what a job has used in those rows", usageLines);
         one(s, "usage_without_lines_total", "counter", "Traces read that have no such line of the last run", usageWithoutLines);
         one(s, "usage_refused_total", "counter", "Traces written without their course, which the database would not take", usageRefused);
+        one(s, "text_rows_total", "counter", "Rows of trace_text written, the withheld among them", textRows);
+        one(s, "text_plain_bytes_total", "counter", "Bytes of UTF-8 of the texts in those rows", textPlain);
+        one(s, "text_packed_bytes_total", "counter", "Bytes of those texts as packed", textPacked);
+        one(s, "text_masked_total", "counter", "Those rows whose text the mask has changed", textMasked);
+        family(s, "text_withheld_total", "counter", "Those rows in which a line says that the text is withheld, by the kind the search has found");
+        textWithheld.forEach((kind, n) -> sample(s, "text_withheld_total", "{kind=\"" + kind + "\"}", n));
+        one(s, "text_refused_total", "counter", "Traces written without their text, or with an empty one", textRefused);
+        one(s, "text_dictionary", "gauge", "The number of the dictionary that texts are packed with; 0: none yet", dictionary);
+        one(s, "text_dictionary_packed_bytes", "gauge", "The bytes a text took packed with it, in the mean, when it was made", madeAt);
+        one(s, "text_recent_packed_bytes", "gauge", "The same of the last " + RECENT_TEXTS + " texts written with it, about", recentPacked);
         family(s, "jobs_waiting", "gauge", "Jobs that lack something and whose turn has come, by what is asked for next");
         waiting(s, "jobs_waiting", Work.WAITING, 0);
         family(s, "jobs_later", "gauge", "Jobs that lack something and are not due yet: they still run, or the last answer was of no use");

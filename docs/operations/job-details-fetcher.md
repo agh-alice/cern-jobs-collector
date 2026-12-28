@@ -16,7 +16,7 @@ connection, and go up in steps, each decided by what the one before has shown (s
 |---|---|---|
 | a job appears in `job_info` | its JDL | row in `mon_jdls`, `jdl_set` |
 | a job has not reported for 5 minutes | the status of up to 500 jobs at once (`GetPS`), every 15 seconds; every 2 while a full question of jobs waits for its turn | `status`, `job_submit_timestamp`, `status_read_at`, and [what else CERN's queue says of it](../decisions/0012-what-cerns-queue-says-of-a-job.md): `resubmissions`, `error_code`, `priority`, `price`; if it goes on, again after 1, 2, 4 ... minutes, then hourly. Where MLClient is off, one that is seen to run is left alone for an hour instead, unless it reports |
-| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)); row in `trace_usage` ([the course](#the-course-of-cpu-memory-and-disk)) |
+| its status is final | its trace | row in `trace`, `trace_set`, `trace_read_at`, and `site` of the job's last run ([its name](#the-site-of-a-job)); row in `trace_usage` ([the course](#the-course-of-cpu-memory-and-disk)); row in `trace_text` ([the text](#the-text-of-the-traces)) |
 | it has its trace, is silent, and has reported again since that was asked for, or has been found DONE since | its status, then its trace, as above; looked for every 10 minutes | the row in `trace` replaced if the new one is later |
 | it failed, and has its trace | its status, an hour after its last report, then after 2, 4, 8 hours more, and only when nobody who lacks a trace is waiting: anybody may start any job again. Then it reports again, and this begins anew | `status`; found DONE, see below |
 
@@ -158,10 +158,53 @@ SELECT job_id, l.* FROM trace_usage, unnest(run_seconds, cpu_percent, rss_mb) AS
   earlier run: they are then of another length than the rest, `cardinality(rss_max_mb) <> cardinality(run_seconds)`. Those of
   the rows it added are NULL.
 
+### The text of the traces
+
+CERN deletes a trace after 5 days. `trace_text` keeps its text, one row a job, masked of everything that gives access to
+something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)):
+
+| Column | |
+|---|---|
+| `job_id` | as in `trace` |
+| `dictionary` | the number in `trace_text_dictionary` of the dictionary that `packed` is packed with |
+| `packed` | the text in UTF-8, at most 1,048,576 bytes, as zlib with that dictionary |
+| `md5` | of the unpacked bytes |
+
+- **What is left out** is only what `trace_usage` gives back: the lines of the course of the last run but its first one.
+  Where the course is not written (switched off, or the database refuses it), the text keeps them.
+- **What is masked:** CERN's access envelopes, the parts behind `authz=` and `signature=`, passwords, tokens, keys, long
+  random texts. The text is searched once more behind the mask; if something is found there, the line
+  `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it. A text above 1 MiB is
+  shortened in its middle, and says how much is missing.
+- **Every write of a row of `trace` writes its row here,** in the same statement, once there is a dictionary. An empty text:
+  nothing was left, or it could not be kept (`job_details_text_refused_total`). Nothing is deleted: the rows leave by the
+  retention of whoever loads them.
+- **It never costs a row of `trace`, nor a course.** What the database will not take is written as an empty text, or if
+  that fails too without a row here. Where the table is missing or may not be written, every trace is written without, and
+  the table is tried again after a minute. The log says why.
+- **No dictionary, no text.** Then the log says so once, and the tables stay empty. A dictionary is made by hand:
+
+  ```bash
+  make trace-text-dictionary NAMESPACE=... CONTEXT=... CONFIRM=yes
+  ```
+
+  It runs a second program in the fetcher's container, which reads the files of the traces that the fetcher reads meanwhile
+  (`TEXTS=2000` of them, for `MINUTES=30` at most; nothing is asked of CERN), masks them, takes out the names of persons,
+  machines and jobs, learns 32 KB of what the texts share, searches that once more for anything the mask or the search
+  knows, and writes it with the next number. It prints counts only, among them the bytes a later text takes packed with the
+  new one. The fetcher packs with it from within a minute. None is ever changed or removed: the rows name theirs.
+  **It is made of real text**: it lies in its table and in the database's backups only.
+- **When a new one is due:** `make verify` says so when a packed text of the last day takes a quarter more in the mean than
+  when the dictionary was made. CERN's texts have changed then.
+- **To read one:** `make trace-text NAMESPACE=... CONTEXT=... JOB=...` prints the text of one job. It holds names and paths.
+- **Switching it off:** `fetcher.text: false`. The fetcher then does not touch the tables. What is there stays, and a job
+  that runs again meanwhile keeps the text of its earlier run.
+
 ### Before it starts
 
 The container `indexes` makes the tables where MLClient never was, and the names of the sites, adds the three lists of the
-greatest to a `trace_usage` that lacks them (`files/job-tables.sql`), and then adds its columns to `job_info`, lets
+greatest to a `trace_usage` that lacks them, makes the two tables of the texts, empty (`files/job-tables.sql`; where it cannot,
+it warns and goes on), and then adds its columns to `job_info`, lets
 `job_info.site` be NULL and makes its indexes (`files/job-details-indexes.sql`). `ALTER TABLE` takes the whole table, and
 everybody queues behind it while it waits, so it waits 2 seconds, at most five times, 10 seconds apart. Held for good, the container fails and says who holds the table
 (`kubectl logs ... -c indexes`), and Kubernetes starts it again, after a growing pause. When all that is there, no lock is
@@ -298,6 +341,9 @@ not fail on it.
 And it says which share of the traces read in the last day have their course in `trace_usage`
 ([`usage.sql`](../../scripts/sql/usage.sql)). It does not fail on it.
 
+And which share of the traces read in the last day have their text in `trace_text`, how many bytes a packed one takes, and
+whether a new dictionary is due ([`text.sql`](../../scripts/sql/text.sql)). It does not fail on it.
+
 And which share of the jobs of the last day that ended have each of [what CERN's queue says of a job](../decisions/0012-what-cerns-queue-says-of-a-job.md):
 resubmissions, an error code, a priority, a price ([`queue-values.sql`](../../scripts/sql/queue-values.sql)). A share of 0,
 other than of resubmissions, says that CERN does not fill it. It does not fail on it.
@@ -326,6 +372,11 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `usage_rows_total`, `usage_lines_total` | rows written into `trace_usage`, and the lines of CPU, memory and disk in them |
 | `usage_without_lines_total` | traces read that have no such line of the job's last run |
 | `usage_refused_total` | traces written without their course, which the database would not take. 0 on a good day; the log says why |
+| `text_rows_total`, `text_plain_bytes_total`, `text_packed_bytes_total` | rows written into `trace_text`, and the bytes of their texts, plain and packed |
+| `text_masked_total` | those whose text the mask has changed |
+| `text_withheld_total{kind}` | those in which a line says that the text is withheld, by what the search has found |
+| `text_refused_total` | traces written without their text, or with an empty one. 0 on a good day; the log says why |
+| `text_dictionary`, `text_dictionary_packed_bytes`, `text_recent_packed_bytes` | the dictionary in use (0: none), the bytes a text took packed with it when it was made, and take now, of the last 1,000 |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
 | `recent_jobs` | the jobs whose last report is 7 to 60 minutes old: those that `make verify` looks at |
 | `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |

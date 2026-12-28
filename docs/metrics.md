@@ -13,6 +13,8 @@ Six questions, the same for all programs. **"Missing" means: nobody can answer i
 
 **The course of a job's CPU, memory and disk** (table `trace_usage`, unless `fetcher.usage` is off): `job_details_usage_rows_total` and `_lines_total` say what gets through; `_without_lines_total` and `_refused_total` what does not; `make verify` the share of the last day's traces that have a row, and of those rows the share that holds no line.
 
+**The text of each job's trace** (table `trace_text`, unless `fetcher.text` is off; no alert and no dashboard): `job_details_text_rows_total`, with `_plain_bytes_total` and `_packed_bytes_total`, says what gets through, `_masked_total` how many the mask has changed, `_withheld_total{kind}` in how many the search behind it has found something, `_refused_total` what is written without or empty; `text_recent_packed_bytes` against `text_dictionary_packed_bytes` whether a new dictionary is due, as `make verify` says.
+
 **What CERN's queue says of a job** (`job_info.resubmissions`, `error_code`, `priority`, `price`): `job_details_status_values_total` against `status_jobs_total{listed="true"}` says whether CERN fills them; `make verify` their share among the jobs of the last day that ended.
 
 **job_info**, where the new collector writes it (`JOB_INFO` on): `job_info_rows_written_total`, how many rows; `job_info_jobs_owed`, what it has not got, which is 0 on a good day; `job_info_writes_failed_total`; `job_info_changes_left_out_total`, what is missing from it for good unless the job changes again.

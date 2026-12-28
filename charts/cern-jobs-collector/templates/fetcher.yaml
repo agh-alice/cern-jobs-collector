@@ -112,6 +112,7 @@ spec:
             {{- end }}
             - {name: JALIEN_SERVER, value: {{ $f.server | quote }}}
             - {name: KEEP_USAGE, value: {{ $f.usage | quote }}}
+            - {name: KEEP_TEXT, value: {{ $f.text | quote }}}
             - {name: METRICS_PORT, value: "9404"}
             # Traces on their way to the parser; the brake, a file named `stop`; and what is left of the allowance.
             - {name: STATE_DIR, value: /run/fetcher}

@@ -212,7 +212,7 @@ class Stub:
 class Fetcher:
     def __init__(
         self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None, mean=None, running_ask=None,
-        keep_usage=None,
+        keep_usage=None, keep_text=None,
     ):  # fmt: skip
         self.state = work / f"{name}-state"
         self.state.mkdir(exist_ok=True)
@@ -230,6 +230,8 @@ class Fetcher:
             env["RUNNING_ASK_SECONDS"] = str(running_ask)
         if keep_usage is not None:  # as the chart gives it, from fetcher.usage
             env["KEEP_USAGE"] = keep_usage
+        if keep_text is not None:  # as the chart gives it, from fetcher.text
+            env["KEEP_TEXT"] = keep_text
         options = ["-Xmx1g", f"-Dfetcher.faster={faster}", f"-Djava.io.tmpdir={self.state}", *key.options, *options]
         with self.log.open("a") as log:
             self.process = image.java("Fetcher", options=options, first=first or image.guard, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
