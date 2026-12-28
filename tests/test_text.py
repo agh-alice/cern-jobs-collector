@@ -131,7 +131,7 @@ def test_a_text_is_written_with_its_row_of_trace_and_gives_back_every_line_with_
     m = fetcher.metrics()
     assert m["job_details_text_plain_bytes_total"] == sum(len(text.encode()) for text in got.values())
     assert m["job_details_text_packed_bytes_total"] == landing.rows("SELECT sum(octet_length(packed)) FROM trace_text")[0][0]
-    assert m["job_details_text_dictionary"] == 1 and m["job_details_text_dictionary_packed_bytes"] == 100 and m["job_details_text_recent_packed_bytes"] > 0
+    assert m["job_details_text_dictionary"] == 1 and m["job_details_text_dictionary_packed_bytes"] == 100 and m["job_details_text_mean_packed_bytes"] > 0
     assert withheld(fetcher) == {}
     share = (rig.REPO / "scripts/sql/text.sql").read_text()  # what `make verify` asks
     ((traces, with_text, number, packed, made),) = landing.rows(share)

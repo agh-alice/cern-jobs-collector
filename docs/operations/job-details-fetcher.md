@@ -376,7 +376,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `text_masked_total` | those whose text the mask has changed |
 | `text_withheld_total{kind}` | those in which a line says that the text is withheld, by what the search has found |
 | `text_refused_total` | traces written without their text, or with an empty one. 0 on a good day; the log says why |
-| `text_dictionary`, `text_dictionary_packed_bytes`, `text_recent_packed_bytes` | the dictionary in use (0: none), the bytes a text took packed with it when it was made, and take now, of the last 1,000 |
+| `text_dictionary`, `text_dictionary_packed_bytes`, `text_mean_packed_bytes` | the dictionary in use (0: none), the bytes a text took packed with it when it was made, and take now, of the last 1,000 |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
 | `recent_jobs` | the jobs whose last report is 7 to 60 minutes old: those that `make verify` looks at |
 | `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |

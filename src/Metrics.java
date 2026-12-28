@@ -208,7 +208,7 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         one(s, "text_refused_total", "counter", "Traces written without their text, or with an empty one", textRefused);
         one(s, "text_dictionary", "gauge", "The number of the dictionary that texts are packed with; 0: none yet", dictionary);
         one(s, "text_dictionary_packed_bytes", "gauge", "The bytes a text took packed with it, in the mean, when it was made", madeAt);
-        one(s, "text_recent_packed_bytes", "gauge", "The same of the last " + RECENT_TEXTS + " texts written with it, about", recentPacked);
+        one(s, "text_mean_packed_bytes", "gauge", "The same now: of about the last " + RECENT_TEXTS + " texts written with it", recentPacked);
         family(s, "jobs_waiting", "gauge", "Jobs that lack something and whose turn has come, by what is asked for next");
         waiting(s, "jobs_waiting", Work.WAITING, 0);
         family(s, "jobs_later", "gauge", "Jobs that lack something and are not due yet: they still run, or the last answer was of no use");
