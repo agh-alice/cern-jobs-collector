@@ -19,7 +19,7 @@ public class TextPairs {
             + "1700000000 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: \n1700000000 [trace     ]: Uploading \n";
 
     private static Map<String, Object> of(String name, String text, Map<String, Object> saying, TraceText.Words words) {
-        TraceText.Packed packed = TraceText.of(text, null, words).all;
+        TraceText.Packed packed = TraceText.of(text, java.util.List.of(), words).packed;
         byte[] back = TraceText.unpacked(packed.bytes, words.words, packed.md5);
         if (!new String(back, StandardCharsets.UTF_8).equals(text)) throw new IllegalStateException("the text is changed: " + name);
         Map<String, Object> one = new LinkedHashMap<>();

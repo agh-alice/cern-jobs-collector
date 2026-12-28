@@ -158,11 +158,12 @@ fetcher:
   # dictionary, which is made by hand (make trace-text-dictionary). false: the fetcher does not touch that table.
   text: true
   # resources: measured with the tests, 2026-12-23: 0.2 CPUs and 0.7 GB at 80 requests a second, 1.5 GB with 5 million jobs
-  # waiting, a day at five times the load of then. The limit is the heap (-Xmx2g in the template), the traces kept in
-  # memory, and some room.
+  # waiting, a day at five times the load of then. The texts of the traces take some 0.3 CPUs more at 10 jobs a second and 1.3
+  # at 42 (docs/decisions/0013), so a whole one is asked for. The limit is the heap (-Xmx2g in the template), the traces kept
+  # in memory, the program that makes a dictionary of the texts (make trace-text-dictionary), and some room.
   resources:
-    requests: {cpu: 250m, memory: 1Gi}
-    limits: {memory: 3Gi}
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {memory: 3584Mi}
 
 # certificateWatch exports how long the certificate is valid and warns before it ends: it is renewed by hand.
 certificateWatch:

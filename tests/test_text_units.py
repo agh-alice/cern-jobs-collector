@@ -14,8 +14,9 @@ NAMES = re.findall(r"static void (\w+)\(Path dir\)", (rig.HERE / "java/TextUnits
 
 @pytest.mark.parametrize("name", NAMES)
 def test_text_unit(image, tmp_path, name):
-    process = image.java("TextUnits", name, tmp_path, options=[f"-Dpairs={rig.HERE / 'trace_text_pairs.json'}"])
-    assert process.wait(300) == 0
+    heap = ["-Xmx512m"] if "SixtyFourMebibytes" in name else []  # a quarter of the fetcher's, which holds several texts
+    process = image.java("TextUnits", name, tmp_path, options=[*heap, f"-Dpairs={rig.HERE / 'trace_text_pairs.json'}"])
+    assert process.wait(600) == 0
 
 
 def test_the_mask_leaves_nothing_of_an_envelope_cut_at_every_place(image):

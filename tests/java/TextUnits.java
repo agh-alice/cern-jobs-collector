@@ -25,6 +25,11 @@ final class TextUnits {
             + "STARTED to RUNNING |=| procinfotime: \n1700000000 [trace     ]: Running JAliEn JobAgent\n").getBytes(StandardCharsets.UTF_8);
     private static final TraceText.Words WORDS = new TraceText.Words(1, DICTIONARY, 100);
 
+    /** As `of`, where the course is not written elsewhere. */
+    private static TraceText whole(String text) {
+        return TraceText.of(text, List.of(), WORDS);
+    }
+
     private static String unpacked(TraceText.Packed packed) {
         byte[] bytes = TraceText.unpacked(packed.bytes, DICTIONARY, packed.md5);
         check(bytes.length == packed.plain, "the bytes packed", bytes.length, packed.plain);
@@ -32,7 +37,7 @@ final class TextUnits {
     }
 
     private static TraceText of(String text) {
-        return TraceText.of(text, Usage.of(text), WORDS);
+        return TraceText.of(text, Usage.of(text).given, WORDS);
     }
 
     // --- the mask and the search
@@ -158,13 +163,13 @@ final class TextUnits {
         return leaks;
     }
 
-    /** Masked, or withheld, never through: in the text with all its lines and in the one without the course. */
+    /** Masked, or withheld, never through: in the text with all its lines and in the one without those of the course. */
     static void everyPlantedCaseIsMaskedOrWithheld(Path dir) {
         List<String[]> leaks = leaks();
         for (String[] leak : leaks) {
             TraceText made = of(leak[1]);
             check(!made.failed, "made", leak[1]);
-            check(!unpacked(made.lean).contains(leak[0]) && !unpacked(made.all).contains(leak[0]), "through", leak[1], unpacked(made.lean), made.withheld);
+            check(!unpacked(made.packed).contains(leak[0]) && !unpacked(whole(leak[1]).packed).contains(leak[0]), "through", leak[1], unpacked(made.packed), made.withheld);
         }
         check(leaks.size() > 200, "cases", leaks.size());
     }
@@ -236,8 +241,26 @@ final class TextUnits {
                 TraceText out = of(text);
                 double seconds = (System.nanoTime() - began) / 1e9;
                 check(seconds < 30 && !out.failed, "seconds, or not made", piece, seconds, out.failed);
-                check(out.lean.plain <= TraceText.LIMIT && out.all.plain <= TraceText.LIMIT, "too long", piece, out.all.plain);
+                check(out.packed.plain <= TraceText.LIMIT, "too long", piece, out.packed.plain);
             }
+        }
+    }
+
+    /**
+     * CERN's answers can have 64 MB, and the fetcher holds several: of one far too long only its ends are copied. Run with a
+     * quarter of the fetcher's heap (test_text_units.py). A mebibyte more of lines, and as much with one NUL in it.
+     */
+    static void textsMadeToHurtOfSixtyFourMebibytesNeedLittleMemory(Path dir) {
+        StringBuilder course = new StringBuilder("100 [state     ]: Job state transition from ASSIGNED to STARTED\n");
+        for (int i = 0; i < Usage.MOST_LINES; i++) course.append(proc(200 + 600L * i, 600 * i + 1));
+        for (String short_ : new String[] {"a\n", "a\0\n", "1700000000 [trace     ]: x\n", "-----\n"}) {
+            String text = course + short_.repeat((64 << 20) / short_.length()) + course.substring(course.indexOf("\n") + 1);
+            long began = System.nanoTime();
+            Usage read = Usage.of(text);
+            TraceText made = TraceText.of(text, read.given, WORDS);
+            double seconds = (System.nanoTime() - began) / 1e9;
+            check(read.given.size() > 1000 && !made.failed && made.packed.plain <= TraceText.LIMIT, "made", short_, read.given.size(), made.failed, made.packed.plain);
+            check(seconds < 60, "seconds", short_, seconds);
         }
     }
 
@@ -247,30 +270,28 @@ final class TextUnits {
         String text = "1700000000 [trace     ]: root://se//f?authz=-----BEGIN SEALED CIPHER-----\nAb3dEf6hIj9l\n-----END SEALED CIPHER----- /tmp/f\n";
         TraceText made = of(text);
         check(made.masked && made.withheld == null && !made.failed, "masked", made.masked, made.withheld);
-        check(unpacked(made.lean).equals("1700000000 [trace     ]: root://se//f?authz=<masked envelope> /tmp/f\n"), "the text", unpacked(made.lean));
-        check(made.lean == made.all && made.dictionary == 1, "one text, with its dictionary");
+        check(unpacked(made.packed).equals("1700000000 [trace     ]: root://se//f?authz=<masked envelope> /tmp/f\n"), "the text", unpacked(made.packed));
+        check(made.dictionary == 1, "with its dictionary");
         String plain = "1700000000 [trace     ]: nothing to hide\n";
-        check(!of(plain).masked && unpacked(of(plain).lean).equals(plain), "a text without any");
-        check(unpacked(of("").lean).isEmpty(), "an empty one is a text, too");
+        check(!of(plain).masked && unpacked(of(plain).packed).equals(plain), "a text without any");
+        check(unpacked(of("").packed).isEmpty(), "an empty one is a text, too");
     }
 
-    /** The mask leaves "password=ab;cd": it takes a value to end at the semicolon. The search does not, and withholds the text. */
+    /** The mask leaves "password=ab;cdefg": it takes a value to end at the semicolon. The search does not, and withholds the text. */
     static void aTextInWhichTheSearchFindsSomethingIsWithheld(Path dir) {
         String text = "1700000000 [trace     ]: before\n1700000001 [trace     ]: password=ab;cdefg\n";
         check(Mask.of(text) == text, "the mask leaves it", Mask.of(text));
         TraceText made = of(text);
         check("password with a value".equals(made.withheld) && !made.failed, "withheld", made.withheld);
-        check(unpacked(made.lean).equals("text withheld: password with a value") && unpacked(made.all).equals(unpacked(made.lean)), "the line in its place", unpacked(made.lean));
-        TraceText.Trial trial = TraceText.trial(text, null);
+        check(unpacked(made.packed).equals("text withheld: password with a value"), "the line in its place", unpacked(made.packed));
+        TraceText.Trial trial = TraceText.trial(text, List.of());
         check(trial.masked == null && "password with a value".equals(trial.withheld), "no dictionary is learnt from it", trial.withheld);
-        // one in a line that is left out where the course is written withholds the text without that line, too
-        String hidden = "100 [state     ]: Job state transition from ASSIGNED to STARTED\n" + proc(110, 10) + proc(700, 600).replace(" 1.00 1001.00 ", " password=ab;cdefg 1001.00 ");
-        check(Usage.of(hidden).given.size() == 1 && Mask.of(hidden) == hidden, "as meant");
-        check("password with a value".equals(of(hidden).withheld), "found in the text with all lines", of(hidden).withheld);
     }
 
+    /** A line as CERN's agent writes it: FRUNTIME is the RUNTIME as hours, RESOURCEUSAGE the CPU time by the speed. */
     private static String proc(long at, int core) {
-        return at + " [proc      ]: 00:00:01 " + core + " 150.50 0.25 42.00 1000.50 1200.25 8 6 2000 1.00 1001.00 1201.00 3 4\n";
+        String hours = String.format("%02d:%02d:%02d", core / 3600, core % 3600 / 60, core % 60);
+        return at + " [proc      ]: " + hours + " " + core + " 150.50 0.25 42.00 1000.50 1200.25 8 6 2000 84.00 1001.00 1201.00 3 4\n";
     }
 
     static void theLinesThatTheTablesGiveBackAreLeftOutAndOnlyThose(Path dir) {
@@ -287,38 +308,45 @@ final class TextUnits {
         check(course.lines == 6, "lines in the lists", course.lines);
         // the first of the run is `before`: by it `first` can be given back, and it stays itself
         check(course.given.equals(List.of(first.strip(), second.strip(), third.strip())), "given back with the first line", course.given);
-        TraceText made = TraceText.of(text, course, WORDS);
         String left = earlier + assigned + before + started + otherMachine + noPeak + users;
-        check(unpacked(made.lean).equals(left), "what is left", unpacked(made.lean));
-        check(unpacked(made.all).equals(text), "where the course is not written, all stays", unpacked(made.all));
-        TraceText without = TraceText.of(text, null, WORDS);
-        check(unpacked(without.lean).equals(text) && without.lean == without.all, "and where none is kept");
-        // two lines that are the same are taken out as often as the lists have them
-        String twice = started + first + second + second + third;
-        check(unpacked(TraceText.of(twice, Usage.of(twice), WORDS).lean).equals(started + first), "both", unpacked(of(twice).lean));
+        check(unpacked(of(text).packed).equals(left), "what is left", unpacked(of(text).packed));
+        check(unpacked(whole(text).packed).equals(text), "where the course is not written, all stays", unpacked(whole(text).packed));
+        // a line of which one of the two fields that no list has says something else than CERN makes of the others stays
+        String clock = proc(1000, 900).replace("00:15:00", "00:15:01");
+        String cost = proc(1100, 1000).replace(" 84.00 ", " 84.03 ");
+        String close = proc(1200, 1100).replace(" 84.00 ", " 84.02 "); // CERN's CPU time has more decimals than its line
+        String words = proc(1250, 1150).replace(" 84.00 ", " a_remark ");
+        String odd = started + first + clock + cost + close + words + third;
+        check(unpacked(of(odd).packed).equals(started + first + clock + cost + words), "kept what no list gives back", unpacked(of(odd).packed));
+        // of like lines the later go, as often as the lists have them
+        String twice = started + first + "150 [trace     ]: between\n" + first + third;
+        check(unpacked(of(twice).packed).equals(started + first + "150 [trace     ]: between\n"), "the later one", unpacked(of(twice).packed));
+        // a line longer than CERN writes is none of its: nothing holds it
+        String long_ = started + first + second.replace(" 84.00 ", " 84.00" + "0".repeat(70) + " ");
+        check(Usage.of(long_).lines == 1, "too long a field", Usage.of(long_).lines);
         // of a course too long for the lists only what they hold goes
         StringBuilder many = new StringBuilder(started);
         for (int i = 0; i < Usage.MOST_LINES + 5; i++) many.append(proc(200 + i, i + 1));
-        String lean = unpacked(of(many.toString()).lean);
+        String lean = unpacked(of(many.toString()).packed);
         check(lean.lines().filter(line -> line.contains("[proc")).count() == 6, "the 5 cut from the lists and the first of them", lean.lines().count());
     }
 
-    /** A user can write a line that looks like one of the agent's and has something to hide: it is in the lists, and stays masked. */
-    static void aLineOfTheCourseThatTheMaskChangesStaysAsMasked(Path dir) {
-        String line = "1700000010 [proc      ]: 00:00:01 10 1.00 1.00 1.00 1.00 1.00 8 password=Tr0ub4dor 2000 1.00 1.00 1.00 1 1\n";
-        String text = "1700000000 [state     ]: Job state transition from ASSIGNED to STARTED\n" + line + line.replace("1700000010", "1700000600").replace(" 10 ", " 600 ");
+    /** A user can write a line that looks like one of the agent's and has something to hide: nothing of it gets in. */
+    static void aLineOfTheCourseWithSomethingToHideDoesNotGetIn(Path dir) {
+        String line = "1700000010 [proc      ]: 00:00:10 10 1.00 1.00 1.00 1.00 1.00 8 password=Tr0ub4dor 2000 2.00 1.00 1.00 1 1\n";
+        String text = "1700000000 [state     ]: Job state transition from ASSIGNED to STARTED\n" + line + line.replace("1700000010", "1700000600").replace("00:00:10 10 ", "00:10:00 600 ");
         Usage course = Usage.of(text);
         check(course.lines == 2 && course.given.size() == 1, "both count", course.lines, course.given.size());
-        String lean = unpacked(TraceText.of(text, course, WORDS).lean);
-        check(!lean.contains("Tr0ub4dor") && lean.contains("password=<masked>") && lean.lines().count() == 3, "masked, and there", lean);
+        for (String out : new String[] {unpacked(of(text).packed), unpacked(whole(text).packed)}) check(!out.contains("Tr0ub4dor"), "masked or gone", out);
+        check(unpacked(of(text).packed).lines().count() == 2, "the first stays, masked", unpacked(of(text).packed));
     }
 
     static void noNulAndNoHalfOfAPairGetsIn(Path dir) {
         String text = "a\0b\uD800c\uDC00d\uD83D\uDE00e\uD834";
-        String out = unpacked(of(text).lean);
+        String out = unpacked(of(text).packed);
         check(out.equals("a\uFFFDb\uFFFDc\uFFFDd\uD83D\uDE00e\uFFFD"), "out", out);
         String fine = "Za\u017C\u00F3\u0142\u0107 \u2713 \uD834\uDD1E \t\r\n'\\";
-        check(unpacked(of(fine).lean).equals(fine), "as it is", unpacked(of(fine).lean));
+        check(unpacked(of(fine).packed).equals(fine), "as it is", unpacked(of(fine).packed));
     }
 
     private static int bytes(String text) {
@@ -339,7 +367,7 @@ final class TextUnits {
         StringBuilder messages = new StringBuilder();
         for (int j = 0; messages.length() < 2 * TraceText.LIMIT; j++) messages.append("1700000000 [trace     ]: message ").append(j).append("\n  goes on \u017C\u00F3\u0142\u0107 \uD834\uDD1E\n  and ends\n");
         String text = messages.toString();
-        String out = unpacked(of(text).lean);
+        String out = unpacked(of(text).packed);
         check(bytes(out) <= TraceText.LIMIT && bytes(out) > TraceText.LIMIT - 1000, "bytes", bytes(out));
         String[] parts = shortened(out);
         check(text.startsWith(parts[0]) && text.endsWith(parts[1]), "its start and its end");
@@ -349,12 +377,12 @@ final class TextUnits {
         check(parts[0].endsWith("  and ends\n") && parts[1].startsWith("1700000000 [trace     ]: message "), "whole messages");
         // where no message begins near: anywhere, but no code point is cut
         String one = "\uD834\uDD1E".repeat(TraceText.LIMIT);
-        String cut = unpacked(of(one).lean);
+        String cut = unpacked(of(one).packed);
         parts = shortened(cut);
         check(bytes(cut) <= TraceText.LIMIT && bytes(cut) > TraceText.LIMIT - 1000 && !cut.contains("\uFFFD"), "whole code points", bytes(cut));
         check(one.startsWith(parts[0].substring(0, parts[0].length() - 1)) && one.endsWith(parts[1]), "its start and its end, also of one line");
         String exact = "x".repeat(TraceText.LIMIT);
-        check(unpacked(of(exact).lean).equals(exact) && unpacked(of(exact + "x").lean).contains(SHORTENED), "the limit itself is kept whole");
+        check(unpacked(of(exact).packed).equals(exact) && unpacked(of(exact + "x").packed).contains(SHORTENED), "the limit itself is kept whole");
     }
 
     /** The mask makes a short value longer: a text just below the limit can come above it. */
@@ -362,8 +390,19 @@ final class TextUnits {
         String line = "1700000000 [trace     ]: x?authz=a\n";
         String text = line.repeat(TraceText.LIMIT / line.length());
         check(bytes(text) <= TraceText.LIMIT && bytes(Mask.of(text)) > TraceText.LIMIT, "as meant", bytes(text), bytes(Mask.of(text)));
-        String out = unpacked(of(text).lean);
+        String out = unpacked(of(text).packed);
         check(bytes(out) <= TraceText.LIMIT && out.contains(SHORTENED) && out.contains("authz=<masked>"), "shortened", bytes(out));
+        // a text cut before the mask and again behind it, in one long message: the second cut is never inside a mark, and one
+        // line says what is missing
+        for (int blank = 1; blank < 8; blank++) {
+            String long_ = "1700000000 [trace     ]: " + ("x" + " ".repeat(blank) + "x?authz=a ").repeat(2 * TraceText.LIMIT / (blank + 12));
+            TraceText made = of(long_);
+            String cut = unpacked(made.packed);
+            check(made.withheld == null && bytes(cut) <= TraceText.LIMIT, "kept", blank, made.withheld, bytes(cut));
+            String[] parts = shortened(cut);
+            for (String part : new String[] {parts[0], parts[1]}) check(part.replace("<masked>", "").indexOf('<') < 0 && part.replace("<masked>", "").indexOf('>') < 0, "a mark cut in two", blank);
+            check(Math.abs(Long.parseLong(parts[2]) - (bytes(Mask.of(long_)) - bytes(parts[0]) - bytes(parts[1]))) < 0.3 * bytes(long_), "missing", parts[2]);
+        }
     }
 
     /**
@@ -390,7 +429,7 @@ final class TextUnits {
                     int behind = atTheTail ? TraceText.HALF - (pass.length() - at) : TraceText.HALF + 2000;
                     String head = one[0].repeat(before / one[0].length() + 1).substring(0, before - one[1].length()) + one[1];
                     String tail = one[2] + one[0].repeat(behind / one[0].length() + 1).substring(0, behind - one[2].length());
-                    String out = unpacked(of(head + pass + tail).lean);
+                    String out = unpacked(of(head + pass + tail).packed);
                     check(bytes(out) <= TraceText.LIMIT && out.contains("\n" + SHORTENED), "shortened", one[0], atTheTail, at);
                     for (String line : content) {
                         for (int i = 0; i + 16 <= line.length(); i += 4) check(!out.contains(line.substring(i, i + 16)), "a piece of the pass is left", one[0], atTheTail, at);
@@ -417,7 +456,7 @@ final class TextUnits {
                     String head = word.repeat(before / word.length() + 1);
                     String tail = word.repeat(behind / word.length() + 1);
                     String text = head.substring(head.length() - before + 1) + " " + pass + " " + tail.substring(0, behind - 1);
-                    String out = unpacked(of("1700000000 [trace     ]: " + text).lean);
+                    String out = unpacked(of("1700000000 [trace     ]: " + text).packed);
                     for (int i = 0; i + 16 <= signature.length(); i += 16) check(!out.contains(signature.substring(i, i + 12)), "a piece of the signature", at, atTheTail);
                 }
             }
@@ -433,10 +472,10 @@ final class TextUnits {
         String text = course + rest.repeat((TraceText.LIMIT - 40_000) / rest.length()) + "1700000001 [trace     ]: authz=Ab3dEf6h\n";
         check(bytes(text) > TraceText.LIMIT, "as meant", bytes(text));
         TraceText made = of(text);
-        String lean = unpacked(made.lean);
+        String lean = unpacked(made.packed);
         check(!lean.contains(SHORTENED) && made.masked, "whole without the course", bytes(lean));
         check(lean.lines().filter(line -> line.contains("[proc")).count() == 1 && lean.contains("word word") && lean.contains("authz=<masked>"), "the first of its lines stays", bytes(lean));
-        String all = unpacked(made.all);
+        String all = unpacked(whole(text).packed);
         check(all.contains(SHORTENED) && bytes(all) <= TraceText.LIMIT, "where the course is not written, all is too long", bytes(all));
     }
 
@@ -446,15 +485,15 @@ final class TextUnits {
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < 230; i++) text.append(of.charAt(random.nextInt(of.length())));
         TraceText made = of(text.toString());
-        check(made.failed && made.withheld == null, "not kept", made.failed, made.lean.plain, made.lean.bytes.length);
-        check(unpacked(made.lean).equals("text not kept: could not be made") && unpacked(made.all).equals(unpacked(made.lean)), "the line that says so", unpacked(made.lean));
+        check(made.failed && made.withheld == null, "not kept", made.failed, made.packed.plain, made.packed.bytes.length);
+        check(unpacked(made.packed).equals("text not kept: could not be made"), "the line that says so", unpacked(made.packed));
         check(unpacked(made.notMade).equals("text not kept: could not be made"), "and the same for where the database will not take a text");
-        check(unpacked(TraceText.failed(WORDS).lean).equals("text not kept: could not be made"), "as for one that cannot be made at all");
+        check(unpacked(TraceText.failed(WORDS).packed).equals("text not kept: could not be made"), "as for one that cannot be made at all");
         check(!of(text.substring(0, 100)).failed, "a short one need not get smaller");
     }
 
     static void whatIsPackedComesBackOnlyAsItWas(Path dir) {
-        TraceText.Packed packed = of("1700000000 [trace     ]: Running JAliEn JobAgent\n".repeat(20)).lean;
+        TraceText.Packed packed = of("1700000000 [trace     ]: Running JAliEn JobAgent\n".repeat(20)).packed;
         check(packed.bytes.length < 60, "with the dictionary", packed.bytes.length);
         check(packed.md5.equals(TraceText.md5("1700000000 [trace     ]: Running JAliEn JobAgent\n".repeat(20).getBytes(StandardCharsets.UTF_8))), "md5", packed.md5);
         check(TraceText.md5(new byte[0]).equals("d41d8cd98f00b204e9800998ecf8427e"), "md5 as PostgreSQL has it");
@@ -483,12 +522,36 @@ final class TextUnits {
             byte[] packed = java.util.Base64.getDecoder().decode((String) one.get("packed"));
             String md5 = (String) one.get("md5");
             check(new String(TraceText.unpacked(packed, words, md5), StandardCharsets.UTF_8).equals(text), "comes back", one.get("name"));
-            TraceText.Packed made = TraceText.of(text, null, dictionary).all;
+            TraceText.Packed made = TraceText.of(text, List.of(), dictionary).packed;
             check(made.md5.equals(md5) && made.plain == ((Long) one.get("bytes")).intValue(), "made alike", one.get("name"), made.md5, made.plain);
             check(new String(TraceText.unpacked(made.bytes, words, md5), StandardCharsets.UTF_8).equals(text), "and back", one.get("name"));
             cases++;
         }
         check(cases == 4, "cases", cases);
+    }
+
+    // --- Texts
+
+    /** Where all threads are busy, a trace goes on after 5 s with the line that its text is not kept. No thread is started here. */
+    static void aTraceGoesOnWithoutItsTextWhereNoThreadIsFree(Path dir) throws Exception {
+        Metrics metrics = new Metrics(new Brake(1, dir.resolve("stop")));
+        Writer writer = new Writer(null, null, null, metrics);
+        Texts texts = new Texts(metrics, writer);
+        List<TraceText> handed = new ArrayList<>();
+        java.util.function.Function<TraceText, Writer.Answer> answer = text -> {
+            handed.add(text);
+            return new Writer.Answer(1, java.time.Instant.now(), Kind.TRACE, List.of(), null, null, text, null);
+        };
+        texts.write(1, "a text", List.of(), answer); // it is not known yet whether there is a dictionary
+        check(handed.size() == 1 && handed.get(0) == null && writer.waiting() == 1, "on at once, without", handed);
+        check(metrics.text().contains("job_details_text_refused_total 1\n"), "and counted");
+        texts.use(WORDS);
+        for (int i = 0; i < Texts.THREADS; i++) texts.write(i, "a text", List.of(), answer);
+        check(texts.waiting() == Texts.THREADS && writer.waiting() == 1, "they wait for a thread", texts.waiting());
+        long began = System.nanoTime();
+        texts.write(9, "a text", List.of(), answer);
+        double seconds = (System.nanoTime() - began) / 1e9;
+        check(seconds > 4.9 && seconds < 20 && writer.waiting() == 2 && handed.get(1).failed, "on after 5 s, without its text", seconds, handed.size());
     }
 
     // --- Learn
@@ -520,7 +583,7 @@ final class TextUnits {
         List<TraceText.Masked> texts = new ArrayList<>();
         for (int job = from; job < to; job++) {
             String text = made(random, job);
-            texts.add(TraceText.trial(text, Usage.of(text)).masked);
+            texts.add(TraceText.trial(text, Usage.of(text).given).masked);
         }
         return texts;
     }

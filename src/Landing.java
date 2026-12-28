@@ -176,6 +176,11 @@ final class Landing implements Closeable {
         return e.getMessage();
     }
 
+    /** Whether the courses reach trace_usage: then the lines they give back may leave the text. For any thread. */
+    boolean writesCourses() {
+        return companions.coursesWritten();
+    }
+
     /** The course of each job goes into trace_usage, with its row of trace. */
     void keepUsage(Usage.Counts counts) {
         companions.keepCourses(counts);
@@ -293,14 +298,13 @@ final class Landing implements Closeable {
         if (with.text == Companions.Part.ALL) {
             for (Long job : (Long[]) got[got.length - 1]) companions.text(beside.texts.get(job), packed(beside.texts.get(job), with));
         }
-        companions.wrote(with, beside.courses != null, beside.texts != null, written);
+        int texted = beside.texts == null ? 0 : (int) rows.keySet().stream().filter(job -> rows.get(job) != null && beside.texts.containsKey(job)).count();
+        companions.wrote(with, beside.courses != null, Math.min(written, texted), written);
         return written;
     }
 
-    /** With the course in trace_usage the text goes without its lines. */
     private static TraceText.Packed packed(TraceText text, Companions.With with) {
-        if (with.text == Companions.Part.EMPTY) return text.notMade;
-        return with.course == Companions.Part.ALL ? text.lean : text.all;
+        return with.text == Companions.Part.EMPTY ? text.notMade : text.packed;
     }
 
     /** For one trace that the database has refused: with less beside it, the least that can be lost first. */

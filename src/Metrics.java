@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.IntSupplier;
 
 /** What Prometheus reads, in its text format. How many jobs still wait is counted in the database, at every look. */
 final class Metrics implements Usage.Counts, TraceText.Counts {
@@ -50,6 +51,7 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
     private long textMasked;
     private long textRefused;
     private final Map<String, Long> textWithheld = new LinkedHashMap<>();
+    private IntSupplier textsWaiting = () -> 0;
     private int dictionary; // the number of the one in use; 0: none
     private double madeAt = Double.NaN;
     private long recentTexts;
@@ -146,6 +148,10 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         textRefused += traces;
     }
 
+    synchronized void textsWaiting(IntSupplier waiting) {
+        textsWaiting = waiting;
+    }
+
     /** The dictionary that texts are packed with from now on. */
     synchronized void words(int number, double madeAtBytes) {
         dictionary = number;
@@ -207,6 +213,7 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         family(s, "text_withheld_total", "counter", "Those rows in which a line says that the text is withheld, by the kind the search has found");
         textWithheld.forEach((kind, n) -> sample(s, "text_withheld_total", "{kind=\"" + kind + "\"}", n));
         one(s, "text_refused_total", "counter", "Traces written without their text, or with the line that it is not kept", textRefused);
+        one(s, "texts_waiting", "gauge", "Traces that wait for a thread to make their text", textsWaiting.getAsInt());
         one(s, "text_dictionary", "gauge", "The number of the dictionary that texts are packed with; 0: none yet", dictionary);
         one(s, "text_dictionary_packed_bytes", "gauge", "The bytes a text took packed with it, in the mean, when it was made", madeAt);
         one(s, "text_mean_packed_bytes", "gauge", "The same now: of about the last " + RECENT_TEXTS + " texts written with it", recentPacked);

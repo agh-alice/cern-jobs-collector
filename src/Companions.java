@@ -41,6 +41,7 @@ final class Companions {
     private Usage.Counts courses; // null: trace_usage is not written
     private TraceText.Counts texts; // null: trace_text is not written
     private long coursesAgain = System.nanoTime(); // until then the statements do not name trace_usage
+    private volatile boolean coursesBroken; // from when trace_usage is left alone until a course has been written again
     private long textsAgain = System.nanoTime();
 
     void keepCourses(Usage.Counts counts) {
@@ -57,6 +58,11 @@ final class Companions {
 
     boolean textsKept() {
         return texts != null;
+    }
+
+    /** For any thread. */
+    boolean coursesWritten() {
+        return courses != null && !coursesBroken;
     }
 
     /** What a batch is written with: all of each table that there is something for and that is not left alone just now. */
@@ -87,6 +93,7 @@ final class Companions {
         if (first.course != Part.NONE && with.course == Part.NONE) {
             Log.line("trace_usage cannot be written, so traces are written without it for %.0f s: %s", AGAIN, Landing.said(why));
             coursesAgain = System.nanoTime() + Time.nanos(AGAIN);
+            coursesBroken = true;
         }
         if (first.text != Part.NONE && with.text == Part.NONE) {
             Log.line("trace_text cannot be written, so traces are written without their text for %.0f s: %s", AGAIN, Landing.said(why));
@@ -103,9 +110,14 @@ final class Companions {
         else texts.text(packed.plain, packed.bytes.length, text.masked, text.withheld);
     }
 
-    /** Traces have been written with `with`: those without what there was for one of the tables are counted. */
-    void wrote(With with, boolean haveCourses, boolean haveTexts, long traces) {
+    /**
+     * Traces have been written with `with`: those without what there was for one of the tables are counted.
+     *
+     * @param texted how many of them had a text
+     */
+    void wrote(With with, boolean haveCourses, long texted, long traces) {
+        if (with.course == Part.ALL) coursesBroken = false;
         if (haveCourses && with.course != Part.ALL) courses.coursesRefused(traces);
-        if (haveTexts && with.text != Part.ALL) texts.textsRefused(traces);
+        if (texted > 0 && with.text != Part.ALL) texts.textsRefused(texted);
     }
 }

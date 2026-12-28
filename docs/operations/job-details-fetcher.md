@@ -171,14 +171,15 @@ something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)
 | `md5` | of the unpacked bytes |
 
 - **What is left out** is only what `trace_usage` gives back: the lines of the course of the last run but its first one.
-  Where the course is not written (switched off, or the database refuses it), the text keeps them.
+  Where the course is not written (switched off, or `trace_usage` has been found to refuse), the text keeps them.
 - **What is masked:** CERN's access envelopes, the parts behind `authz=` and `signature=`, passwords, tokens, keys, long
   random texts. The text is searched once more behind the mask; if something is found there, the line
   `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it. So is a text in which
   an envelope stands over several messages (`an envelope over several messages`).
 - **A text above 524,288 bytes** keeps its beginning and its end, with a line between them that says how much is missing.
 - **A text that cannot be made, or that the database refuses,** is the line `text not kept: could not be made`, counted in
-  `job_details_text_refused_total`; the log says why.
+  `job_details_text_refused_total`; the log says why. So is one for which no thread was free for 5 s
+  (`job_details_texts_waiting` shows how many wait).
 - **Every write of a row of `trace` writes its row here,** in the same statement, once there is a dictionary. An empty text:
   nothing was left. Nothing is deleted: the rows leave by the
   retention of whoever loads them.
@@ -192,7 +193,8 @@ something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)
   make trace-text-dictionary NAMESPACE=... CONTEXT=... CONFIRM=yes
   ```
 
-  It runs a second program in the fetcher's container, which reads the files of the traces that the fetcher reads meanwhile
+  It runs a second program in the fetcher's container (one at a time; Ctrl-C ends it there too, so keep the command
+  running), which reads the files of the traces that the fetcher reads meanwhile
   (`TEXTS=2000` of them, for `MINUTES=30` at most; nothing is asked of CERN), masks them, takes out the names of persons,
   machines and jobs, learns 32 KB of what the texts share, searches that once more for anything the mask or the search
   knows, and writes it with the next number. It prints counts only: how many texts the mask has changed and the search has
@@ -382,7 +384,8 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `text_rows_total`, `text_plain_bytes_total`, `text_packed_bytes_total` | rows written into `trace_text`, and the bytes of their texts, plain and packed |
 | `text_masked_total` | those whose text the mask has changed |
 | `text_withheld_total{kind}` | those in which a line says that the text is withheld, by what the search has found |
-| `text_refused_total` | traces written without their text, or with an empty one. 0 on a good day; the log says why |
+| `text_refused_total` | traces written without their text, or with the line that it is not kept. 0 on a good day; the log says why |
+| `texts_waiting` | traces that wait for a thread to make their text: at 4 whoever asks CERN waits for a place, 5 s at most |
 | `text_dictionary`, `text_dictionary_packed_bytes`, `text_mean_packed_bytes` | the dictionary in use (0: none), the bytes a text took packed with it when it was made, and take now, of the last 1,000 |
 | `connections`, `looks_failed_total`, `last_look_timestamp_seconds` | |
 | `recent_jobs` | the jobs whose last report is 7 to 60 minutes old: those that `make verify` looks at |

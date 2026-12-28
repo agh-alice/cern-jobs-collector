@@ -999,9 +999,11 @@ final class Units {
             whole.replace("100 ", ""), // without its time
         };
         for (String line : others) check(Usage.of(line).lines == 0, "not a line of the course", line);
-        // a field of a million characters is read without running out of stack
+        // a field of a million characters is read without running out of stack, and is none of CERN's, whose line is kept
         String long_ = whole.replace(" 2000 ", " " + "x".repeat(1_000_000) + " ");
-        check(course(long_).equals("{28}"), "a long field");
+        check(course(long_).equals("none"), "a field of a million characters");
+        check(course(whole.replace(" 2000 ", " " + "x".repeat(64) + " ")).equals("{28}"), "64 characters");
+        check(course(whole.replace(" 2000 ", " " + "x".repeat(65) + " ")).equals("none"), "65 characters");
         check(course("").equals("none") && course(state(5, "Job state transition from RUNNING to DONE")).equals("none"), "no line at all");
     }
 

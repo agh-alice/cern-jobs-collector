@@ -62,7 +62,7 @@ final class OneBatch {
                 batch.put(job, rows.trace(job, text));
                 at.put(job, sent);
                 courses.put(job, Usage.of(text));
-                if (words != null) packed.put(job, TraceText.of(text, courses.get(job), words));
+                if (words != null) packed.put(job, TraceText.of(text, courses.get(job).given, words));
             }
             int written = db.writeDetails(Kind.TRACE, batch, at, courses, packed, null);
             Log.line("written %d refused %d%s", written, refused, words == null ? "" : " texts " + texts + " without " + withoutText);

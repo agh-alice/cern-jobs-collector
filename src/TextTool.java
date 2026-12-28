@@ -1,7 +1,11 @@
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,24 +26,50 @@ import java.util.stream.Collectors;
  * </pre>
  *
  * The first looks at the files that the fetcher writes its traces into to read them, so CERN is asked nothing. Nothing of a
- * text is written anywhere or printed by it: only counts.
+ * text is written anywhere or printed by it: only counts. It runs beside the fetcher, in its memory: only one at a time, and
+ * only as long as whoever has started it holds its input open.
  */
 final class TextTool {
     /** Fewer texts make a poor dictionary. */
     private static final int FEWEST = 100;
-    /** Of texts, in bytes: what the program's memory is made for. */
+    /** Of texts, in bytes: what the program's memory is made for; and no file above MOST_OF_ONE is read. */
     private static final long MOST = 16L << 20;
+    private static final long MOST_OF_ONE = 1L << 20;
 
     private TextTool() {
     }
 
     public static void main(String[] args) throws Exception {
         if (args.length >= 3 && args.length <= 4 && args[0].equals("dictionary") && (args.length == 3 || args[3].equals("dry"))) {
-            dictionary(Integer.parseInt(args[1]), Double.parseDouble(args[2]), args.length == 4);
+            alone(() -> dictionary(Integer.parseInt(args[1]), Double.parseDouble(args[2]), args.length == 4));
         } else if (args.length == 2 && args[0].equals("read")) {
             read(Long.parseLong(args[1]));
         } else {
             throw new IllegalArgumentException("TextTool dictionary TEXTS MINUTES [dry], or TextTool read JOB");
+        }
+    }
+
+    private interface Work {
+        void run() throws InterruptedException;
+    }
+
+    /** Runs the work if no other is at it, and ends with the input: Ctrl-C at the other end of a kubectl exec ends it here. */
+    private static void alone(Work work) throws IOException, InterruptedException {
+        Path lock = Path.of(need("STATE_DIR"), "dictionary.lock");
+        try (FileChannel file = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock held = file.tryLock()) {
+            if (held == null) throw new IllegalStateException("another dictionary is being made here");
+            Thread input = new Thread(() -> {
+                try {
+                    while (System.in.read() >= 0) continue;
+                } catch (IOException e) {
+                    // gone is closed
+                }
+                Log.line("its input is closed: ending");
+                Runtime.getRuntime().halt(2);
+            });
+            input.setDaemon(true);
+            input.start();
+            work.run();
         }
     }
 
@@ -73,10 +103,13 @@ final class TextTool {
         for (long now = begun; now - begun < minutes * 60e9; now = System.nanoTime()) {
             for (File dir : sorted(top)) {
                 for (File file : sorted(dir)) {
+                    byte[] before = seen.get(file.getName());
+                    long length = file.length();
+                    // once enough are there, no new ones: only those that have grown are read again
+                    if (length <= (before == null ? 0 : before.length) || length > MOST_OF_ONE || before == null && enough != 0) continue;
                     try {
                         byte[] read = Files.readAllBytes(file.toPath());
-                        byte[] before = seen.get(file.getName());
-                        if (read.length > (before == null ? 0 : before.length)) {
+                        if (read.length <= MOST_OF_ONE) {
                             bytes += read.length - (before == null ? 0 : before.length);
                             seen.put(file.getName(), read);
                         }
@@ -91,7 +124,7 @@ final class TextTool {
                 Log.line("%d texts so far", seen.size());
                 said = now;
             }
-            Thread.sleep(0, 400_000);
+            Thread.sleep(5);
         }
         return new ArrayList<>(seen.values());
     }
@@ -116,7 +149,7 @@ final class TextTool {
         void look(byte[] file) {
             try {
                 String text = new String(file, StandardCharsets.UTF_8);
-                TraceText.Trial trial = TraceText.trial(text, Usage.of(text));
+                TraceText.Trial trial = TraceText.trial(text, Usage.of(text).given);
                 looked++;
                 if (trial.touched) touched++;
                 maskNanos += trial.maskNanos;

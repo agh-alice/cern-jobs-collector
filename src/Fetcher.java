@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -138,6 +139,7 @@ final class Fetcher {
     /** The text of each trace, masked and packed (TraceText); null where KEEP_TEXT says false. */
     private final Texts texts;
     private final Writer writer;
+    private final BooleanSupplier coursesWritten; // whether they reach trace_usage
     private final Rows rows = new Rows(Paths.get(need("STATE_DIR"), "traces"));
     private final String url = "jdbc:postgresql://" + need("POSTGRES_HOST") + ":" + need("POSTGRES_PORT") + "/" + need("POSTGRES_DB");
     private final Properties login = new Properties();
@@ -152,7 +154,9 @@ final class Fetcher {
         boolean text = unlessFalse("KEEP_TEXT");
         if (text) answers.keepTexts(metrics);
         writer = new Writer(answers, work, brake, metrics);
+        coursesWritten = answers::writesCourses;
         texts = text ? new Texts(metrics, writer) : null;
+        if (texts != null) metrics.textsWaiting(texts::waiting);
     }
 
     private String need(String name) {
@@ -259,16 +263,17 @@ final class Fetcher {
     /** Finds out what is missing, over and over. */
     private void look(Landing db) throws InterruptedException {
         Turn lineUp = new Turn(0);
-        Turn dictionary = new Turn(60);
-        for (;; Pulse.sleep(Time.nanos(5))) {
+        long dictionary = System.nanoTime(); // when to look for a newer one
+        // every second while it is not known whether there is one: the traces meanwhile are without their texts
+        for (;; Pulse.sleep(Time.nanos(texts != null && !texts.known() ? 1 : 5))) {
             if (!brake.leased()) {
                 work.stop();
                 continue;
             }
             // before the looks, so that the first trace of this run has its text
-            if (texts != null && dictionary.due()) {
-                long began = System.nanoTime();
-                dictionary.done(began, texts.takeUp(db));
+            if (texts != null && System.nanoTime() - dictionary >= 0) {
+                texts.takeUp(db);
+                dictionary = System.nanoTime() + Time.nanos(texts.known() ? 60 : 1);
             }
             for (Look look : looks) if (look.due() && brake.leased()) lookAt(look, db);
             if (!lineUp.due() || !brake.leased()) continue;
@@ -374,10 +379,13 @@ final class Fetcher {
         // only now: a trace of which a run goes on is not read for its course
         boolean traced = kind == Kind.TRACE && row != null;
         Usage course = traced && usage ? course(job, text) : null;
+        // the lines of the course leave the text only where they are written elsewhere
+        List<String> given = course != null && coursesWritten.getAsBoolean() ? course.given : List.of();
+        Usage lists = course == null ? null : course.withoutText(); // an answer that waits holds no text of the trace
         long lease = cern.lease();
         Instant sent = cern.sent();
-        Function<TraceText, Writer.Answer> answer = words -> new Writer.Answer(lease, sent, kind, one, row, course, words, null);
-        if (traced && texts != null) texts.write(job, text, course, answer);
+        Function<TraceText, Writer.Answer> answer = words -> new Writer.Answer(lease, sent, kind, one, row, lists, words, null);
+        if (traced && texts != null) texts.write(job, text, given, answer);
         else writer.write(answer.apply(null));
     }
 

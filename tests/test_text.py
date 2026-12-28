@@ -264,19 +264,50 @@ def test_a_text_that_the_database_refuses_leaves_the_row_of_trace_and_the_course
     fetcher.kill()
 
 
-@pytest.mark.parametrize("trouble", ["this course", "the whole table"])
-def test_where_the_course_is_not_written_the_text_keeps_its_lines(image, key, landing, tmp_path, trouble):
-    """Or they would be nowhere."""
-    harm = {"this course": "ALTER TABLE trace_usage ADD CONSTRAINT refused CHECK (core_seconds[1] <> 40)", "the whole table": "DROP TABLE trace_usage"}[trouble]
+def test_where_the_course_cannot_be_written_the_text_keeps_its_lines(image, key, landing, tmp_path):
+    """Or they would be nowhere: from when trace_usage is known to refuse. The texts of the batch that finds it out have gone
+    without them."""
+    first, later = JOB, JOB + 1
     dictionary(landing)
-    landing.execute(harm)
-    jobs = [ran(JOB, n=5), ran(JOB + 1, n=5)]
-    stub = rig.Stub(image, key, jobs, tmp_path)
-    record(landing, JOB, JOB + 1)
+    landing.execute("DROP TABLE trace_usage")
+    jobs = {job: ran(job, n=5) for job in (first, later)}
+    stub = rig.Stub(image, key, list(jobs.values()), tmp_path)
+    record(landing, first)
     fetcher = fetching(image, key, stub, landing, tmp_path)
-    rig.wait_for(lambda: all(trace(landing, job.id) for job in jobs) and len(texts(landing)) == 2, 60)
-    assert texts(landing) == {job.id: job.trace for job in jobs}
+    rig.wait_for(lambda: "trace_usage cannot be written" in fetcher.log.read_text() and texts(landing), 60)
+    record(landing, later)
+    rig.wait_for(lambda: trace(landing, later) and len(texts(landing)) == 2, 60)
+    assert texts(landing)[later] == jobs[later].trace
     assert counts(fetcher)[2] == 0
+    fetcher.kill()
+
+
+def test_where_no_course_is_kept_the_text_keeps_its_lines(image, key, landing, tmp_path):
+    dictionary(landing)
+    job = ran(JOB, n=5)
+    stub = rig.Stub(image, key, [job], tmp_path)
+    record(landing, JOB)
+    fetcher = fetching(image, key, stub, landing, tmp_path, keep_usage="false")
+    rig.wait_for(lambda: trace(landing, JOB) and texts(landing), 60)
+    assert texts(landing) == {JOB: job.trace}
+    fetcher.kill()
+
+
+def test_while_it_is_not_known_whether_there_is_a_dictionary_the_texts_are_counted_as_refused(image, key, landing, tmp_path):
+    before, after = JOB, JOB + 1
+    dictionary(landing)
+    landing.execute("REVOKE SELECT ON trace_text_dictionary FROM mon_user")
+    stub = rig.Stub(image, key, [ran(before), ran(after)], tmp_path)
+    record(landing, before)
+    fetcher = fetching(image, key, stub, landing, tmp_path)
+    rig.wait_for(lambda: trace(landing, before), 60)
+    rig.wait_for(lambda: counts(fetcher) == [0, 0, 1], 20)
+    assert "trace_text_dictionary cannot be read" in fetcher.log.read_text()
+    landing.execute("GRANT SELECT ON trace_text_dictionary TO mon_user")
+    rig.wait_for(lambda: "packed with dictionary 1" in fetcher.log.read_text(), 20)  # asked every second, not every minute
+    record(landing, after)
+    rig.wait_for(lambda: list(texts(landing)) == [after], 60)
+    assert counts(fetcher) == [1, 0, 1]
     fetcher.kill()
 
 
@@ -344,15 +375,35 @@ def test_the_tables_are_made_empty_and_once_and_never_stop_the_step(server):
         assert db.rows("SELECT to_regclass('trace_text'), to_regclass('trace_usage') IS NOT NULL, (SELECT count(*) > 0 FROM site_names)") == [(None, True, True)]
 
 
-def tool(image, landing, tmp_path, *args) -> subprocess.CompletedProcess:
-    """As the scripts run it in the fetcher's container."""
+def started_tool(image, landing, tmp_path, *args, name="tool"):
+    """As the scripts run it in the fetcher's container, with its input held open."""
     env = {
         "PATH": os.environ["PATH"], "HOME": str(tmp_path), "STATE_DIR": str(tmp_path / "state"), "POSTGRES_HOST": "127.0.0.1",
         "POSTGRES_PORT": str(landing.server.port), "POSTGRES_DB": landing.name, "POSTGRES_USER": "mon_user", "POSTGRES_PASSWORD": "unused",
     }  # fmt: skip
-    process = image.java("TextTool", *args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    out, err = process.communicate(timeout=120)
-    return subprocess.CompletedProcess(args, process.returncode, out, err)
+    (tmp_path / "state").mkdir(exist_ok=True)
+    with (tmp_path / f"{name}.out").open("wb") as out, (tmp_path / f"{name}.err").open("wb") as err:
+        return image.java("TextTool", *args, env=env, stdin=subprocess.PIPE, stdout=out, stderr=err)
+
+
+def tool(image, landing, tmp_path, *args, name="tool") -> subprocess.CompletedProcess:
+    process = started_tool(image, landing, tmp_path, *args, name=name)
+    process.wait(120)
+    return subprocess.CompletedProcess(args, process.returncode, (tmp_path / f"{name}.out").read_bytes(), (tmp_path / f"{name}.err").read_bytes())
+
+
+def test_one_dictionary_program_at_a_time_and_it_ends_with_its_input(image, landing, tmp_path):
+    """There is nothing to read: it waits, up to 5 minutes, unless its input closes, as when Ctrl-C ends a kubectl exec."""
+    (tmp_path / "state" / "traces").mkdir(parents=True)
+    one = started_tool(image, landing, tmp_path, "dictionary", 200, 5, name="one")
+    rig.wait_for(lambda: (tmp_path / "state" / "dictionary.lock").exists(), 30)
+    time.sleep(1)
+    other = tool(image, landing, tmp_path, "dictionary", 200, 1, name="other")
+    assert other.returncode != 0 and b"another dictionary is being made here" in other.stderr, other.stderr
+    assert one.poll() is None
+    one.stdin.close()
+    assert one.wait(20) == 2
+    assert b"its input is closed: ending" in (tmp_path / "one.out").read_bytes()
 
 
 def traces_of_a_pod(tmp_path, more=lambda i: ""):
@@ -376,6 +427,7 @@ def traces_of_a_pod(tmp_path, more=lambda i: ""):
 
 def test_a_dry_run_says_what_it_saw_and_writes_nothing(image, landing, tmp_path):
     traces_of_a_pod(tmp_path)
+    (tmp_path / "state" / "traces" / "0" / "1.log").write_text(ran(JOB).trace * 2000)  # above 1 MiB: not read
     landing.execute("DROP TABLE trace_text, trace_text_dictionary")  # it needs no database
     made = tool(image, landing, tmp_path, "dictionary", 200, 1, "dry")
     said = made.stdout.decode()

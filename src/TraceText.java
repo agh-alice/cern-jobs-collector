@@ -3,20 +3,24 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.regex.Pattern;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
 /**
- * The text of a trace as trace_text keeps it (docs/decisions/0013): masked (Mask), without the lines that trace_usage gives
- * back where that is written (Usage.given), at most LIMIT bytes of UTF-8, searched once more for what gives access to
- * something (Secrets), and packed with a dictionary. A longer text is shortened in its middle before the mask. A text in which
- * the search still finds something is not kept: the line "text withheld: KIND" stands for it, and for one that cannot be made,
- * or that the database will not take, the line NOT_MADE. Nothing of a text is ever logged.
+ * The text of a trace as trace_text keeps it (docs/decisions/0013): without the lines that trace_usage gives back where that
+ * is written (Usage.given), at most LIMIT bytes of UTF-8, masked (Mask), searched once more for what gives access to something
+ * (Secrets), and packed with a dictionary. A longer text is shortened in its middle before the mask. A text in which an
+ * envelope stands over several messages (Envelopes), or in which the search still finds something, is not kept: the line "text
+ * withheld: KIND" stands for it, and for one that cannot be made, or that the database will not take, the line NOT_MADE.
+ * Nothing of a text is ever logged. Of a text far too long only its ends are ever copied: CERN's answers can have 64 MB.
  *
  * A text is made in the thread that has the trace, and only its packed bytes are carried to the writer.
  */
@@ -84,7 +88,7 @@ final class TraceText {
         final long searchNanos;
 
         private Trial(Kept kept) {
-            masked = kept.withheld == null ? new Masked(kept.lean) : null;
+            masked = kept.withheld == null ? new Masked(kept.text) : null;
             withheld = kept.withheld;
             touched = kept.masked;
             maskNanos = kept.maskNanos;
@@ -101,18 +105,16 @@ final class TraceText {
         void textsRefused(long traces);
     }
 
-    /** The text before it is packed: with all its lines, without those of the course, and what became of it. */
+    /** The text before it is packed, and what became of it. */
     private static final class Kept {
-        final String all;
-        final String lean;
+        final String text;
         final boolean masked;
         final String withheld;
         final long maskNanos;
         final long searchNanos;
 
-        Kept(String all, String lean, boolean masked, String withheld, long maskNanos, long searchNanos) {
-            this.all = all;
-            this.lean = lean;
+        Kept(String text, boolean masked, String withheld, long maskNanos, long searchNanos) {
+            this.text = text;
             this.masked = masked;
             this.withheld = withheld;
             this.maskNanos = maskNanos;
@@ -121,20 +123,16 @@ final class TraceText {
     }
 
     final int dictionary;
-    /** Without the lines that trace_usage gives back: for where the course is written. */
-    final Packed lean;
-    /** With all of them: for where it is not. */
-    final Packed all;
+    final Packed packed;
     /** The line NOT_MADE: for where the database refuses this one. */
     final Packed notMade;
     final boolean masked;
-    final String withheld; // the kind that the search has found; else null
+    final String withheld; // the kind that was found; else null
     final boolean failed; // could not be made: the line NOT_MADE stands for it
 
-    private TraceText(Words words, Packed lean, Packed all, boolean masked, String withheld, boolean failed) {
+    private TraceText(Words words, Packed packed, boolean masked, String withheld, boolean failed) {
         this.dictionary = words.number;
-        this.lean = lean;
-        this.all = all;
+        this.packed = packed;
         this.notMade = words.notMade;
         this.masked = masked;
         this.withheld = withheld;
@@ -143,21 +141,20 @@ final class TraceText {
 
     /** For a text that could not be made: the line that says so, which replaces what an earlier run has left. */
     static TraceText failed(Words words) {
-        return new TraceText(words, words.notMade, words.notMade, false, null, true);
+        return new TraceText(words, words.notMade, false, null, true);
     }
 
-    /** @param course of the trace, where trace_usage is kept; else null */
-    static TraceText of(String text, Usage course, Words words) {
-        Kept kept = kept(text, course);
-        Packed lean = pack(kept.lean, words.words);
-        Packed all = kept.all.equals(kept.lean) ? lean : pack(kept.all, words.words);
-        if (tooLarge(lean) || tooLarge(all)) return failed(words);
-        return new TraceText(words, lean, all, kept.masked, kept.withheld, false);
+    /** @param given the lines of the course that are written elsewhere, and so left out */
+    static TraceText of(String text, List<String> given, Words words) {
+        Kept kept = kept(text, given);
+        Packed packed = pack(kept.text, words.words);
+        if (packed.plain > SMALL && packed.bytes.length >= packed.plain) return failed(words);
+        return new TraceText(words, packed, kept.masked, kept.withheld, false);
     }
 
-    /** The text as it would be kept, without the course, and what was done to it. */
-    static Trial trial(String text, Usage course) {
-        return new Trial(kept(text, course));
+    /** The text as it would be kept, and what was done to it. */
+    static Trial trial(String text, List<String> given) {
+        return new Trial(kept(text, given));
     }
 
     /** How many bytes a text takes packed with these words. */
@@ -165,39 +162,21 @@ final class TraceText {
         return pack(text.text, words).bytes.length;
     }
 
-    private static Kept kept(String text, Usage course) {
-        String clean = storable(text);
+    private static Kept kept(String text, List<String> given) {
         // before the mask, which takes one message at a time and would not know the pieces for what they are
-        if (Envelopes.overSeveralMessages(clean)) return withheld(Envelopes.SPLIT, false, 0, 0);
-        Behind whole = behind(clean);
-        String lean = whole.text;
-        boolean masked = whole.masked;
-        long maskNanos = whole.maskNanos;
-        List<String> given = course == null ? List.of() : course.given;
-        if (!given.isEmpty()) {
-            if (utf8(clean, 0, clean.length()) <= LIMIT) {
-                lean = without(whole.text, given);
-            } else {
-                // the lines go first: a long course is no reason to shorten what is left without it
-                Behind rest = behind(without(clean, given));
-                lean = rest.text;
-                masked |= rest.masked;
-                maskNanos += rest.maskNanos;
-            }
-        }
+        if (Envelopes.overSeveralMessages(text)) return withheld(Envelopes.SPLIT, false, 0, 0);
+        Behind behind = behind(text, given);
         // on exactly what is packed: lines that are taken out bring others together
         long began = System.nanoTime();
-        String found = Secrets.in(whole.text);
-        if (found == null && !lean.equals(whole.text)) found = Secrets.in(lean);
+        String found = Secrets.in(behind.text);
         long searchNanos = System.nanoTime() - began;
-        if (found == null) return new Kept(whole.text, lean, masked, null, maskNanos, searchNanos);
-        return withheld(found, masked, maskNanos, searchNanos);
+        if (found == null) return new Kept(behind.text, behind.masked, null, behind.maskNanos, searchNanos);
+        return withheld(found, behind.masked, behind.maskNanos, searchNanos);
     }
 
     /** The line that stands for a text in which something is: it says by what, and nothing of the text. */
     private static Kept withheld(String kind, boolean masked, long maskNanos, long searchNanos) {
-        String instead = "text withheld: " + kind;
-        return new Kept(instead, instead, masked, kind, maskNanos, searchNanos);
+        return new Kept("text withheld: " + kind, masked, kind, maskNanos, searchNanos);
     }
 
     /** A text behind the mask, whether that has changed it, and how long it took. */
@@ -213,11 +192,31 @@ final class TraceText {
         }
     }
 
-    /** At most LIMIT bytes: the two ends of a longer text are cut out of it first, and each is masked for itself. */
-    private static Behind behind(String text) {
+    /** The text without the lines, at most LIMIT bytes, masked. */
+    private static Behind behind(String text, List<String> given) {
+        Map<String, Integer> lines = new HashMap<>();
+        for (String line : given) lines.merge(line, 1, Integer::sum);
         long bytes = utf8(text, 0, text.length());
-        String[] parts = bytes <= LIMIT ? new String[] {text} : new String[] {start(text, HALF), end(text, HALF)};
-        long missing = bytes <= LIMIT ? 0 : bytes - utf8(parts[0], 0, parts[0].length()) - utf8(parts[1], 0, parts[1].length());
+        int course = (int) given.stream().mapToLong(line -> utf8(line, 0, line.length()) + 1).sum();
+        if (bytes - course <= LIMIT) {
+            String rest = without(storable(text), lines);
+            long left = utf8(rest, 0, rest.length());
+            if (left <= LIMIT) return masked(new String[] {rest}, 0);
+            String head = start(rest, HALF), tail = end(rest, HALF);
+            return masked(new String[] {head, tail}, left - utf8(head, 0, head.length()) - utf8(tail, 0, tail.length()));
+        }
+        // far too long with or without them: only the ends are looked at, each with room for the lines that go from it
+        String after = without(storable(end(text, HALF + course)), lines);
+        String before = without(storable(start(text, HALF + course)), lines);
+        String head = start(before, HALF), tail = end(after, HALF);
+        return masked(new String[] {head, tail}, bytes - course - utf8(head, 0, head.length()) - utf8(tail, 0, tail.length()));
+    }
+
+    /**
+     * @param parts a text, or the two ends of a longer one, each masked for itself
+     * @param missing how many bytes of the longer one are left out between them
+     */
+    private static Behind masked(String[] parts, long missing) {
         boolean masked = false;
         long began = System.nanoTime();
         for (int i = 0; i < parts.length; i++) {
@@ -226,19 +225,31 @@ final class TraceText {
             parts[i] = out;
         }
         long nanos = System.nanoTime() - began;
-        String joined = parts.length == 1 ? parts[0] : joined(parts[0], parts[1], missing);
-        // the mask can lengthen a short value: then the ends are cut once more, now that nothing is left to hide
-        long length = utf8(joined, 0, joined.length());
-        if (length > LIMIT) {
-            String head = start(joined, HALF), tail = end(joined, HALF);
-            joined = joined(head, tail, missing + length - utf8(head, 0, head.length()) - utf8(tail, 0, tail.length()));
-        }
+        String head = parts[0], tail = parts[parts.length - 1];
+        if (parts.length == 1 && utf8(head, 0, head.length()) <= LIMIT) return new Behind(head, masked, nanos);
+        // the ends again where the mask has made them longer, as it does a short value: never inside one of its marks, whose rest
+        // the search would take for a value
+        String first = head.substring(0, outsideMask(head, start(head, HALF).length(), false));
+        String last = tail.substring(outsideMask(tail, tail.length() - end(tail, HALF).length(), true));
+        long gone = utf8(head, 0, head.length()) - utf8(first, 0, first.length()) - utf8(last, 0, last.length());
+        if (parts.length == 2) gone += missing + utf8(tail, 0, tail.length());
+        // the line between the two says how much is missing. It is added behind the mask, which can so not take it along
+        String joined = first + (first.endsWith("\n") ? "" : "\n") + "text shortened: " + Math.max(0, gone) + " bytes are left out here\n" + last;
         return new Behind(joined, masked, nanos);
     }
 
-    /** The line between the two says how much is missing. It is added behind the mask, which can so not take it along. */
-    private static String joined(String head, String tail, long missing) {
-        return head + (head.endsWith("\n") ? "" : "\n") + "text shortened: " + missing + " bytes are left out here\n" + tail;
+    /**
+     * Where to cut in place of `at`: where that is inside a mark of the mask, before the word that has it, or behind it. The
+     * whole word goes, or the name left before the cut would be taken for one with a value.
+     */
+    private static int outsideMask(String text, int at, boolean behind) {
+        int open = text.lastIndexOf('<', at - 1);
+        int close = open < 0 ? -1 : text.indexOf('>', open);
+        if (close < at || close - open >= Mask.ENVELOPE.length()) return at;
+        int cut = behind ? close + 1 : open;
+        while (behind && cut < text.length() && !ends(text.charAt(cut))) cut++;
+        while (!behind && cut > 0 && !ends(text.charAt(cut - 1))) cut--;
+        return cut;
     }
 
     /** As PostgreSQL and Parquet take it: no NUL and no half of a surrogate pair. The same text where there is none. */
@@ -319,27 +330,37 @@ final class TraceText {
         return Character.isWhitespace(c) || c == '"' || c == '\'';
     }
 
-    /** The text without these lines, each as often as it is named. */
-    private static String without(String text, List<String> lines) {
-        Map<String, Integer> gone = new HashMap<>();
-        for (String line : lines) gone.merge(line, 1, Integer::sum);
-        StringBuilder out = new StringBuilder(text.length());
-        boolean first = true;
-        for (String line : text.split("\n", -1)) {
-            Integer left = gone.get(line);
-            if (left != null && left > 0) {
-                gone.put(line, left - 1);
-                continue;
+    /**
+     * The text without these lines, each taken as often as it is named there, which is counted down: of like lines the later go.
+     * Nothing is copied of the text but what is compared and what stays: it can have millions of lines.
+     */
+    private static String without(String text, Map<String, Integer> lines) {
+        if (lines.isEmpty()) return text;
+        Set<Integer> lengths = lines.keySet().stream().map(String::length).collect(Collectors.toSet());
+        List<int[]> gone = new ArrayList<>(); // where each begins and ends, the last first
+        for (int end = text.length();;) {
+            int start = text.lastIndexOf('\n', end - 1) + 1;
+            if (lengths.contains(end - start)) {
+                String line = text.substring(start, end);
+                if (lines.getOrDefault(line, 0) > 0) {
+                    lines.merge(line, -1, Integer::sum);
+                    gone.add(new int[] {start, end});
+                }
             }
-            if (!first) out.append('\n');
-            out.append(line);
-            first = false;
+            if (start == 0) break;
+            end = start - 1;
         }
+        if (gone.isEmpty()) return text;
+        StringBuilder out = new StringBuilder(text.length());
+        int from = 0;
+        for (int i = gone.size() - 1; i >= 0; i--) {
+            out.append(text, from, gone.get(i)[0]);
+            from = Math.min(text.length(), gone.get(i)[1] + 1); // with its end
+        }
+        out.append(text, from, text.length());
+        // the last line has gone: and what ended the one before it
+        if (gone.get(0)[1] == text.length() && out.length() > 0 && out.charAt(out.length() - 1) == '\n') out.setLength(out.length() - 1);
         return out.toString();
-    }
-
-    private static boolean tooLarge(Packed packed) {
-        return packed.plain > SMALL && packed.bytes.length >= packed.plain;
     }
 
     private static Packed pack(String text, byte[] words) {

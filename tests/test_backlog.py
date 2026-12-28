@@ -19,7 +19,8 @@ RATE, CONNECTIONS = 120, 8
 FASTER = 4  # the jobs are passed every 1.25 seconds
 POD = (rig.CHART / "templates/fetcher.yaml").read_text()
 HEAP = re.search(r"-Xmx\d+g", POD)[0]
-LIMIT_MB = 1024 * int(re.search(r"^fetcher:.*?limits: \{memory: (\d+)Gi\}", (rig.CHART / "values.yaml").read_text(), re.S | re.M)[1])
+#: of the pod's limit what is the fetcher's: the rest, 512 MiB, is for the program that makes a dictionary beside it (TextTool)
+LIMIT_MB = int(re.search(r"^fetcher:.*?limits: \{memory: (\d+)Mi\}", (rig.CHART / "values.yaml").read_text(), re.S | re.M)[1]) - 512
 TRACES_MB = int(re.search(r"sizeLimit: (\d+)Mi", POD)[1])
 
 
