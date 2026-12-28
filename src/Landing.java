@@ -212,8 +212,8 @@ final class Landing implements Closeable {
      * written in halves, and that one gets its flag only, as with the collector.
      *
      * With a trace go its rows of trace_usage and trace_text, in the same statement (keepUsage, keepTexts). Neither ever costs a
-     * row of trace, nor the other: what the database will not take with them is written with an empty row there, and failing
-     * that without one (Companions).
+     * row of trace, nor the other: what the database will not take with them is written with empty lists, or for a text the line
+     * that it is not kept, and failing that without a row there (Companions).
      *
      * @param sent of a trace: when the question about each job was sent
      * @param courses of traces: by job; a row of trace without one here gets empty lists
@@ -299,7 +299,7 @@ final class Landing implements Closeable {
 
     /** With the course in trace_usage the text goes without its lines. */
     private static TraceText.Packed packed(TraceText text, Companions.With with) {
-        if (with.text == Companions.Part.EMPTY) return text.empty;
+        if (with.text == Companions.Part.EMPTY) return text.notMade;
         return with.course == Companions.Part.ALL ? text.lean : text.all;
     }
 
@@ -312,7 +312,7 @@ final class Landing implements Closeable {
             try {
                 int written = traces(row, sent, beside, with);
                 if (with.course == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its course, written with empty lists: %s", job, said(why));
-                if (with.text == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its text, written with an empty one: %s", job, said(why));
+                if (with.text == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its text, written as not kept: %s", job, said(why));
                 companions.took(first, with, why);
                 return written;
             } catch (SQLException e) {

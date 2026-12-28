@@ -59,12 +59,13 @@ UNTIL :=
 JOB :=
 TEXTS :=
 MINUTES :=
+DRY :=
 RESOLUTION :=
 SITE :=
 # yes, if the cluster was named on the command line and not only inherited from the environment
 CLUSTER_GIVEN := $(if $(or $(and $(filter command,$(origin KUBECONFIG)),$(KUBECONFIG)),$(and $(filter command,$(origin CONTEXT)),$(CONTEXT))),yes)
 export KUBECONFIG CONTEXT CLUSTER_GIVEN NAMESPACE RELEASE MLCLIENT COLLECTOR FETCHER DB_POD DB_NAMESPACE DB_CONTAINER DB_NAME DB_TIMEOUT
-export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE SINCE UNTIL RESOLUTION SITE JOB TEXTS MINUTES
+export PART TAIL FOLLOW MINIMUM DAYS FILE SECRET CERTIFICATE KEY PASSPHRASE_FILE SINCE UNTIL RESOLUTION SITE JOB TEXTS MINUTES DRY
 
 CHART := charts/cern-jobs-collector
 CHART_VERSION = $(shell sed -n 's/^version: //p' $(CHART)/Chart.yaml)
@@ -233,7 +234,7 @@ collector-restart: ## Restart the new collector, one pod after the other: after 
 	@scripts/restart.sh collector
 
 .PHONY: trace-text-dictionary
-trace-text-dictionary: ## A new dictionary for trace_text, made of the texts the fetcher reads now: TEXTS=2000, MINUTES=30
+trace-text-dictionary: ## A new dictionary for trace_text, made of the texts the fetcher reads now: TEXTS=2000, MINUTES=30, DRY=1
 	@scripts/trace-text-dictionary.sh
 
 .PHONY: certificate-renew

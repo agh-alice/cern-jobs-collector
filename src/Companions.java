@@ -11,7 +11,10 @@ final class Companions {
     /** Seconds until a table is tried again after the database has refused the statement that names it. */
     private static final double AGAIN = 60;
 
-    /** What a statement writes into one of the two: what the trace has for it; an empty row; or it does not name the table. */
+    /**
+     * What a statement writes into one of the two: what the trace has for it; what stands for that where the database refuses
+     * it, empty lists or the line that a text is not kept; or it does not name the table.
+     */
     enum Part { ALL, EMPTY, NONE }
 
     static final class With {

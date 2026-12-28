@@ -33,8 +33,9 @@ final class Learn {
     private static final String BY_ITSELF = "(?<![/\\w.-])" + MACHINE + "(?![\\w/-])";
     /** Those, and those of addresses. */
     private static final Pattern A_MACHINE = Pattern.compile("(?<=//)" + MACHINE + "|" + BY_ITSELF);
-    private static final Pattern A_PERSON = Pattern.compile("/user/\\w/" + NOT_PRODUCTION + "([\\w.-]{3,60})|\\binserted by " + NOT_PRODUCTION + "([\\w-]{3,60})@");
-    private static final Pattern WORD = Pattern.compile("[A-Za-z0-9_]{3,60}+");
+    private static final Pattern A_PERSON = Pattern.compile("/user/\\w/" + NOT_PRODUCTION + "([\\w-]{3,60})|\\binserted by " + NOT_PRODUCTION + "([\\w-]{3,60})@");
+    /** A word as an account is one: an underscore beside it, as in job_NAME_1, does not make it another. */
+    private static final Pattern WORD = Pattern.compile("[A-Za-z0-9]{3,60}+");
     /** What names a person, a machine or one job, and what takes its place. */
     private static final String[][] NAMELESS = {
         {"(?i)\\b(authz|signature)=[^\\s\"'&]+", "$1="},
@@ -81,7 +82,22 @@ final class Learn {
 
     static String nameless(String text, Set<String> persons) {
         for (int i = 0; i < NAMELESS.length; i++) text = FIND.get(i).matcher(text).replaceAll(NAMELESS[i][1]);
-        return WORD.matcher(text).replaceAll(word -> persons.contains(word.group()) ? "" : Matcher.quoteReplacement(word.group()));
+        text = WORD.matcher(text).replaceAll(word -> persons.contains(word.group()) ? "" : Matcher.quoteReplacement(word.group()));
+        // an account with a - or a _ in it is more than one such word
+        for (String person : persons) if (!WORD.matcher(person).matches()) text = asAWord(person).matcher(text).replaceAll("");
+        return text;
+    }
+
+    private static Pattern asAWord(String name) {
+        return Pattern.compile("(?<![A-Za-z0-9])" + Pattern.quote(name) + "(?![A-Za-z0-9])");
+    }
+
+    /**
+     * How many of the accounts of persons that these texts name stand in the dictionary, each as a word of its own: then it is
+     * not written. The texts it was tried on count, too, whose names the rules have not learnt.
+     */
+    static long personsLeft(List<String> texts, String words) {
+        return persons(texts).stream().filter(person -> asAWord(person).matcher(words).find()).count();
     }
 
     /** How many names of machines are left, the parts of paths not among them: said when a dictionary is made. */

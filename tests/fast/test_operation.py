@@ -87,7 +87,7 @@ class Cluster:
 
     @property
     def changes(self) -> list[str]:
-        return [c for c in self.kubectl.calls if " rollout " in c or "touch" in c or "rm -f" in c or " patch " in c or "TextTool dictionary" in c]
+        return [c for c in self.kubectl.calls if " rollout " in c or "touch" in c or "rm -f" in c or " patch " in c or "TextTool dictionary" in c and not c.endswith(" dry")]
 
 
 READING = [("status",), ("verify",), ("logs", "PART=fetcher"), ("metrics", "PART=fetcher"), ("counts",), ("traces-out-of-date",), ("trace-text", "JOB=1")]
@@ -483,6 +483,22 @@ def test_a_job_is_a_number(tmp_path, job):
     cluster = Cluster(tmp_path)
     result = cluster.make("trace-text", *HERE, f"JOB={job}")
     assert result.returncode == 2 and "JOB= is the number of a job" in result.stderr and cluster.kubectl.calls == []
+
+
+def test_a_dry_run_writes_nothing_and_needs_no_word(tmp_path):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("trace-text-dictionary", *HERE, "DRY=1")
+    assert result.returncode == 0 and "writes nothing" in result.stdout, result.stdout + result.stderr
+    assert [c for c in cluster.kubectl.calls if "TextTool dictionary" in c][-1].endswith(" sh 2000 30 dry") and cluster.changes == []
+    # the cluster on the command line all the same: it runs a program there
+    assert cluster.make("trace-text-dictionary", "NAMESPACE=jobs", "DRY=1", CONTEXT="theirs").returncode == 2
+
+
+@pytest.mark.parametrize("word", ["yes", "true", "0", "1 "])
+def test_a_word_for_a_dry_run_that_is_not_understood_makes_nothing(tmp_path, word):
+    cluster = Cluster(tmp_path)
+    result = cluster.make("trace-text-dictionary", *HERE, "CONFIRM=yes", f"DRY={word}")
+    assert result.returncode == 2 and "DRY= is 1 or nothing" in result.stderr and cluster.kubectl.calls == []
 
 
 def test_a_dictionary_is_made_of_as_many_texts_as_asked(tmp_path):

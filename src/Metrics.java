@@ -205,7 +205,7 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         one(s, "text_masked_total", "counter", "Those rows whose text the mask has changed", textMasked);
         family(s, "text_withheld_total", "counter", "Those rows in which a line says that the text is withheld, by the kind the search has found");
         textWithheld.forEach((kind, n) -> sample(s, "text_withheld_total", "{kind=\"" + kind + "\"}", n));
-        one(s, "text_refused_total", "counter", "Traces written without their text, or with an empty one", textRefused);
+        one(s, "text_refused_total", "counter", "Traces written without their text, or with the line that it is not kept", textRefused);
         one(s, "text_dictionary", "gauge", "The number of the dictionary that texts are packed with; 0: none yet", dictionary);
         one(s, "text_dictionary_packed_bytes", "gauge", "The bytes a text took packed with it, in the mean, when it was made", madeAt);
         one(s, "text_mean_packed_bytes", "gauge", "The same now: of about the last " + RECENT_TEXTS + " texts written with it", recentPacked);

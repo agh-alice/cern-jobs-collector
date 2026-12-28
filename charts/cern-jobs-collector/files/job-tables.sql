@@ -190,7 +190,7 @@ DECLARE
 BEGIN
   SET LOCAL lock_timeout = '2s';
   FOR one IN SELECT known.* FROM (VALUES
-    ('trace_text', NULL, 'The text of a job''s trace, masked of what gives access to something, without the lines that trace_usage gives back where that is written. One row a job, written with every write of its row of trace. An empty text: nothing was left, or the database would not take it. The line "text not kept: could not be made" or "text withheld: KIND" stands for one that is not kept'),
+    ('trace_text', NULL, 'The text of a job''s trace, masked of what gives access to something, without the lines that trace_usage gives back where that is written. One row a job, written with every write of its row of trace. An empty text: nothing was left. The line "text not kept: could not be made" or "text withheld: KIND" stands for one that is not kept'),
     ('trace_text', 'job_id', 'As in trace and job_info'),
     ('trace_text', 'dictionary', 'The dictionary that packed is packed with: trace_text_dictionary'),
     ('trace_text', 'packed', 'The text in UTF-8, at most 524,288 bytes (of a longer one the beginning and the end), as zlib with words as its preset dictionary (RFC 1950; Java''s Deflater, Python''s zlib.decompressobj(zdict=words))'),

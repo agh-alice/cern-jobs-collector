@@ -176,25 +176,29 @@ something and packed ([decision 13](../decisions/0013-the-text-of-the-traces.md)
   random texts. The text is searched once more behind the mask; if something is found there, the line
   `text withheld: KIND` stands in its place, and `job_details_text_withheld_total{kind}` counts it.
 - **A text above 524,288 bytes** keeps its beginning and its end, with a line between them that says how much is missing.
-- **A text that cannot be made** is the line `text not kept: could not be made`, counted in
+- **A text that cannot be made, or that the database refuses,** is the line `text not kept: could not be made`, counted in
   `job_details_text_refused_total`; the log says why.
 - **Every write of a row of `trace` writes its row here,** in the same statement, once there is a dictionary. An empty text:
-  nothing was left, or the database would not take it (`job_details_text_refused_total`). Nothing is deleted: the rows leave by the
+  nothing was left. Nothing is deleted: the rows leave by the
   retention of whoever loads them.
-- **It never costs a row of `trace`, nor a course.** What the database will not take is written as an empty text, or if
+- **It never costs a row of `trace`, nor a course.** What the database will not take is written as that line, or if
   that fails too without a row here. Where the table is missing or may not be written, every trace is written without, and
   the table is tried again after a minute. The log says why.
 - **No dictionary, no text.** Then the log says so once, and the tables stay empty. A dictionary is made by hand:
 
   ```bash
+  make trace-text-dictionary NAMESPACE=... CONTEXT=... DRY=1         # the same way to the end, and nothing written
   make trace-text-dictionary NAMESPACE=... CONTEXT=... CONFIRM=yes
   ```
 
   It runs a second program in the fetcher's container, which reads the files of the traces that the fetcher reads meanwhile
   (`TEXTS=2000` of them, for `MINUTES=30` at most; nothing is asked of CERN), masks them, takes out the names of persons,
   machines and jobs, learns 32 KB of what the texts share, searches that once more for anything the mask or the search
-  knows, and writes it with the next number. It prints counts only, among them the bytes a later text takes packed with the
-  new one. The fetcher packs with it from within a minute. None is ever changed or removed: the rows name theirs.
+  knows, and writes it with the next number. It prints counts only: how many texts the mask has changed and the search has
+  withheld, by kind, how long each takes, the bytes a later text has and takes packed with the new one, and the accounts of
+  persons and names of machines left in it. **Where an account that the texts name is left, it writes nothing**, as where the
+  search finds something. The fetcher packs with the new one from within a minute. None is ever changed or removed: the rows
+  name theirs.
   **It is made of real text**: it lies in its table and in the database's backups only.
 - **When a new one is due:** `make verify` says so when a packed text of the last day takes a quarter more in the mean than
   when the dictionary was made. CERN's texts have changed then.

@@ -247,15 +247,15 @@ def test_a_table_of_texts_that_cannot_be_written_costs_no_row_of_trace_and_no_co
 
 
 def test_a_text_that_the_database_refuses_leaves_the_row_of_trace_and_the_course(image, key, landing, tmp_path):
-    """An empty text stands for it, which also replaces what an earlier run has left."""
+    """The line that it is not kept stands for it, which also replaces what an earlier run has left."""
     refused, fine = JOB, JOB + 1
     dictionary(landing)
-    landing.execute("ALTER TABLE trace_text ADD CONSTRAINT refused CHECK (job_id <> %s OR octet_length(packed) < 20)", (refused,))
+    landing.execute("ALTER TABLE trace_text ADD CONSTRAINT refused CHECK (job_id <> %s OR octet_length(packed) < 60)", (refused,))  # the line passes
     stub = rig.Stub(image, key, [ran(refused), ran(fine)], tmp_path)
     record(landing, refused, fine)
     fetcher = fetching(image, key, stub, landing, tmp_path)
     rig.wait_for(lambda: trace(landing, refused) and trace(landing, fine) and len(texts(landing)) == 2, 60)
-    assert texts(landing)[refused] == "" and "JobAgent" in texts(landing)[fine]
+    assert texts(landing)[refused] == "text not kept: could not be made" and "JobAgent" in texts(landing)[fine]
     assert all(len(c["run_seconds"]) == 3 for c in courses(landing).values())
     rig.wait_for(lambda: counts(fetcher) == [1, 0, 1], 20)
     assert fetcher.metrics()["job_details_usage_refused_total"] == 0
@@ -355,18 +355,64 @@ def tool(image, landing, tmp_path, *args) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(args, process.returncode, out, err)
 
 
-def test_a_dictionary_is_made_of_masked_texts_only_and_a_text_is_read(image, key, landing, tmp_path):
+def traces_of_a_pod(tmp_path, more=lambda i: ""):
+    """200 files as the fetcher has them for a moment, in the order of their numbers, with names and secrets in them."""
     people = ["alovelace", "bkernighan", "cshannon"]
     for i in range(200):
-        traces = tmp_path / "state" / "traces" / str(i % 3)
+        traces = tmp_path / "state" / "traces" / str(i // 100)
         traces.mkdir(parents=True, exist_ok=True)
         person = people[i % 3]
-        text = ran(JOB + i).trace + (
-            f"1700000001 [trace     ]: xrdcp root://wn{i}.site.example.ch//a?authz={CIPHER} and token=Zq9fLk2mXy{i:04d} for {person}\n"
-            f"1700000002 [trace     ]: Downloading /alice/cern.ch/user/x/{person}/macro.C on wn{i}.site.example.ch\n"
-            + ("1700000003 [trace     ]: password=ab;Tr0ub4dor\n" if i == 5 else "")
+        text = (
+            ran(JOB + i).trace
+            + more(i)
+            + (
+                f"1700000001 [trace     ]: xrdcp root://wn{i}.site.example.ch//a?authz={CIPHER} and token=Zq9fLk2mXy{i:04d} for {person}\n"
+                f"1700000002 [trace     ]: Downloading /alice/cern.ch/user/x/{person}/macro.C on wn{i}.site.example.ch\n"
+                + ("1700000003 [trace     ]: password=ab;Tr0ub4dor\n" if i == 5 else "")
+            )
         )
         (traces / f"{JOB + i}.log").write_text(text)
+
+
+def test_a_dry_run_says_what_it_saw_and_writes_nothing(image, landing, tmp_path):
+    traces_of_a_pod(tmp_path)
+    landing.execute("DROP TABLE trace_text, trace_text_dictionary")  # it needs no database
+    made = tool(image, landing, tmp_path, "dictionary", 200, 1, "dry")
+    said = made.stdout.decode()
+    assert made.returncode == 0, made.stderr
+    for told in (
+        "200 texts; the mask has touched 200, 100.00%",
+        "ms for the mask and",
+        "ms for the search",
+        "withheld by the search: 1\n",
+        "  1: password with a value\n",
+        "tried on 39 later ones",
+        " packed\n",
+        "left in it: 0 of the accounts of persons that these texts name, 0 names of machines",
+        "a dry run: nothing is written",
+    ):
+        assert told in said, (told, said)
+    for secret in ("alovelace", "Zq9fLk", "Tr0ub4dor", "JobAgent"):
+        assert secret not in said + made.stderr.decode(), "counts only"
+    assert tool(image, landing, tmp_path, "dictionary", 200, 1, "wet").returncode != 0
+
+
+def test_no_dictionary_is_written_in_which_an_account_of_a_person_is_left(image, landing, tmp_path):
+    """An account that only the later texts name by its path, which the rules have so not learnt, and that the earlier ones
+    have as an ordinary word."""
+    traces_of_a_pod(tmp_path, lambda i: "1700000004 [trace     ]: the owner of this job is zaphod and no other\n" + (
+        "1700000005 [trace     ]: Downloading /alice/cern.ch/user/z/zaphod/macro.C\n" if i >= 180 else ""))  # fmt: skip
+    for dry in ((), ("dry",)):
+        made = tool(image, landing, tmp_path, "dictionary", 200, 1, *dry)
+        said = made.stdout.decode() + made.stderr.decode()
+        assert made.returncode != 0, said
+        assert "left in it: 1 of the accounts of persons" in said and "an account of a person is left in the dictionary, it is not written" in said, said
+        assert "zaphod" not in said, "counts only"
+        assert landing.rows("SELECT count(*) FROM trace_text_dictionary") == [(0,)]
+
+
+def test_a_dictionary_is_made_of_masked_texts_only_and_a_text_is_read(image, key, landing, tmp_path):
+    traces_of_a_pod(tmp_path)
     made = tool(image, landing, tmp_path, "dictionary", 200, 1)
     assert made.returncode == 0, made.stderr
     ((number, words, mean),) = landing.rows("SELECT dictionary, words, packed_mean FROM trace_text_dictionary")
@@ -376,7 +422,7 @@ def test_a_dictionary_is_made_of_masked_texts_only_and_a_text_is_read(image, key
     for secret in ("alovelace", "bkernighan", "cshannon", "example.ch", "Zq9fLk", "Ab3dEf6h", "Tr0ub4dor", "SEALED", "35000"):
         assert secret not in words, secret
     said = made.stdout.decode()
-    assert "200 texts, 199 of them behind the mask with nothing left for the search" in said and "0 names of machines" in said, said
+    assert "withheld by the search: 1\n" in said and "0 names of machines" in said and "dictionary 1 written" in said, said
     for secret in ("alovelace", "Zq9fLk", "Tr0ub4dor", "JobAgent"):
         assert secret not in said + made.stderr.decode(), "counts only"
     again = tool(image, landing, tmp_path, "dictionary", 200, 1)

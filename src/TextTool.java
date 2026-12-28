@@ -4,18 +4,21 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
  * Two things done by hand in the fetcher's container (docs/operations/job-details-fetcher.md):
  *
  * <pre>
- * java TextTool dictionary TEXTS MINUTES   make a dictionary of the texts of the traces that the fetcher reads meanwhile
- * java TextTool read JOB                   print the text of a job that trace_text has
+ * java TextTool dictionary TEXTS MINUTES       make a dictionary of the texts of the traces that the fetcher reads meanwhile
+ * java TextTool dictionary TEXTS MINUTES dry   the same way to the end, and nothing written: it says what it saw
+ * java TextTool read JOB                       print the text of a job that trace_text has
  * </pre>
  *
  * The first looks at the files that the fetcher writes its traces into to read them, so CERN is asked nothing. Nothing of a
@@ -31,12 +34,12 @@ final class TextTool {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length == 3 && args[0].equals("dictionary")) {
-            dictionary(Integer.parseInt(args[1]), Double.parseDouble(args[2]));
+        if (args.length >= 3 && args.length <= 4 && args[0].equals("dictionary") && (args.length == 3 || args[3].equals("dry"))) {
+            dictionary(Integer.parseInt(args[1]), Double.parseDouble(args[2]), args.length == 4);
         } else if (args.length == 2 && args[0].equals("read")) {
             read(Long.parseLong(args[1]));
         } else {
-            throw new IllegalArgumentException("TextTool dictionary TEXTS MINUTES, or TextTool read JOB");
+            throw new IllegalArgumentException("TextTool dictionary TEXTS MINUTES [dry], or TextTool read JOB");
         }
     }
 
@@ -68,10 +71,8 @@ final class TextTool {
         Map<String, byte[]> seen = new LinkedHashMap<>();
         long bytes = 0, begun = System.nanoTime(), said = begun, enough = 0;
         for (long now = begun; now - begun < minutes * 60e9; now = System.nanoTime()) {
-            File[] dirs = top.listFiles(File::isDirectory);
-            for (File dir : dirs == null ? new File[0] : dirs) {
-                File[] files = dir.listFiles();
-                for (File file : files == null ? new File[0] : files) {
+            for (File dir : sorted(top)) {
+                for (File file : sorted(dir)) {
                     try {
                         byte[] read = Files.readAllBytes(file.toPath());
                         byte[] before = seen.get(file.getName());
@@ -95,20 +96,57 @@ final class TextTool {
         return new ArrayList<>(seen.values());
     }
 
-    private static void dictionary(int wanted, double minutes) throws InterruptedException {
-        if (wanted < FEWEST) throw new IllegalArgumentException("a dictionary is made of " + FEWEST + " texts at least");
-        List<byte[]> seen = seen(new File(need("STATE_DIR"), "traces"), wanted, minutes);
-        List<TraceText.Masked> texts = new ArrayList<>();
-        for (byte[] file : seen) {
+    /** What is in a directory, by name; nothing where it has gone meanwhile. */
+    private static File[] sorted(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return new File[0];
+        Arrays.sort(files);
+        return files;
+    }
+
+    /** What was seen of the texts: counts and times only. */
+    private static final class Seen {
+        final List<TraceText.Masked> texts = new ArrayList<>(); // behind the mask, those that the search would keep
+        private final Map<String, Integer> withheld = new TreeMap<>(); // by kind
+        private int looked;
+        private int touched;
+        private long maskNanos;
+        private long searchNanos;
+
+        void look(byte[] file) {
             try {
                 String text = new String(file, StandardCharsets.UTF_8);
-                TraceText.Masked masked = TraceText.masked(text, Usage.of(text));
-                if (masked != null) texts.add(masked);
+                TraceText.Trial trial = TraceText.trial(text, Usage.of(text));
+                looked++;
+                if (trial.touched) touched++;
+                maskNanos += trial.maskNanos;
+                searchNanos += trial.searchNanos;
+                if (trial.masked == null) withheld.merge(trial.withheld, 1, Integer::sum);
+                else texts.add(trial.masked);
             } catch (RuntimeException | StackOverflowError e) {
                 Log.line("a text is left out: %s", e.getClass().getSimpleName()); // a message could quote it
             }
         }
-        Log.line("%d texts, %d of them behind the mask with nothing left for the search", seen.size(), texts.size());
+
+        void say() {
+            int of = Math.max(1, looked);
+            Log.line("%d texts; the mask has touched %d, %.2f%%; in the mean %.1f ms for the mask and %.1f ms for the search", looked, touched,
+                    100.0 * touched / of, maskNanos / 1e6 / of, searchNanos / 1e6 / of);
+            Log.line("withheld by the search: %d", looked - texts.size());
+            withheld.forEach((kind, n) -> Log.line("  %d: %s", n, kind));
+        }
+    }
+
+    /**
+     * Learns a dictionary and says, in counts, what it saw. It is written only if the search finds nothing in it, no account of
+     * a person that the texts name is left, and this is not a dry run.
+     */
+    private static void dictionary(int wanted, double minutes, boolean dry) throws InterruptedException {
+        if (wanted < FEWEST) throw new IllegalArgumentException("a dictionary is made of " + FEWEST + " texts at least");
+        Seen seen = new Seen();
+        for (byte[] file : seen(new File(need("STATE_DIR"), "traces"), wanted, minutes)) seen.look(file);
+        seen.say();
+        List<TraceText.Masked> texts = seen.texts;
         if (texts.size() < FEWEST) throw new IllegalStateException("too few texts, no dictionary is made");
         // learnt from the earlier ones, tried on the later: as it will be used
         int later = texts.size() / 5;
@@ -117,19 +155,25 @@ final class TextTool {
         byte[] words = Learn.words(learnt);
         if (words.length == 0) throw new IllegalStateException("these texts have nothing in common, no dictionary is made");
         String all = new String(words, StandardCharsets.UTF_8);
-        String found = Secrets.anythingIn(all);
-        if (found != null) throw new IllegalStateException("the search finds something in the dictionary, it is not written: " + found);
         double plain = tried.stream().mapToInt(t -> t.text.getBytes(StandardCharsets.UTF_8).length).average().orElse(0);
         double packed = tried.stream().mapToInt(t -> TraceText.packedLength(t, words)).average().orElse(0);
+        Log.line("a dictionary of %d bytes, learnt from %d texts, tried on %d later ones: %.0f bytes each in the mean, %.0f packed",
+                words.length, learnt.size(), tried.size(), plain, packed);
+        long persons = Learn.personsLeft(texts.stream().map(t -> t.text).collect(Collectors.toList()), all);
+        Log.line("left in it: %d of the accounts of persons that these texts name, %d names of machines", persons, Learn.machines(all));
+        // none that is written can be taken back
+        String found = Secrets.anythingIn(all);
+        if (found != null) throw new IllegalStateException("the search finds something in the dictionary, it is not written: " + found);
+        if (persons > 0) throw new IllegalStateException("an account of a person is left in the dictionary, it is not written");
+        if (dry) {
+            Log.line("a dry run: nothing is written");
+            return;
+        }
         try (Landing db = landing()) {
-            int number = TextTables.addWords(db.open(), words, packed);
-            Log.line("dictionary %d written: %d bytes, learnt from %d texts", number, words.length, learnt.size());
+            Log.line("dictionary %d written", TextTables.addWords(db.open(), words, packed));
         } catch (SQLException e) {
             // without the database's details, which can quote the row, and so the dictionary
             throw new IllegalStateException("the dictionary is not written: " + Landing.said(e));
         }
-        Log.line("tried on %d later ones: %.0f bytes each in the mean, %.0f packed", tried.size(), plain, packed);
-        long persons = Learn.persons(learnt.stream().map(t -> t.text).collect(Collectors.toList())).stream().filter(all::contains).count();
-        Log.line("left in it: %d of the accounts of persons that these texts name, %d names of machines", persons, Learn.machines(all));
     }
 }

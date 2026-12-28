@@ -148,7 +148,7 @@ final class TextUnits {
         check(made.lean == made.all && made.dictionary == 1, "one text, with its dictionary");
         String plain = "1700000000 [trace     ]: nothing to hide\n";
         check(!of(plain).masked && unpacked(of(plain).lean).equals(plain), "a text without any");
-        check(unpacked(made.empty).isEmpty() && unpacked(of("").lean).isEmpty(), "an empty one is a text, too");
+        check(unpacked(of("").lean).isEmpty(), "an empty one is a text, too");
     }
 
     /** The mask leaves "password=ab;cd": it takes a value to end at the semicolon. The search does not, and withholds the text. */
@@ -158,7 +158,8 @@ final class TextUnits {
         TraceText made = of(text);
         check("password with a value".equals(made.withheld) && !made.failed, "withheld", made.withheld);
         check(unpacked(made.lean).equals("text withheld: password with a value") && unpacked(made.all).equals(unpacked(made.lean)), "the line in its place", unpacked(made.lean));
-        check(TraceText.masked(text, null) == null, "no dictionary is learnt from it");
+        TraceText.Trial trial = TraceText.trial(text, null);
+        check(trial.masked == null && "password with a value".equals(trial.withheld), "no dictionary is learnt from it", trial.withheld);
         // one in a line that is left out where the course is written withholds the text without that line, too
         String hidden = "100 [state     ]: Job state transition from ASSIGNED to STARTED\n" + proc(110, 10) + proc(700, 600).replace(" 1.00 1001.00 ", " password=ab;cdefg 1001.00 ");
         check(Usage.of(hidden).given.size() == 1 && Mask.of(hidden) == hidden, "as meant");
@@ -320,7 +321,7 @@ final class TextUnits {
         TraceText made = of(text.toString());
         check(made.failed && made.withheld == null, "not kept", made.failed, made.lean.plain, made.lean.bytes.length);
         check(unpacked(made.lean).equals("text not kept: could not be made") && unpacked(made.all).equals(unpacked(made.lean)), "the line that says so", unpacked(made.lean));
-        check(unpacked(made.empty).isEmpty(), "and an empty one, for where the database will not take it");
+        check(unpacked(made.notMade).equals("text not kept: could not be made"), "and the same for where the database will not take a text");
         check(unpacked(TraceText.failed(WORDS).lean).equals("text not kept: could not be made"), "as for one that cannot be made at all");
         check(!of(text.substring(0, 100)).failed, "a short one need not get smaller");
     }
@@ -392,7 +393,7 @@ final class TextUnits {
         List<TraceText.Masked> texts = new ArrayList<>();
         for (int job = from; job < to; job++) {
             String text = made(random, job);
-            texts.add(TraceText.masked(text, Usage.of(text)));
+            texts.add(TraceText.trial(text, Usage.of(text)).masked);
         }
         return texts;
     }
@@ -442,5 +443,12 @@ final class TextUnits {
         for (String[] one : cases) check(Learn.nameless(one[0], persons).equals(one[1]), "nameless", one[0], Learn.nameless(one[0], persons));
         check(Learn.machines("in /alice/cern.ch/user/a.b") == 0 && Learn.machines("on eos.cern.ch and b.example.pl") == 2, "parts of paths are no machines");
         check(Learn.machines("root://eos.example.ch/alice/cern.ch/x") == 1, "the machine of an address is one");
+        // an account is a word of its own, also with an underscore beside it or a - in it
+        java.util.Set<String> joined = Learn.persons(List.of("/alice/cern.ch/user/a/ada-byron/x.sh", "/alice/cern.ch/user/a/alovelace.root"));
+        check(joined.equals(java.util.Set.of("ada-byron", "alovelace")), "names", joined);
+        check(Learn.nameless("job_alovelace_1 of ada-byron, not alovelaces", joined).equals("job__1 of , not alovelaces"), "removed", Learn.nameless("job_alovelace_1 of ada-byron, not alovelaces", joined));
+        List<String> naming = List.of("inserted by alovelace@central.example");
+        check(Learn.personsLeft(naming, "x job_alovelace_1 y") == 1 && Learn.personsLeft(naming, "alovelace") == 1, "left, as a word");
+        check(Learn.personsLeft(naming, "alovelaces and xalovelace, alovelace2") == 0, "other words are no account");
     }
 }
