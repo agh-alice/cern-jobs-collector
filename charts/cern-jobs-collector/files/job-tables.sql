@@ -157,10 +157,9 @@ $$;
 -- fetcher writes a row in every statement that writes a row of trace, once there is a dictionary, and deletes none; a
 -- dictionary is made by hand (make trace-text-dictionary), gets the next number, and is never changed or removed. packed is
 -- packed already: PostgreSQL is not to try again. Where these tables cannot be made, or their comments not written, the step
--- goes on: a text is not worth the fetcher's start.
+-- goes on: a text is not worth the fetcher's start. The comments in a block of their own: what fails there takes no table
+-- away again.
 DO $$
-DECLARE
-  one record;
 BEGIN
   IF to_regclass('trace_text_dictionary') IS NULL THEN
     CREATE TABLE trace_text_dictionary (
@@ -179,6 +178,16 @@ BEGIN
     );
     ALTER TABLE trace_text ALTER COLUMN packed SET STORAGE EXTERNAL;
   END IF;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'the tables of the texts of the traces are not made: %', SQLERRM;
+END
+$$;
+
+-- A comment locks its table: written only where it is missing or says something else.
+DO $$
+DECLARE
+  one record;
+BEGIN
   SET LOCAL lock_timeout = '2s';
   FOR one IN SELECT known.* FROM (VALUES
     ('trace_text', NULL, 'The text of a job''s trace, masked of what gives access to something, without the lines that trace_usage gives back where that is written. One row a job, written with every write of its row of trace. An empty text: nothing was left, or it could not be kept'),
@@ -201,7 +210,7 @@ BEGIN
     END IF;
   END LOOP;
 EXCEPTION WHEN OTHERS THEN
-  RAISE WARNING 'the tables of the texts of the traces are not made or not brought up to date this time: %', SQLERRM;
+  RAISE WARNING 'the comments of the tables of the texts are not brought up to date this time: %', SQLERRM;
 END
 $$;
 
