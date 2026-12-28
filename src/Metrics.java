@@ -41,6 +41,7 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
     private long replaced;
     private long theSame;
     private long gone;
+    private long withoutAnEnd;
     private long usageRows;
     private long usageLines;
     private long usageWithoutLines;
@@ -111,6 +112,11 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         replaced += replacedRows;
         theSame += notLater;
         gone += none;
+    }
+
+    /** Rows of trace written for a trace that has no end (Rows). */
+    synchronized void withoutAnEnd(long rows) {
+        withoutAnEnd += rows;
     }
 
     @Override
@@ -197,6 +203,7 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         sample(s, "status_values_total", "{column=\"error_code\"}", withErrorCode);
         sample(s, "status_values_total", "{column=\"priority\"}", withPriority);
         sample(s, "status_values_total", "{column=\"price\"}", withPrice);
+        one(s, "traces_without_an_end_total", "counter", "Rows of trace of jobs that have ended by their status, whose trace says no end", withoutAnEnd);
         one(s, "traces_replaced_total", "counter", "Rows of trace that a later run of the job has replaced", replaced);
         family(s, "traces_read_again_total", "counter", "Traces asked for once more, by what came of it");
         sample(s, "traces_read_again_total", "{result=\"replaced\"}", replaced);

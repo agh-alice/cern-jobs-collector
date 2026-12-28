@@ -352,7 +352,7 @@ def test_whoever_holds_trace_keeps_no_column_away(server):
         holder.close()
         assert landing.rows(comments) == [(0,)]
         rig.psql(landing, rig.INDEXES)
-        assert landing.rows(comments) == [(5,)]
+        assert landing.rows(comments) == [(6,)]
 
 
 def test_the_collectors_sign_of_life(server, landing):

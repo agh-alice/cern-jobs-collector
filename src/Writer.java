@@ -118,6 +118,8 @@ final class Writer {
         Set<Long> refused = new HashSet<>(); // of those read again: they keep their old row, and are not asked about any more
         int written = db.writeDetails(kind, rows, sent, courses, texts, reread ? refused::add : null);
         if (reread) metrics.readAgain(written, rows.size() - written - refused.size(), refused.size());
+        if (kind == Kind.TRACE) metrics.withoutAnEnd(rows.entrySet().stream()
+                .filter(row -> row.getValue() != null && !refused.contains(row.getKey()) && Rows.withoutAnEnd(row.getValue())).count());
         for (Answer a : these) {
             if (refused.contains(a.jobs.get(0).id)) work.giveUp(a.jobs.get(0));
             else work.written(a.jobs.get(0));

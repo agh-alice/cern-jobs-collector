@@ -440,7 +440,7 @@ final class Units {
     }
 
     private static void found(Work work, Work.Missing missing, long began, List<long[]> rows) {
-        for (long[] row : rows) work.found(missing, began, row[0], (int) row[1]);
+        for (long[] row : rows) work.found(missing, began, row[0], (int) row[1], false);
         work.foundAll(missing, began);
     }
 
@@ -841,11 +841,76 @@ final class Units {
         check(Writer.latest(List.of(later, earlier)).get(1L) == later, "the earlier question's answer came last");
     }
 
+    static void onlyTheTraceOfAJobThatHasEndedIsTakenAsItIs(Path dir) throws Exception {
+        Work.Missing traces = new Work.Missing(Kind.TRACE, false, 0); // of the others, whose traces are written meanwhile
+        for (String how : new String[] {"its status says so", "the database says so", "CERN does not list it", "it runs", "its status cannot be had"}) {
+            Work.Missing missing = new Work.Missing(Kind.STATUS, true, 0);
+            Work work = new Work(missing);
+            long began = System.nanoTime();
+            work.found(missing, began, 1, 400, how.equals("the database says so"));
+            work.foundAll(missing, began);
+            work.lineUp();
+            List<Work.Job> question = eventually(work);
+            check(question != null && question.size() == 1, how, "one job", question);
+            Work.Job job = question.get(0);
+            if (how.equals("its status says so")) work.status(job, true, false);
+            if (how.equals("it runs")) work.status(job, false, false);
+            if (how.equals("its status cannot be had")) for (int i = 0; i < Work.TRIES; i++) work.inVain(List.of(job), false);
+            else if (!how.equals("its status says so")) work.notListed(List.of(job));
+            check(job.next == Kind.TRACE, how, "the trace is next", job.next);
+            for (int i = 1; i < Work.TRIES; i++) {
+                check(!job.takenAsItIs(), how, "taken before the last try", i);
+                work.written(new Work.Job(1 + i, traces, false, 0, 0, 0)); // some other trace: this try counts
+                check(work.inVain(List.of(job), true) == 0, how, "given up", i);
+            }
+            check(job.takenAsItIs() == (how.equals("its status says so") || how.equals("the database says so")), how, job.takenAsItIs());
+        }
+    }
+
     // --- Rows
+
+    private static String end(Object[] row) {
+        return row[6] + " " + row[12] + " " + row[17] + (Rows.withoutAnEnd(row) ? " told" : "");
+    }
+
+    /** finalTimestamp, savingTimestamp, lastStatusChangeTimestamp, and whether the row is told as one without an end. */
+    static void aTraceWithoutAnEndIsEndedAtItsLastLine(Path dir) throws Exception {
+        Rows rows = new Rows(dir.resolve("traces"));
+        String ran = "100 [state     ]: Job state transition from WAITING to ASSIGNED\n"
+                + "200 [state     ]: Job state transition to STARTED |=| procinfotime: 200 \n"
+                + "210 [state     ]: Job state transition from STARTED to RUNNING |=| procinfotime: 210 \n";
+        String saving = ran + "400 [state     ]: Job state transition from RUNNING to SAVING |=| procinfotime: 400 error: \n";
+        try {
+            rows.trace(1, ran, false);
+            check(false, "a row of a trace without an end");
+        } catch (Rows.Nothing expected) {
+            // as before
+        }
+        // killed while it ran: no time of saving. The parser drops long [trace ] lines, the end is after them all the same
+        String killed = ran + "300 [proc      ]: 00:01:30 90 1.00\n500 [trace     ]: Uploading the output files to the storage elements now\n";
+        check(end(rows.trace(1, killed, true)).equals("500000 -1 210000 told"), "killed running", end(rows.trace(1, killed, true)));
+        // killed while saving, with lines behind that one, and with none
+        String went = saving + "500 [trace     ]: uploading\n";
+        check(end(rows.trace(1, went, true)).equals("500000 400000 400000 told"), "killed saving", end(rows.trace(1, went, true)));
+        check(end(rows.trace(1, saving, true)).equals("400001 400000 400000 told"), "killed as it began to save", end(rows.trace(1, saving, true)));
+        // neither a line from the future nor one without a time, nor a number that no message begins with
+        String odd = killed + "99999999999 [trace     ]: from the future\n600 is no message\nno time [trace     ]: x\n";
+        check(end(rows.trace(1, odd, true)).equals("500000 -1 210000 told"), "odd lines", end(rows.trace(1, odd, true)));
+        try {
+            rows.trace(1, "something\nelse\n", true);
+            check(false, "a row without a time");
+        } catch (Rows.Nothing expected) {
+            // nothing to end it at
+        }
+        // one with an end of its own is as before, and is not told as one without
+        String done = saving + "600 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: 600 \n700 [trace     ]: after\n";
+        check(end(rows.trace(1, done, true)).equals("600000 400000 600000"), "with an end", end(rows.trace(1, done, true)));
+        check(end(rows.trace(1, done, true)).equals(end(rows.trace(1, done, false))), "the same");
+    }
 
     /** The master job and the TTL that the row of this log has. */
     private static String read(Rows rows, String log) throws Exception {
-        Object[] row = rows.trace(1, log + "900 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: 900 \n");
+        Object[] row = rows.trace(1, log + "900 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: 900 \n", false);
         return row[7] + " " + row[10];
     }
 

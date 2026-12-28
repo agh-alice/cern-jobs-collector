@@ -11,6 +11,8 @@ Six questions, the same for all programs. **"Missing" means: nobody can answer i
 | How much room is left? | `changes_waiting`, `oldest_waiting_seconds`, `heap_used_bytes` | queue and busy threads: only in its log | `allowed_requests_per_second` against what is asked; `allowance_requests`, what is left for peaks |
 | Is it healthy? | `last_change_timestamp_seconds`, `writes_failed_total`, `reconnects_total`, `/healthz` | rows arriving; the rest **missing** | `/healthz`, `looks_failed_total`, `answer_seconds` |
 
+**A killed job's trace** can say no end: `job_details_traces_without_an_end_total` counts the rows written of such traces, ended at their last line (the runbook, "A job whose trace says no end"). No alert: CERN kills whole master jobs, some thousands of jobs at once.
+
 **The course of a job's CPU, memory and disk** (table `trace_usage`, unless `fetcher.usage` is off): `job_details_usage_rows_total` and `_lines_total` say what gets through; `_without_lines_total` and `_refused_total` what does not; `make verify` the share of the last day's traces that have a row, and of those rows the share that holds no line.
 
 **The text of each job's trace** (table `trace_text`, unless `fetcher.text` is off; no alert and no dashboard): `job_details_text_rows_total`, with `_plain_bytes_total` and `_packed_bytes_total`, says what gets through, `_masked_total` how many the mask has changed, `_withheld_total{kind}` in how many the search behind it has found something, `_refused_total` what is written without or empty; `text_mean_packed_bytes` against `text_dictionary_packed_bytes` whether a new dictionary is due, as `make verify` says.

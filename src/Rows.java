@@ -131,6 +131,9 @@ final class Rows {
             + "Job asks for a TTL of (\\d{1,18}) seconds"
             + "|Job (?:\\d+ )?inserted .*\\[Master ?[Jj]ob is (\\d{1,18})\\])[ \\t\\r]*$");
 
+    /** A message of a trace begins with the time the central services got it. */
+    private static final Pattern MESSAGE = Pattern.compile("(?md)^[ \\t]{0,64}(\\d{1,12}) \\[[^\\]\\n]{0,12}\\]:");
+
     private final Path traces;
 
     /** @param traces a directory of our own, in memory; the pod's command empties it before every start */
@@ -170,8 +173,11 @@ final class Rows {
         }
     }
 
-    /** @return a row of trace; the same null as above */
-    Object[] trace(long job, String text) throws Nothing {
+    /**
+     * @param asItIs whether a trace without an end is taken all the same, ended at its last line (endAtTheLastLine)
+     * @return a row of trace; the same null as above
+     */
+    Object[] trace(long job, String text, boolean asItIs) throws Nothing {
         if (text == null || text.isEmpty()) throw new Nothing("no trace");
         Path file = traces.resolve(job / 10000 + "/" + job + ".log");
         Trace t;
@@ -196,15 +202,37 @@ final class Rows {
             Runtime.getRuntime().halt(1);
             return null;
         }
-        if (t.getFinalTimestamp() <= 0) throw new Nothing("the trace has no end yet");
+        if (t.getFinalTimestamp() <= 0 && !asItIs) throw new Nothing("the trace has no end yet");
         // The collector's INSERT fails on a number like Infinity.
         if (!Float.isFinite(t.getAliEnCpuEfficiency()) || !Float.isFinite(t.getCpuTime())) return null;
         long[] unread = unread(text);
         long master = t.getMasterJobID() < 0 ? unread[1] : t.getMasterJobID();
         long ttl = t.getRequestedTTL() < 0 ? unread[0] : t.getRequestedTTL();
-        return new Object[] {job, number(t.getAliEnCpuEfficiency()), number(t.getCpuTime()), stored(t.getHost()), t.getMaxRSS(), stored(t.getCpuEfficiency()),
+        Object[] row = {job, number(t.getAliEnCpuEfficiency()), number(t.getCpuTime()), stored(t.getHost()), t.getMaxRSS(), stored(t.getCpuEfficiency()),
             t.getFinalTimestamp(), master, t.getPID(), (long) t.getNumCores(), ttl, t.getRunningTimestamp(),
             t.getSavingTimestamp(), t.getStartedTimestamp(), (long) t.getWallTime(), t.getMaxVirt(), stored(t.getSite()), t.getLastStatusChangeTimestamp()};
+        if (t.getFinalTimestamp() <= 0) endAtTheLastLine(row, text);
+        return row;
+    }
+
+    /**
+     * Ends the row of a job that has ended by its status and whose trace does not say so: of a job that CERN kills, as it does
+     * a whole master job at once, the trace can simply stop. Its end is then the time of its last line, none from the future.
+     * Whoever reads the table tells such a row by savingTimestamp <= 0 OR lastStatusChangeTimestamp < finalTimestamp, which no
+     * row with an end of its own fits: the parser gives each of those a time of saving, making one up where the trace has none,
+     * and its end is a change of status. It gives no time of saving where the job never came to save. A job killed as it began
+     * to save can have that change as its last line: then the end is 1 ms later, or the row would not be told.
+     */
+    private static void endAtTheLastLine(Object[] row, String text) throws Nothing {
+        long last = 1000 * Usage.latest(MESSAGE, text);
+        if (last == 0) throw new Nothing("the trace has no end yet, and no line with a time");
+        long changed = (Long) row[row.length - 1], end = Math.max(last, changed);
+        row[6] = (Long) row[12] > 0 && end == changed ? end + 1 : end; // finalTimestamp; savingTimestamp is row[12]
+    }
+
+    /** Of a row of trace: whether its trace had no end, and it was ended at its last line. */
+    static boolean withoutAnEnd(Object[] row) {
+        return (Long) row[12] <= 0 || (Long) row[row.length - 1] < (Long) row[6];
     }
 
     /**

@@ -109,10 +109,13 @@ final class Fetcher {
     /** Its status, read after its last report and less than runningAsk ago, was not a final one: it runs. */
     private final String seenRunning = "(status_read_at > last_update AND status_read_at > now() - interval '" + Time.millis(runningAsk)
             + " ms' AND status NOT IN (" + Rows.FINAL + "))";
-    private final String silentSince = "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info WHERE ";
+    /** Its status, read after its last report, is a final one: it has ended. */
+    private static final String ENDED = "(status_read_at > last_update AND status IN (" + Rows.FINAL + ")) IS TRUE";
+    /** What a look says of each job: its number, how long it has been silent, and whether it has ended. */
+    private final String silentSince = "SELECT job_id, extract(epoch FROM now() - last_update)::int, " + ENDED + " FROM job_info WHERE ";
     /** The first three have a partial index each, which the chart creates. */
     private final Look[] looks = {
-        new Look(new Work.Missing(Kind.JDL, false, 0), 0, "SELECT job_id, 0 FROM job_info WHERE jdl_set IS FALSE AND " + LAST_DAY),
+        new Look(new Work.Missing(Kind.JDL, false, 0), 0, "SELECT job_id, 0, false FROM job_info WHERE jdl_set IS FALSE AND " + LAST_DAY),
         new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent + (runningAsk > 0 ? " AND " + seenRunning + " IS NOT TRUE" : "")),
         // Failed jobs can be started again, and end differently: Work.Missing. This one reads those of all the days in the table,
         // and the first question comes an hour after the last report.
@@ -127,7 +130,7 @@ final class Fetcher {
         // The rows from before trace_read_at whose job has reported long after their trace ended: each comes until it has its
         // note. A job that has started again after that looks the same, so its status comes first, as above. CERN keeps a trace
         // for five days, so this one, unlike all others, goes that far back.
-        new Look(Work.Missing.old(), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int FROM job_info JOIN trace USING (job_id) "
+        new Look(Work.Missing.old(), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int, " + ENDED + " FROM job_info JOIN trace USING (job_id) "
                 + "WHERE trace_set IS TRUE AND trace_read_at IS NULL AND finalTimestamp < 1000 * (extract(epoch FROM last_update::timestamptz) - 1800)"
                 + longSilent + " AND last_update > now() - '5 days'::interval"),
     };
@@ -288,7 +291,7 @@ final class Fetcher {
         long began = System.nanoTime();
         boolean well = false;
         try {
-            db.read(look.query, (job, seconds) -> work.found(look.missing, began, job, seconds));
+            db.read(look.query, (job, seconds, ended) -> work.found(look.missing, began, job, seconds, ended));
             work.foundAll(look.missing, began);
             well = true;
         } catch (SQLException e) {
@@ -367,7 +370,7 @@ final class Fetcher {
         if (kind == Kind.JDL) row = rows.jdl(job, cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL());
         else {
             text = cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog();
-            row = rows.trace(job, text);
+            row = rows.trace(job, text, one.get(0).takenAsItIs());
         }
         // Read again: without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
         // And while a later run goes on that the log does not call a resubmission, the row would be a mixture of the two.

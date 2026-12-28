@@ -82,6 +82,28 @@ memory and host. It shows by the job's reports.
   of jobs older than a day: if the database fails over or is restored before the next nightly has read them, run that one
   with `INGEST_REREAD_SINCE` six days back.
 
+### A job whose trace says no end
+
+A job that CERN kills, as it does a whole master job at once, can simply stop being written about: its trace has no final
+state. At the fifth try, the last before the job is given up, such a trace is **taken as it is** where the job has ended by
+its status: CERN's answer to the last question about it, or `job_info.status` as read after the job's last report, is a
+final one. Never one that runs, and not before the fifth try, which comes 72 minutes or more after the first, so that an end
+that is only late has had its time.
+
+- Its end, `finalTimestamp`, is the time of the trace's last line (none from the future). Every other column is what the
+  parser gives.
+- **To tell such a row:** `savingTimestamp <= 0 OR lastStatusChangeTimestamp < finalTimestamp`. No row with an end of its own
+  fits: the parser gives each a time of saving, and its end is its last change of status or comes before it. A job killed
+  while it ran has no time of saving (-1). One killed while saving has one, and its last change of status is before the end:
+  where that change is the trace's last line, the end is set 1 ms after it.
+- A trace read later that has a real end replaces the row, if its last change of status is later, as for a job that has run
+  again. It is read again only if the job reports again.
+- Counted in `job_details_traces_without_an_end_total`.
+- **Not taken:** a later run that goes on after an earlier end and whose log does not say it was resubmitted (above): read
+  again it is given up, and the row of the earlier run stays.
+- A job comes this far only while the look finds it, for a day after its last report: one that had reported more than some
+  22 hours before the fetcher started is not tried five times.
+
 ### The site of a job
 
 A trace names the computing element a job ran on, `trace.site`: `ALICE::FZK::HTC`. `job_info.site` has the site, as
@@ -345,7 +367,8 @@ fail on it.
 
 And it counts the jobs that have dropped out without an end: their last report is 1 to 2 days old, they have no trace
 and no final status, and nobody asks about them any more ([`without-end.sql`](../../scripts/sql/without-end.sql)). It does
-not fail on it.
+not fail on it. One with a final status gets its row at the fifth try, whatever its trace says of its end
+([above](#a-job-whose-trace-says-no-end)).
 
 And it says which share of the traces read in the last day have their course in `trace_usage`
 ([`usage.sql`](../../scripts/sql/usage.sql)). It does not fail on it.
@@ -378,6 +401,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `status_values_total{column}` | of those listed, how many came with `resubmissions`, `error_code`, `priority` or `price` set: other than 0, and an error code other than none |
 | `traces_read_again_total{result}` | jobs that had a trace and were asked about once more. `replaced`: the row is now of a later run. `the_same`: the answer was not later than the row: the report was only late, or we asked before CERN's log had the new run. `gone`: nothing that could take the row's place, the old one stays |
 | `traces_replaced_total` | rows in `trace` replaced by a later run's |
+| `traces_without_an_end_total` | rows written of jobs whose trace says no end ([above](#a-job-whose-trace-says-no-end)): killed ones, some thousands where CERN kills a master job |
 | `usage_rows_total`, `usage_lines_total` | rows written into `trace_usage`, and the lines of CPU, memory and disk in them |
 | `usage_without_lines_total` | traces read that have no such line of the job's last run |
 | `usage_refused_total` | traces written without their course, which the database would not take. 0 on a good day; the log says why |

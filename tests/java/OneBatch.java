@@ -59,7 +59,7 @@ final class OneBatch {
                         + "200 [state     ]: Job state transition from ASSIGNED to STARTED\n"
                         + (job % 2 == 0 ? "300 [proc      ]: 00:01:40 100 95.00 1.00 95.00 500.00 500.00 8 6 2000 1.00 500.00 500.00 1 1\n" : "")
                         + "400 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: 400 \n";
-                batch.put(job, rows.trace(job, text));
+                batch.put(job, rows.trace(job, text, false));
                 at.put(job, sent);
                 courses.put(job, Usage.of(text));
                 if (words != null) packed.put(job, TraceText.of(text, courses.get(job).given, words));

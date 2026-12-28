@@ -34,7 +34,7 @@ final class Landing implements Closeable {
     }
 
     interface Row {
-        void read(long job, int seconds);
+        void read(long job, int seconds, boolean ended);
     }
 
     private final String url;
@@ -101,7 +101,7 @@ final class Landing implements Closeable {
         try (Statement s = db.createStatement()) {
             s.setFetchSize(10_000);
             try (ResultSet r = s.executeQuery(query)) {
-                while (r.next()) row.read(r.getLong(1), r.getInt(2));
+                while (r.next()) row.read(r.getLong(1), r.getInt(2), r.getBoolean(3));
             }
             db.commit();
         }
