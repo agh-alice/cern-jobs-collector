@@ -44,7 +44,7 @@ Measured on real texts in `landing` (27 December 2026, temporary tables; texts o
 
 Some 1,120 bytes a row: 13 GB for 14 days in `landing` at 820,000 jobs a day, some 0.2 TB a year in the lake, which the owner has agreed to.
 
-The fetcher's processors: some 30 ms a text of 7 kB (on made-up ones, a shared machine), the mask 10, the two searches 8 each (one with the course's lines, one without), packing 3. At 10 jobs a second a third of a processor, at the busiest hour of 2018 to 2026, 42 a second, some 1.3.
+The fetcher's processors: some 30 ms a text of 7 kB (on made-up ones, a shared machine), the mask 10, the two searches 8 each (one with the course's lines, one without), packing 3. At 10 jobs a second a third of a processor, at the busiest hour of 2018 to 2026, 42 a second, some 1.3. A long one costs about 1.4 s (made up, 355 kB); 15 of 9,785 real ones were above 300 kB.
 
 **Why not zstd.** It is one library more on two sides, the fetcher and the loader, for about a quarter less (567 to 631 bytes against 786, at 8 to 10 ms a text; at its fast level no gain at all).
 
