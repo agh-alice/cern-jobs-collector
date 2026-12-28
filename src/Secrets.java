@@ -35,6 +35,14 @@ final class Secrets {
     /** Between a name and its value: = or :, with quotes around it, which can stand behind a backslash. */
     private static final String IS = "(?:\\\\?[\"'])?\\s*+[=:]\\s*+(?:\\\\?[\"'])?";
 
+    /** What paths begin with. */
+    private static final String ROOT = "(?:alice|eos|cvmfs|home|tmp|var|opt|usr|data|scratch|pool|lustre|gpfs|mnt|srv|afs|grid|storage|pnfs|dpm|castor|store|xrootd)";
+    /** Where a line begins, or in it a message; and where it ends. */
+    private static final String LINE = "(?:^|\\n|\\]: ?)[ \\t]*+";
+    private static final String LINE_ENDS = "[ \\t\\r]*+(?=\\n|$)";
+    /** A line, or what a cut has left of one, of nothing but the characters of base64. */
+    private static final String ALONE = "[A-Za-z0-9+/]{4,}+={0,2}+[ \\t\\r]*+";
+
     static {
         kind("password with a value", "(?i)" + PASSWORD + IS + NOT_DONE + "[^\\s\"']{3,}");
         kind("a secret as an argument", "(?i)--?(?:" + PASSWORD + "|secret[\\w-]{0,30}+|token|api[_-]?key|authz)\\s+" + NOT_DONE + "[^\\s-]\\S{2,}");
@@ -59,8 +67,12 @@ final class Secrets {
         kind("long random text anywhere (40 or more, mixed)", "(?<![A-Za-z0-9+/_.-])(?=[A-Za-z0-9+]*[0-9])(?=[A-Za-z0-9+]*[a-z])(?=[A-Za-z0-9+]*[A-Z])[A-Za-z0-9+]{40,}={0,2}(?![A-Za-z0-9/_.-])");
         // no path: that begins like /alice/, also behind the number of a port, as in root://se:1094//eos/
         kind("a line of base64", "(?:^|[\\s\"'\\\\:|\\[\\]>-]|%0[Aa]|\\\\n)(?=\\S{0,80}[0-9])(?=\\S{0,80}[a-z])(?=\\S{0,80}[A-Z])"
-                + "(?![0-9]{0,5}/{0,4}(?:alice|eos|cvmfs|home|tmp|var|opt|usr|data|scratch|pool|lustre|gpfs|mnt|srv|afs|grid|storage|pnfs|dpm|castor|store|xrootd)/)"
+                + "(?![0-9]{0,5}/{0,4}" + ROOT + "/)"
                 + "[A-Za-z0-9+/]{60,}={0,2}(?![A-Za-z0-9/])");
+        // Of an envelope that is cut, Mask leaves a line without a digit, and the short piece of the line in which the cut is. A line
+        // of nothing else than such characters needs no digit here; and beside a line that is masked as a whole it needs no length.
+        kind("a line of nothing but base64", LINE + "(?=\\S{0,80}[a-z])(?=\\S{0,80}[A-Z])(?!/?" + ROOT + "/)[A-Za-z0-9+/]{40,}+={0,2}+" + LINE_ENDS);
+        kind("a line beside a masked one", LINE + ALONE + "\\n[ \\t]*+<masked>" + LINE_ENDS + "|" + LINE + "<masked>[ \\t\\r]*+\\n[ \\t]*+" + ALONE + "(?=\\n|$)");
         kind("password of the monitoring", "APMON_CONFIG=[\"']?[^\\s\"'&;|]{1,2000}+[ \\t]++(?:" + NOT_DONE + "<masked|(?![<&;|-])[^\\s\"'&;|]+)"
                 // and a word behind the masked one: of the next destination
                 + "|APMON_CONFIG=[\"']?[^\\s\"'&;|]{1,2000}+[ \\t]++" + ONE + "[ \\t]++(?![<&;|-])[^\\s\"'&;|]");

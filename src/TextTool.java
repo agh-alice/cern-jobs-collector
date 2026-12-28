@@ -124,7 +124,7 @@ final class TextTool {
                 Log.line("%d texts so far", seen.size());
                 said = now;
             }
-            Thread.sleep(5);
+            Thread.sleep(0, 400_000); // the fetcher has a file for a millisecond or so: every 5 ms caught one in eight
         }
         return new ArrayList<>(seen.values());
     }

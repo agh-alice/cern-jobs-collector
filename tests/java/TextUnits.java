@@ -66,7 +66,7 @@ final class TextUnits {
         {"a variable of the environment with a value", "1700000000 [trace     ]: HOMEDIR=/home/x"}};
 
     static void theSearchFindsEachKindPlantedAndNoneBehindTheMask(Path dir) {
-        check(Secrets.kinds().size() == 18, "kinds of secrets", Secrets.kinds().size());
+        check(Secrets.kinds().size() == 20, "kinds of secrets", Secrets.kinds().size());
         for (String[] planted : PLANTED) {
             String kind = planted[0], text = planted[1];
             check(Pattern.kindFinds(kind, text), "not found though planted", kind);
@@ -160,7 +160,46 @@ final class TextUnits {
         // ... and with continuation lines, and the header alone in one message
         leaks.add(new String[] {envelope, said("x?authz=" + begin) + said(cipher.substring(0, 30)) + envelope + "\n" + said("after")});
         leaks.add(new String[] {tail.substring(20), said(begin + "\n" + cipher) + said(tail) + said("after")});
+        // what a cut leaves of an envelope: a line without a digit, which the mask does not know, and pieces beside whole lines
+        String noDigit = base64(5, 64).replaceAll("[0-9]", "Q"), short1 = "gUcdp" + "Xr9YI", whole = base64(6, 64), whole2 = base64(7, 64);
+        for (int length : new int[] {40, 48, 49, 64}) {
+            String piece = noDigit.substring(0, length);
+            for (String text : new String[] {said(piece), said("x\n" + piece + "=="), said(piece + "\r\ny"), "  " + piece + " \n" + said("after")}) leaks.add(new String[] {piece.substring(4, 40), text});
+        }
+        leaks.add(new String[] {short1, said(short1 + "\n" + whole + "\n" + whole2)});
+        leaks.add(new String[] {short1, said(whole + "\n" + whole2 + "\n" + short1 + "=")});
+        leaks.add(new String[] {short1, said("x\n" + whole + "\r\n" + short1 + "\r\ny")});
         return leaks;
+    }
+
+    /**
+     * The whole way of a text, on made-up envelopes begun and cut off at any place, both at once too, and with other messages in
+     * between: no sign of one is written, and of a line less than 48 characters. (With real ones, in the pod, by the same count.)
+     */
+    static void ofAnEnvelopeThatIsCutLessThanALineIsWritten(Path dir) {
+        Random random = new Random(3);
+        String other = "\n1700000000 [proc      ]: 00:00:28 28 165.78 0.19\n";
+        int written = 0;
+        for (int i = 0; i < 6000; i++) {
+            List<String> lines = new ArrayList<>();
+            StringBuilder pass = new StringBuilder("xrdcp root://se.example.org//f?authz=");
+            for (String sort : new String[] {"CIPHER", "ENVELOPE"}) {
+                byte[] bytes = new byte[sort.equals("CIPHER") ? 128 : 400 + random.nextInt(48)];
+                random.nextBytes(bytes);
+                String body = java.util.Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(bytes);
+                lines.addAll(Arrays.asList(body.split("\n")));
+                pass.append("-----BEGIN SEALED " + sort + "-----\n" + body + "\n-----END SEALED " + sort + "-----\n");
+            }
+            int a = random.nextInt(pass.length()), b = random.nextInt(pass.length());
+            String cut = i % 4 == 0 ? pass.substring(a) : i % 4 == 1 ? pass.substring(0, a) : pass.substring(Math.min(a, b), Math.max(a, b));
+            TraceText made = of(said("before") + said(i % 4 == 3 ? pass.insert(a, other).toString() : cut) + said("after"));
+            if (made.withheld != null) continue;
+            written++;
+            String out = unpacked(made.packed);
+            for (String sign : new String[] {"SEALED", "-----BEGIN", "-----END", "CIPHER-----", "ENVELOPE-----"}) check(!out.contains(sign), "a sign of an envelope", i, out);
+            for (String line : lines) for (int at = 0; at + 48 <= line.length(); at++) check(!out.contains(line.substring(at, at + 48)), "48 characters of a line", i, out);
+        }
+        check(written > 3000, "written", written);
     }
 
     /** Masked, or withheld, never through: in the text with all its lines and in the one without those of the course. */
@@ -183,7 +222,8 @@ final class TextUnits {
                     + "\n-----END SEALED ENVELOPE----- /tmp/f", "o2-sim-digitizer-workflow --configKeyValues HBFUtils.startTime=1 --shm-segment-size 2000000000 --session 1234",
             "export APMON_CONFIG='mon.example.org' && echo ready", "The token certificate expires in 3600 s", "Signature verified, authorization failed for the old one",
             "Pinning job to CPUs 7,6,5", "Uploading /alice/sim/2024/LHC24abc1/anchored01+run/0/545289/001/AO2D.root to ALICE::CERN::EOS",
-            "Running JAliEn JobAgent /1.6.1-1 on wn1.example.org", "a text ----- END of the job ----- and more", "Password:"};
+            "Running JAliEn JobAgent /1.6.1-1 on wn1.example.org", "a text ----- END of the job ----- and more", "Password:",
+            "alice/cern.ch/user/a/aliprod/SomeLongDirectoryOfAnAnalysis/AndAnotherOne", "AliAnalysisTaskSomething", "loading\nPWGLF/RESONANCES/macros\ndone"};
         for (String one : ordinary) {
             TraceText made = of(said(one) + said("next"));
             check(made.withheld == null, "withheld", one, made.withheld);
