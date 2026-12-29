@@ -5,7 +5,9 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -57,11 +59,17 @@ final class CollectorMetrics {
     private final Map<String, Long> refused = new LinkedHashMap<>(); // by reason
     private final Histogram write = new Histogram(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20);
     private final Histogram late = new Histogram(1, 2, 5, 10, 15, 30, 60, 300, 1800);
+    // The same rows, their time in two parts: until the change was heard, and from then until it was committed.
+    private final Histogram untilHeard = new Histogram(0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 30, 60, 300, 1800);
+    private final Histogram untilRow = new Histogram(0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 5, 10, 30, 60, 300, 1800);
     private long written;
     private long repeated;
     private long writesFailed;
     private long partitionsDropped;
     private long reconnects;
+    private double silentSeconds; // of the last silence that asked for another proxy
+    private boolean deaf; // and whether the table had newer changes then
+    private long pastJoined; // changes of a past that were put together from its halves
     private long libraryErrors;
     private double gapSeconds;
     private long unresolved;
@@ -131,14 +139,30 @@ final class CollectorMetrics {
         refused.merge(reason, n, Long::sum);
     }
 
-    /** @param added for every row that is really new, the time of its change in milliseconds */
-    synchronized void wrote(double seconds, long[] added, int there) {
-        write.observe(seconds);
-        lastWrite = System.currentTimeMillis();
-        // Never below 0, also with a clock behind MonALISA's: the sum of a histogram must not fall.
-        for (long time : added) late.observe(Math.max(0, lastWrite - time) / 1000.0);
-        written += added.length;
-        repeated += there;
+    /**
+     * @param batch the changes that were written
+     * @param added for every row that is really new, the time of its change in milliseconds
+     */
+    void wrote(double seconds, List<Changes.Change> batch, long[] added, int there) {
+        // A row says only its time. Changes of one millisecond came together, so the first of them stands for them all.
+        // Only where a row is new: of two that write side by side, half of the batches add nothing.
+        Map<Long, Changes.Change> ofTime = added.length == 0 ? Map.of() : new HashMap<>();
+        if (added.length > 0) for (Changes.Change c : batch) ofTime.putIfAbsent(c.time, c);
+        synchronized (this) { // not for the map: the library's threads count here, too
+            write.observe(seconds);
+            lastWrite = System.currentTimeMillis();
+            long now = System.nanoTime();
+            for (long time : added) {
+                // Never below 0, also with a clock behind MonALISA's: the sum of a histogram must not fall.
+                late.observe(Math.max(0, lastWrite - time) / 1000.0);
+                Changes.Change heard = ofTime.get(time);
+                if (heard == null) continue;
+                untilHeard.observe(heard.untilHeard / 1000.0);
+                untilRow.observe((now - heard.arrived) / 1e9);
+            }
+            written += added.length;
+            repeated += there;
+        }
     }
 
     synchronized void writeFailed() {
@@ -165,8 +189,47 @@ final class CollectorMetrics {
         partitionsDropped += n;
     }
 
-    synchronized void reconnected() {
+    /** Another proxy is asked for, after so long without a change; deaf: while the table has newer ones. */
+    synchronized void reconnected(double seconds, boolean whileTheTableHasNewer) {
         reconnects++;
+        silentSeconds = seconds;
+        deaf = whileTheTableHasNewer;
+    }
+
+    synchronized void pastJoined(long n) {
+        pastJoined += n;
+    }
+
+    /** What has been counted so far of what is rare, for the paths to tell what is new of it (CollectorPaths). */
+    static final class Rare {
+        long reconnects;
+        double silentSeconds;
+        boolean deaf;
+        double gapSeconds;
+        long unresolved;
+        long dropped;
+        long pastJoined;
+        Map<String, Long> refused; // by reason
+        Map<String, Long> countsRefused; // by reason
+    }
+
+    synchronized Rare rare() {
+        Rare rare = new Rare();
+        rare.reconnects = reconnects;
+        rare.silentSeconds = silentSeconds;
+        rare.deaf = deaf;
+        rare.gapSeconds = gapSeconds;
+        rare.unresolved = unresolved;
+        rare.dropped = changes.dropped();
+        rare.pastJoined = pastJoined;
+        rare.refused = new LinkedHashMap<>(refused);
+        rare.countsRefused = new LinkedHashMap<>(countsRefused);
+        return rare;
+    }
+
+    /** {rows written, changes that were there already, refused by the database, rows of job_info written} */
+    synchronized long[] tally() {
+        return new long[] {written, repeated, refused.get("by_database"), jobInfoRows};
     }
 
     synchronized void reached() {
@@ -192,6 +255,8 @@ final class CollectorMetrics {
         one(s, "writes_failed_total", "counter", "Tries at the database that failed", writesFailed);
         histogram(s, "write_seconds", "How long one batch takes to be written", write);
         histogram(s, "change_to_row_seconds", "From the change of status to its row", late);
+        histogram(s, "change_to_heard_seconds", "Of the same rows, from the change of status until it was heard", untilHeard);
+        histogram(s, "heard_to_row_seconds", "Of the same rows, from when the change was heard until it was committed", untilRow);
         one(s, "last_change_timestamp_seconds", "gauge", "When the last change newer than all before was heard", lastChange / 1000.0);
         one(s, "gap_seconds_total", "counter", "Seconds of which what happened is lost: the past did not reach back over a break", gapSeconds);
         one(s, "changes_unresolved_total", "counter", "Changes of a past that could not be named and are not in the table", unresolved);
@@ -201,6 +266,13 @@ final class CollectorMetrics {
         one(s, "partitions_dropped_total", "counter", "Days dropped because they were old", partitionsDropped);
         if (counts) counts(s);
         if (jobInfo) jobInfo(s);
+        long[] spans = Spans.counts();
+        if (spans != null) { // with paths on
+            one(s, "path_spans_total", "counter", "Spans of paths that have ended and are to be sent", spans[0]);
+            family(s, "path_spans_exported_total", "counter", "Spans sent to the receiver of paths, by whether it took them");
+            sample(s, "path_spans_exported_total", "{result=\"sent\"}", spans[1]);
+            sample(s, "path_spans_exported_total", "{result=\"failed\"}", spans[2]);
+        }
         Jvm.write(s, PREFIX);
         return s.toString();
     }

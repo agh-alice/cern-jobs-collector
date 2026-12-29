@@ -57,7 +57,12 @@ final class JobCountsTable {
                 if (!JobStatusTable.exists(s, TABLE)) {
                     // In one round trip: there are many, and this thread writes the changes, too.
                     for (String statement : statements()) s.addBatch(statement);
-                    s.executeBatch();
+                    try {
+                        s.executeBatch();
+                    } catch (SQLException e) {
+                        // a batch's own message quotes the statement; the server's answer follows it
+                        throw e.getNextException() != null ? e.getNextException() : e;
+                    }
                 }
                 db.commit();
                 db.setAutoCommit(true);
@@ -92,8 +97,8 @@ final class JobCountsTable {
                 return writePart(over, rows.subList(0, half), refused) + writePart(over, rows.subList(half, rows.size()), refused);
             }
             JobCounts.Row row = rows.get(0);
-            refused.put(row, row.place + " at " + Instant.ofEpochMilli(row.time) + ": " + e.getMessage());
-            if (refused.size() == MOST_REFUSED) throw new SQLException(MOST_REFUSED + " rows are refused, so the table is at fault: " + e.getMessage(), "XX000");
+            refused.put(row, row.place + " at " + Instant.ofEpochMilli(row.time) + ": " + Log.said(e));
+            if (refused.size() == MOST_REFUSED) throw new SQLException(MOST_REFUSED + " rows are refused, so the table is at fault: " + Log.said(e), "XX000");
             return 0;
         }
     }

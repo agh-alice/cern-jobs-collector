@@ -16,7 +16,12 @@ final class Changes {
         final String status; // its name, as far as our library knows one
         final long time; // when it changed to it, MonALISA's clock, milliseconds
         final String host; // null: NO_SITE
-        final long arrived = System.nanoTime();
+        final long arrived = System.nanoTime(); // when it was heard, by the clock that only goes on
+        /**
+         * From the change until it was heard, milliseconds: by the clock of the day as it was then, and never below 0. Taken
+         * here and not from `arrived` later, so that a clock that is set while the change waits does not reach it.
+         */
+        final int untilHeard;
 
         Change(long job, int statusId, String status, long time, String host) {
             this.job = job;
@@ -24,6 +29,7 @@ final class Changes {
             this.status = status;
             this.time = time;
             this.host = host;
+            untilHeard = (int) Math.max(0, Math.min(System.currentTimeMillis() - time, Integer.MAX_VALUE));
         }
     }
 

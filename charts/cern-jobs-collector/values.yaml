@@ -120,6 +120,13 @@ collector:
     # more than CERN delivers: 10,000 values for each predicate, so 10,000 / (68 sites x 6 names) sets of 2 minutes, some
     # 49 minutes, for the widest one.
     COUNTS_HISTORY_SECONDS: 3600
+  # otel: paths, the traces of OpenTelemetry, say for each batch of changes that is written how long the writing took and how
+  # long its changes had waited, and for each rare thing what has happened (docs/decisions/0014). Its variables, by
+  # OpenTelemetry's names. Until OTEL_EXPORTER_OTLP_ENDPOINT is set, as for the fetcher below, none of them is given and
+  # nothing of OpenTelemetry is loaded. It writes few batches a minute, so all of its paths are recorded.
+  otel:
+    OTEL_SERVICE_NAME: jobs-collector
+    OTEL_TRACES_SAMPLER: parentbased_always_on
   # resources: to be corrected after the first trial. Its Java heap is 70% of the memory limit; the buffers of the MonALISA
   # library come on top of what 2,000,000 waiting changes take.
   resources:

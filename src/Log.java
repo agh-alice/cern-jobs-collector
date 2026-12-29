@@ -1,5 +1,8 @@
+import org.postgresql.util.PSQLException;
+
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
@@ -29,6 +32,12 @@ final class Log {
             if (at.length > 0) out.append(" at ").append(at[0].getClassName()).append('.').append(at[0].getMethodName()).append(':').append(at[0].getLineNumber());
         }
         return out.toString();
+    }
+
+    /** What the database says, without the details of its report, which can quote the whole row that it refuses. */
+    static String said(SQLException e) {
+        if (e instanceof PSQLException && ((PSQLException) e).getServerErrorMessage() != null) return ((PSQLException) e).getServerErrorMessage().getMessage();
+        return e.getMessage();
     }
 
     /** As `sort`, with every step of the way: for one that ends the program. */

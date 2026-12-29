@@ -18,6 +18,7 @@ import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +43,6 @@ import java.util.stream.Collectors;
 final class OtelSpans extends Spans.Recorder {
     /** What the variables of OpenTelemetry leave unsaid; any of them replaces these. */
     private static final Map<String, String> DEFAULTS = Map.of(
-            "otel.service.name", "job-details-fetcher",
             // the Java machine's own client, which the sender takes, speaks no other
             "otel.exporter.otlp.protocol", "http/protobuf",
             // the metrics are Prometheus's, and no log goes this way; the SDK would send both
@@ -82,7 +82,7 @@ final class OtelSpans extends Spans.Recorder {
      * In a thread of a group of its own, which the SDK's threads and those of the HTTP client are born into: one of them that
      * dies does not end the program, as one of its own threads that dies does (Fetcher.main), but ends the paths.
      */
-    static void open() throws InterruptedException {
+    static void open(String service, boolean atExit) throws InterruptedException {
         // What the SDK would log quotes its exceptions. What matters is said by Sent, below.
         THEIRS.setLevel(Level.OFF);
         AtomicReference<OtelSpans> running = new AtomicReference<>();
@@ -95,7 +95,7 @@ final class OtelSpans extends Spans.Recorder {
         };
         Thread setup = new Thread(group, () -> {
             try {
-                running.set(setUp(group));
+                running.set(setUp(group, service, atExit));
             } catch (Exception | LinkageError e) {
                 Log.line("no paths: %s", Log.sort(e));
             }
@@ -104,21 +104,36 @@ final class OtelSpans extends Spans.Recorder {
         setup.join();
     }
 
-    private static OtelSpans setUp(ThreadGroup group) {
+    private static OtelSpans setUp(ThreadGroup group, String service, boolean atExit) {
         Counts counts = new Counts();
+        Map<String, String> defaults = new HashMap<>(DEFAULTS);
+        defaults.put("otel.service.name", service);
         OpenTelemetrySdk sdk = AutoConfiguredOpenTelemetrySdk.builder()
-                .addPropertiesSupplier(() -> DEFAULTS)
+                .addPropertiesSupplier(() -> defaults)
                 .addSpanExporterCustomizer((exporter, config) -> new Sent(exporter, counts))
                 .addTracerProviderCustomizer((provider, config) -> provider.addSpanProcessor(new Ended(counts)))
                 .disableShutdownHook() // it would wait for as long as an export may take
                 .build()
                 .getOpenTelemetrySdk();
         SdkTracerProvider provider = sdk.getSdkTracerProvider();
-        Runtime.getRuntime().addShutdownHook(new Thread(group, () -> provider.shutdown().join(FLUSH_MILLIS, TimeUnit.MILLISECONDS), "paths-end"));
-        OtelSpans recording = new OtelSpans(sdk.getTracer("job-details-fetcher"), provider, counts);
+        if (atExit) Runtime.getRuntime().addShutdownHook(new Thread(group, () -> flush(provider), "paths-end"));
+        OtelSpans recording = new OtelSpans(sdk.getTracer(service), provider, counts);
         Spans.recordWith(recording);
         Log.line("paths are on: spans go by OTLP to the endpoint that is set");
         return recording;
+    }
+
+    private static void flush(SdkTracerProvider provider) {
+        provider.shutdown().join(FLUSH_MILLIS, TimeUnit.MILLISECONDS);
+    }
+
+    @Override
+    void end() {
+        try {
+            if (!stopped.get()) flush(provider);
+        } catch (Throwable e) {
+            stop(e);
+        }
     }
 
     /** Counts the spans that are recorded, so that what has not arrived shows: the queue drops without a figure of its own. */
@@ -248,9 +263,18 @@ final class OtelSpans extends Spans.Recorder {
 
     @Override
     Spans.Span begin(String name, boolean client, Spans.Span parent, long nanos, List<Spans.Span> links) {
+        return begin(name, client ? SpanKind.CLIENT : SpanKind.INTERNAL, parent, nanos, links);
+    }
+
+    @Override
+    Spans.Span consume(String name) {
+        return begin(name, SpanKind.CONSUMER, Spans.Span.NONE, System.nanoTime(), List.of());
+    }
+
+    private Spans.Span begin(String name, SpanKind kind, Spans.Span parent, long nanos, List<Spans.Span> links) {
         try {
             if (stopped.get()) return Spans.Span.NONE;
-            io.opentelemetry.api.trace.SpanBuilder builder = tracer.spanBuilder(name).setSpanKind(client ? SpanKind.CLIENT : SpanKind.INTERNAL);
+            io.opentelemetry.api.trace.SpanBuilder builder = tracer.spanBuilder(name).setSpanKind(kind);
             // One reading of the clock of the day for a path, at its root, and from there the clock that only goes on: two
             // readings at each time would put a child outside its parent, and an end before its beginning.
             long day, mark;

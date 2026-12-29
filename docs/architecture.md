@@ -8,7 +8,7 @@
 
 They share nothing but the database. Either can be stopped, restarted or replaced without the other.
 
-With an OTLP endpoint set the fetcher also sends **paths**, traces of OpenTelemetry: for one question to CERN where its time went, and why it failed ([decision 14](decisions/0014-paths-by-opentelemetry.md)).
+With an OTLP endpoint set the programs also send **paths**, traces of OpenTelemetry: the fetcher for one question to CERN where its time went and why it failed, the new collector for each batch it writes and for each rare thing ([decision 14](decisions/0014-paths-by-opentelemetry.md)).
 
 A job can be started again under the same number. So one that reports after its trace was read is asked about once more, and the trace of its last run replaces the earlier one ([decision 9](decisions/0009-read-a-trace-again.md)).
 

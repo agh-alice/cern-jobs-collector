@@ -58,6 +58,7 @@ final class JobInfo {
     private long retryAt;
     private boolean full; // some have found no room
     private String said = "";
+    private SQLException failure; // the latest one that the paths have not asked for
 
     JobInfo(CollectorMetrics metrics) {
         this.metrics = metrics;
@@ -96,6 +97,13 @@ final class JobInfo {
 
     private static String list(Set<Integer> numbers) {
         return numbers.stream().sorted().map(String::valueOf).collect(Collectors.joining(", "));
+    }
+
+    /** The failure of job_info since this was last asked, or null: what a path says of it. */
+    SQLException newFailure() {
+        SQLException latest = failure;
+        failure = null;
+        return latest;
     }
 
     /** How many jobs wait to be written into job_info. */
@@ -205,7 +213,7 @@ final class JobInfo {
             if (!committed) db.rollback();
             db.setAutoCommit(true);
         } catch (SQLException e) {
-            Log.line("closing the connection, as its transaction cannot be ended: %s", e.getMessage());
+            Log.line("closing the connection, as its transaction cannot be ended: %s", Log.said(e));
             try {
                 db.close();
             } catch (SQLException also) {
@@ -216,6 +224,7 @@ final class JobInfo {
 
     private void took(long rows) {
         metrics.jobInfoWrote(rows);
+        failure = null; // what no span has said by now is past
         if (!failing) return;
         failing = false;
         said = "";
@@ -226,8 +235,10 @@ final class JobInfo {
         failing = true;
         retryAt = System.nanoTime() + Time.nanos(AGAIN);
         metrics.jobInfoFailed();
-        if (String.valueOf(e.getMessage()).equals(said)) return;
-        said = String.valueOf(e.getMessage());
+        if (Spans.on()) failure = e;
+        String answer = String.valueOf(Log.said(e));
+        if (answer.equals(said)) return;
+        said = answer;
         Log.line("job_info is not written, the changes are written without it: %s", said);
     }
 

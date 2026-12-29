@@ -116,7 +116,7 @@ final class JobsCollector {
         counts = settings.counts ? new JobCounts(metrics, MOST_COUNTS) : null;
         jobInfo = settings.jobInfo ? new JobInfo(metrics) : null;
         JobStatusTable table = new JobStatusTable(settings.url, settings.user, settings.secret, jobInfo);
-        writer = new JobsWriter(changes, table, metrics, settings.keepDays, counts);
+        writer = new JobsWriter(changes, table, metrics, settings.keepDays, counts, new CollectorPaths(changes, metrics, jobInfo));
         stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable, writer::lookFor);
         receiver = counts == null ? stream : counts.before(stream);
     }
@@ -147,13 +147,18 @@ final class JobsCollector {
         // library's may die and the changes still come: it is counted, and silence would end us if they did not.
         ours.add(Thread.currentThread());
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
-            e.printStackTrace();
-            if (ours.contains(thread)) Runtime.getRuntime().halt(1);
-            metrics.libraryError();
-            Log.line("a thread of the library has died, %s: %s", thread.getName(), e);
+            boolean one = ours.contains(thread);
+            try {
+                if (!one) metrics.libraryError();
+                Log.line("a thread of %s has died, %s: %s", one ? "ours" : "the library", thread.getName(), Log.way(e));
+            } finally {
+                if (one) Runtime.getRuntime().halt(1);
+            }
         });
         Logger.getLogger("").setLevel(Level.WARNING);
         Log.onlyOurs(); // the library prints hundreds of lines about its connections to standard output
+        // After the logging is set up, and before the threads, whose first spans it records; sent at the end by stop().
+        Spans.open(settings.env, "jobs-collector", false);
         metrics.serve(settings.metricsPort, this::ready, task -> {
             Thread thread = new Thread(task, "pages");
             thread.setDaemon(true);
@@ -237,7 +242,7 @@ final class JobsCollector {
                     stream.settle(true);
                     writer.finish(true);
                 }
-                if (writer.finishedSince(ending)) Runtime.getRuntime().halt(1);
+                if (writer.finishedSince(ending)) halt(1);
                 continue;
             }
             boolean deaf = writer.newestInTable() > stream.newestHeard();
@@ -249,7 +254,7 @@ final class JobsCollector {
             asked = now;
             askedAsDeaf = deaf;
             pause = DEAF * between(0.75, 1.25);
-            metrics.reconnected();
+            metrics.reconnected(silent / 1e9, deaf);
             Log.line("nothing for %.0f s, %s: asking for another proxy", silent / 1e9, deaf ? "while the table has newer changes" : "and nothing newer in the table either");
             source.otherProxy();
         }
@@ -269,9 +274,15 @@ final class JobsCollector {
         if (jobInfo != null && jobInfo.waiting() > 0) Log.line("ending with %d jobs that job_info has not got", jobInfo.waiting());
         if (writer.finishedSince(since)) {
             Log.line("everything received is written: ending");
-            Runtime.getRuntime().halt(0);
+            halt(0);
         }
         Log.line("ending with %d changes that the database has not taken, and what was written lately may not be there", changes.waiting());
-        Runtime.getRuntime().halt(1);
+        halt(1);
+    }
+
+    /** Ends the program; the paths that wait are sent first, for a moment at most. */
+    private static void halt(int status) {
+        Spans.end();
+        Runtime.getRuntime().halt(status);
     }
 }

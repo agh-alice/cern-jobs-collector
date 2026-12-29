@@ -41,6 +41,20 @@ make collector-restart NAMESPACE=... CONTEXT=... CONFIRM=yes           # after a
 
 A restart replaces one pod after the other, so nothing is missed. **Not while the database is away:** what waits in their memory would be gone.
 
+## Where the time goes, and what happened
+
+`jobs_collector_change_to_row_seconds` is the whole way of a change; its parts are `change_to_heard_seconds`, CERN's way and the two clocks, and `heard_to_row_seconds`, ours: up to a second until a batch is taken, then the write. Much in the first and the rows are late before we have them; much in the second and it is the database (`write_seconds`, `changes_waiting`).
+
+**Paths** (traces of OpenTelemetry) say the same for one batch, and say what has happened when something breaks ([decision 14](../decisions/0014-paths-by-opentelemetry.md#the-collector) has the spans). Off until the chart has an endpoint, for OTLP over HTTP:
+
+```yaml
+collector:
+  otel:
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.monitoring.svc.cluster.local:4318
+```
+
+The service is `jobs-collector`. `status = error` finds what failed or was lost, with its sort in `error.type`; a batch is `write TaskQueue_Jobs_ALICE`, how long its changes had waited is in `alice.changes.oldest_waited_seconds`. The log says once when the receiver stops taking them and once when it takes them again, and `path_spans_exported_total{result="failed"}` counts what was lost. A receiver that is away, refuses, is slow or stalls costs spans only (`tests/test_collector_paths.py`). Spans that are not yet sent when a pod is killed are lost; at a proper end they are sent after the writing. No span has a job's number, a host, a user or the message of an error.
+
 ## CERN's counts of jobs
 
 Every two minutes CERN publishes how many jobs run and wait by site, and how many entered each state; the collector keeps that in `job_counts` ([decision 7](../decisions/0007-cerns-counts-of-jobs.md) says what a count means and what not; every column has a comment in the database). To get it as CSV:

@@ -34,6 +34,7 @@ class Span:
     events: list[str]
     start_ns: int  # nanoseconds since 1970, as sent: a float would lose the last of them
     end_ns: int
+    kind: int = 0  # OTLP's number of it
 
     @property
     def start(self) -> float:
@@ -170,6 +171,7 @@ class Receiver:
                 [event.name for event in s.events],
                 s.start_time_unix_nano,
                 s.end_time_unix_nano,
+                s.kind,
             )
             for s in self.raw()
             if traces is None or s.trace_id in traces

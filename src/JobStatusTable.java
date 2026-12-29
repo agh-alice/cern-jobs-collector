@@ -212,7 +212,7 @@ final class JobStatusTable implements Closeable {
         try {
             connection.abort(Runnable::run);
         } catch (SQLException e) {
-            Log.line("that failed: %s", e.getMessage());
+            Log.line("that failed: %s", Log.sort(e));
         }
     }
 
@@ -266,11 +266,15 @@ final class JobStatusTable implements Closeable {
     }
 
     /**
-     * What job_info is still owed, one portion of it, if it is time for that. Only over a connection that is there: a new one
-     * behind the back of the changes would keep their writer from learning of a failover.
+     * Whether job_info is owed something and it is time to try that. Only over a connection that is there: a new one behind
+     * the back of the changes would keep their writer from learning of a failover.
      */
+    boolean owedDue() {
+        return jobInfo != null && db != null && jobInfo.due();
+    }
+
+    /** What job_info is still owed, one portion of it: only where owedDue() has just said so. */
     void writeOwed() throws SQLException {
-        if (jobInfo == null || db == null || !jobInfo.due()) return;
         busy();
         try {
             jobInfo.writeOwed(db);
@@ -393,7 +397,7 @@ final class JobStatusTable implements Closeable {
                 if (drop(old.get(i))) dropped++;
             } catch (SQLException e) {
                 // Tried again in an hour; the writing goes on.
-                Log.line("%s cannot be dropped: %s", old.get(i), e.getMessage());
+                Log.line("%s cannot be dropped: %s", old.get(i), Log.said(e));
                 if (db.isClosed()) throw e;
                 if (!db.getAutoCommit()) db.rollback();
                 db.setAutoCommit(true);
