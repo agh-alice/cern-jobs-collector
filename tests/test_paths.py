@@ -76,8 +76,20 @@ def test_a_thread_of_the_paths_that_dies_does_not_end_the_program(image):
     assert {re.match("survived ([A-Za-z]+)", line)[1] for line in said.splitlines() if line.startswith("survived")} >= {"BatchSpanProcessor", "HttpClient", "jdkhttp"}, said
 
 
+#: the spans of an ordinary question, its root first; "connect" comes on top where a connection is new
+ORDINARY = {
+    "question jdl": ["wait for the brake", "GetJDL", "read the answer", "wait for the writer", "write"],
+    "question status": ["wait for the brake", "GetPS", "read the answer", "wait for the writer", "write"],
+    "question trace": ["wait for the brake", "GetTraceLog", "read the answer", "wait for a text thread", "mask and pack the text", "wait for the writer", "write"],
+}
+
+
 def whole(path: list[receiver.Span]) -> bool:
     return any(span.name == "write" for span in path)
+
+
+def ordinary(path: list[receiver.Span]) -> list[str]:
+    return sorted(span.name for span in path[1:] if span.name != "connect")
 
 
 def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_it(image, key, landing, tmp_path):
@@ -101,7 +113,9 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
         mine = receiver.questions(spans, job.id)
         path = next(p for p in mine if p[0].name == "question trace")
         root, names = path[0], [s.name for s in path]
-        assert {"wait for the brake", "GetTraceLog", "read the answer", "wait for a text thread", "mask and pack the text", "wait for the writer", "write"} <= set(names), names
+        for other in mine:
+            if whole(other):
+                assert ordinary(other) == sorted(ORDINARY[other[0].name]), [s.name for s in other]
         assert [root.attributes.get(k) for k in ("alice.question.kind", "alice.question.jobs", "alice.job.id", "alice.question.attempt")] == ["trace", 1, job.id, 1]
         assert root.attributes["alice.question.result"] == "ok" and root.attributes["alice.computing_element"] == "ALICE::Made-Up::ARC"
         assert root.parent == b"" and all(s.parent == root.id for s in path[1:] if s.name != "connect"), names
@@ -361,11 +375,12 @@ def cost(image, key, server, tmp_path, name, jobs, otel, seconds=20) -> dict:
         fetcher.kill()
     asked = sum(begin <= r.at < end and r.kind != "connect" for r in stub.requests())
     stub.stop()
-    spans = 0
+    spans, kinds = 0, {}
     if collector:
         everything, collector.bodies = collector.bodies, taken
         spans = len(collector.spans())
         collector.bodies = everything
+        kinds = by_kind(collector.spans())
         collector.stop()
     return {
         "questions a second": round(asked / (end - begin), 1),
@@ -374,7 +389,25 @@ def cost(image, key, server, tmp_path, name, jobs, otel, seconds=20) -> dict:
         "most memory, MB": memory,
         "spans a question": round(spans / asked, 2),
         "bytes a question": round(sum(map(len, taken)) / asked),
+        "paths": kinds,
     }
+
+
+def by_kind(spans: list[receiver.Span]) -> dict:
+    """Of the paths of questions, by their kind: how many spans each, and how long they took from the first to the last."""
+    found: dict[str, list] = {}
+    for path in receiver.paths(spans).values():
+        if path[0].parent == b"" and path[0].name.startswith("question "):
+            found.setdefault(path[0].name, []).append(path)
+    numbers = {}
+    for name, paths in sorted(found.items()):
+        seconds = sorted(path[0].seconds for path in paths)
+        numbers[name] = {
+            "paths": len(paths),
+            "spans each": round(sum(map(len, paths)) / len(paths), 2),
+            "seconds at 50/90/99% and the most": [round(seconds[int(len(seconds) * q)], 3) for q in (0.5, 0.9, 0.99)] + [round(seconds[-1], 3)],
+        }
+    return numbers
 
 
 def test_what_the_paths_cost(image, key, server, tmp_path):
@@ -386,5 +419,7 @@ def test_what_the_paths_cost(image, key, server, tmp_path):
         for name, sampler in (("without paths", None), ("0.02 of them", "parentbased_traceidratio"), ("all of them", ALWAYS))
     }
     for name, numbers in result.items():
-        print(f"{name}: " + ", ".join(f"{what} {value}" for what, value in numbers.items()))
+        print(f"{name}: " + ", ".join(f"{what} {value}" for what, value in numbers.items() if what != "paths"))
+        for kind, of_one in numbers["paths"].items():
+            print(f"{name}, {kind}: " + ", ".join(f"{what} {value}" for what, value in of_one.items()))
     assert result["all of them"]["spans a question"] > 3 > result["without paths"]["spans a question"]
