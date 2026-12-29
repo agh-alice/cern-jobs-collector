@@ -53,8 +53,7 @@ class Image:
         # Several jars have the same classes. In the collector's pod they come in alphabetical order.
         jars = sorted((self.app / "lib").glob("*.jar"))
         self.collector = [self.app / "bin", *jars]
-        # OpenTelemetry's, for the fetcher's paths, on the class path behind all of MLClient's. The collector's own image
-        # has none.
+        # OpenTelemetry's, for the paths, on the class path behind all of MLClient's.
         self.otel = sorted((self.app / "otel").glob("*.jar"))
         self.ours = self.app / "fetcher"
         if not self.ours.is_dir():

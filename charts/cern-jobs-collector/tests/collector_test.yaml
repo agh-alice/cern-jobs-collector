@@ -100,3 +100,27 @@ tests:
       - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 30}
       - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '^exec java (?s).*-Djava\.security\.policy=conf/policy\.all.* JobsCollector\n$'}
       - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: '-XX:\+ExitOnOutOfMemoryError'}
+  - it: sends no paths until an endpoint for them is set
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_SERVICE_NAME}, any: true}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER}, any: true}
+  - it: sends all its paths under its own name where an endpoint is set
+    documentSelector: {path: kind, value: Deployment}
+    set: {collector.otel.OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.monitoring.svc.cluster.local:4318"}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.monitoring.svc.cluster.local:4318"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_SERVICE_NAME, value: jobs-collector}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER, value: parentbased_always_on}}
+  - it: takes an endpoint for the paths alone, too, and every variable of OpenTelemetry
+    documentSelector: {path: kind, value: Deployment}
+    set: {collector.otel.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://otel-collector:4318/v1/traces", collector.otel.OTEL_TRACES_SAMPLER: parentbased_traceidratio}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, value: "http://otel-collector:4318/v1/traces"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER, value: parentbased_traceidratio}}
+  - it: refuses a variable that is not of OpenTelemetry
+    set: {collector.otel.KEEP_DAYS: "1"}
+    asserts: [{failedTemplate: {errorPattern: "KEEP_DAYS"}}]
+  - it: runs with the libraries of the paths on its class path
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: ':otel/\*'}}]

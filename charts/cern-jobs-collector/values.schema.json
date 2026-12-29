@@ -89,6 +89,7 @@
             "COUNTS_HISTORY_SECONDS": {"type": "integer", "minimum": 0, "maximum": 86400}
           }
         },
+        "otel": {"type": "object", "propertyNames": {"pattern": "^OTEL_[A-Z0-9_]+$"}, "additionalProperties": {"type": "string"}},
         "resources": {"type": "object"},
         "affinity": {"type": "object"},
         "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},

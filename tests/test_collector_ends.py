@@ -6,12 +6,25 @@ import time
 
 import collector_rig
 import pytest
+import receiver
 import rig
 from collector_rig import Change
+from test_paths import on
 
 
-def test_collector_sigterm_writes_everything_received_and_ends_well(image, empty, tmp_path):
-    collector = collector_rig.Collector(image, empty, tmp_path)
+@pytest.fixture(params=["without paths", "with paths that stall"])
+def paths(request):
+    """The variables of the collector: none, or paths to a receiver that sends the head of an answer and then nothing."""
+    if request.param == "without paths":
+        yield {}
+        return
+    stalls = receiver.Receiver("stall")
+    yield on(stalls, OTEL_BSP_EXPORT_TIMEOUT="500")
+    stalls.stop()
+
+
+def test_collector_sigterm_writes_everything_received_and_ends_well(image, empty, tmp_path, paths):
+    collector = collector_rig.Collector(image, empty, tmp_path, env=paths)
     collector.wait_up(empty)
     changes = collector_rig.lives(3000)
     now = collector_rig.now_ms()
@@ -32,8 +45,8 @@ def test_collector_sigterm_writes_everything_received_and_ends_well(image, empty
 
 
 @pytest.mark.parametrize("database", ["away", "never there"])
-def test_collector_sigterm_without_a_database_gives_up_after_a_while_and_says_so(image, empty, server, tmp_path, database):
-    env = {"POSTGRES_PORT": str(rig.free_port())} if database == "never there" else {}
+def test_collector_sigterm_without_a_database_gives_up_after_a_while_and_says_so(image, empty, server, tmp_path, database, paths):
+    env = paths | ({"POSTGRES_PORT": str(rig.free_port())} if database == "never there" else {})
     collector = collector_rig.Collector(image, empty, tmp_path, env=env, faster=4)  # 20 s are 5
     rig.wait_for(lambda: collector.status("healthz") == 200, 30, 0.05)
     if database == "away":
@@ -51,8 +64,8 @@ def test_collector_sigterm_without_a_database_gives_up_after_a_while_and_says_so
         empty._conn = None
 
 
-def test_collector_sigterm_waits_for_what_is_being_written_again(image, empty, tmp_path):
-    collector = collector_rig.Collector(image, empty, tmp_path)
+def test_collector_sigterm_waits_for_what_is_being_written_again(image, empty, tmp_path, paths):
+    collector = collector_rig.Collector(image, empty, tmp_path, env=paths)
     collector.wait_up(empty)
     changes = collector_rig.lives(100)
     collector.tell(changes)
@@ -72,8 +85,8 @@ def test_collector_sigterm_waits_for_what_is_being_written_again(image, empty, t
     assert "written again after the break: 700 changes, 0 of their rows had been missing" in collector.log.read_text()
 
 
-def test_collector_sigterm_wakes_a_writer_that_waits_for_its_next_try(image, server, empty, tmp_path):
-    collector = collector_rig.Collector(image, empty, tmp_path)
+def test_collector_sigterm_wakes_a_writer_that_waits_for_its_next_try(image, server, empty, tmp_path, paths):
+    collector = collector_rig.Collector(image, empty, tmp_path, env=paths)
     collector.wait_up(empty)
     server.stop()
     changes = collector_rig.lives(10)

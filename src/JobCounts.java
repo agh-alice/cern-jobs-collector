@@ -159,10 +159,13 @@ final class JobCounts {
                 } catch (Throwable e) {
                     // As for the status stream: the library's thread would swallow it.
                     if (e instanceof Error) {
-                        e.printStackTrace();
-                        Runtime.getRuntime().halt(1);
+                        try {
+                            Log.line("ending: %s", Log.way(e));
+                        } finally {
+                            Runtime.getRuntime().halt(1);
+                        }
                     }
-                    refuse("malformed", "a result that cannot be read: " + e);
+                    refuse("malformed", "a result that cannot be read: " + Log.sort(e));
                 }
             }
 
@@ -283,8 +286,9 @@ final class JobCounts {
         try {
             judge();
         } catch (RuntimeException e) {
-            if (!e.toString().equals(wrong)) Log.line("the counts cannot be judged: %s", e);
-            wrong = e.toString();
+            String sort = Log.sort(e);
+            if (!sort.equals(wrong)) Log.line("the counts cannot be judged: %s", sort);
+            wrong = sort;
         }
     }
 

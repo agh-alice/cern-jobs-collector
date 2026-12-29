@@ -117,16 +117,50 @@ def test_the_program_and_the_schema_have_the_same_ceilings():
     assert [fetcher[k]["maximum"] for k in ("maxRequestsPerSecond", "meanRequestsPerSecond", "maxConnections")] == [200, 120, 8]
 
 
-def test_no_line_of_the_fetchers_log_gives_an_exception_as_it_is():
-    """Its message can quote what was being read: a piece of a trace, with names and paths. Log.sort, Landing.said and
-    Fetcher.said leave that out."""
-    for name in ("Fetcher", "Rows", "Writer", "Landing", "Companions", "Texts", "Usage", "Work", "Learn", "Spans", "OtelSpans"):
+#: the collector's classes; MonalisaSource has no exception to give
+COLLECTORS = (
+    "JobsCollector",
+    "JobsWriter",
+    "JobStatusTable",
+    "JobInfo",
+    "JobCounts",
+    "JobCountsTable",
+    "StatusStream",
+    "CollectorMetrics",
+    "CollectorPaths",
+    "Changes",
+    "MonalisaSource",
+)
+
+
+def test_no_line_of_a_log_gives_an_exception_as_it_is():
+    """Its message can quote what was being read: a piece of a trace, with names and paths, or a whole row of the database.
+    Log.sort, Log.said, Landing.said and Fetcher.said leave that out."""
+    for name in ("Fetcher", "Rows", "Writer", "Landing", "Companions", "Texts", "Usage", "Work", "Learn", "Spans", "OtelSpans", *COLLECTORS):
         source = (REPO / f"src/{name}.java").read_text()
         for line in re.findall(r"(?:Log\.line|new Nothing)\((?:[^;]|;(?=[^\n]))*?\);", source):
             if line.startswith(('Log.line("cannot use %s, ending', 'Log.line("ending: %s", e.getMessage')):
                 continue  # our own directory, and a setting: nothing of CERN's is in those
             assert not re.search(r"getMessage\(\)|\+ e\b|, (?:e|why)\)", line), f"{name}: {line}"
         assert "printStackTrace" not in source, name
+
+
+def test_no_exception_of_the_collector_is_turned_into_words_but_by_its_sort_or_the_servers():
+    """The collector's lines often carry their words in a variable, which the test above cannot see: so no message is taken
+    at all, but what Log.said gives of the database. One line looks for a table's name in a message and logs nothing."""
+    looks = 'String.valueOf(e.getMessage()).contains("job_info")'
+    for name in COLLECTORS:
+        source = (REPO / f"src/{name}.java").read_text().replace(looks, "")
+        assert not re.search(r"getMessage|getLocalizedMessage|getStackTrace|printStackTrace|\be\.toString\(\)|\+ e\b|String\.valueOf\(e\)", source), name
+
+
+def test_only_the_table_of_counts_writes_in_a_batch_and_it_gives_the_servers_answer():
+    """What a batch of pgjdbc throws quotes the statement with its values."""
+    for file in (REPO / "src").glob("*.java"):
+        source = file.read_text()
+        if "executeBatch" in source or "addBatch" in source:
+            assert file.name == "JobCountsTable.java", file.name
+            assert re.search(r"executeBatch\(\);\s*\} catch \(SQLException e\) \{[^}]*getNextException\(\)", source)
 
 
 def test_the_tests_take_the_programs_that_the_repository_has():

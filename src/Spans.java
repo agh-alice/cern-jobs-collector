@@ -2,9 +2,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The paths: the way of one question to CERN and what comes of it, of a write and of a look at the database, as spans of
- * OpenTelemetry (docs/decisions/0014). This is all that the rest of the program sees of them. Unless an OTLP endpoint is set,
- * nothing here does anything and no class of OpenTelemetry is loaded; where one is, OtelSpans records.
+ * The paths: the way of one question to CERN and what comes of it, of a write and of a look at the database, and in the
+ * collector of each batch of changes that is written and of each rare thing, as spans of OpenTelemetry
+ * (docs/decisions/0014). This is all that the rest of the programs sees of them. Unless an OTLP endpoint is set, nothing here
+ * does anything and no class of OpenTelemetry is loaded; where one is, OtelSpans records.
  *
  * What a span may say is in Key, and nowhere else: numbers of jobs, kinds, counts, bytes, seconds, sorts, the computing
  * element. No text of a trace, no description, user, path or file name, and no message of an exception: the repository is
@@ -24,7 +25,18 @@ final class Spans {
         WRITE_WAITED("alice.write.waited_seconds"), LOOK("alice.look"), LOOK_JOBS("alice.look.jobs"),
         RPC_SYSTEM("rpc.system.name"), RPC_METHOD("rpc.method"), SERVER_ADDRESS("server.address"), SERVER_PORT("server.port"),
         PEER_ADDRESS("network.peer.address"), DB_SYSTEM("db.system.name"), DB_TABLE("db.collection.name"),
-        DB_STATUS("db.response.status_code"), ERROR_TYPE("error.type");
+        DB_STATUS("db.response.status_code"), ERROR_TYPE("error.type"),
+        // the collector's: batches of messages by OpenTelemetry's names, and what it has to say of the changes in them
+        MESSAGING_SYSTEM("messaging.system.name"), MESSAGING_OPERATION("messaging.operation.name"),
+        MESSAGING_TYPE("messaging.operation.type"), MESSAGING_DESTINATION("messaging.destination.name"),
+        MESSAGING_COUNT("messaging.batch.message_count"), CHANGES_WAITING("alice.changes.waiting"),
+        OLDEST_AGE("alice.changes.oldest_age_seconds"), NEWEST_AGE("alice.changes.newest_age_seconds"),
+        OLDEST_WAITED("alice.changes.oldest_waited_seconds"), NEWEST_WAITED("alice.changes.newest_waited_seconds"),
+        WRITE_REPEATED("alice.write.repeated"), JOB_INFO_ROWS("alice.job_info.rows"), JOB_INFO_OWED("alice.job_info.owed"),
+        SILENCE_SECONDS("alice.silence.seconds"), SILENCE_DEAF("alice.silence.deaf"), GAP_SECONDS("alice.gap.seconds"),
+        CHANGES_LOST("alice.changes.lost"), CHANGES_DROPPED("alice.changes.dropped"), PAST_JOINED("alice.past.joined"),
+        PAST_AMBIGUOUS("alice.past.ambiguous"), REFUSED_REASON("alice.refused.reason"), REFUSED_COUNT("alice.refused.count"),
+        PARTITIONS("alice.partitions.dropped");
 
         final String name;
 
@@ -133,6 +145,15 @@ final class Spans {
          */
         abstract Span begin(String name, boolean client, Span parent, long nanos, List<Span> links);
 
+        /** A span that takes a batch of messages and processes it: the first of a path of its own. */
+        Span consume(String name) {
+            return begin(name, false, Span.NONE, System.nanoTime(), List.of());
+        }
+
+        /** Sends what waits, briefly, and takes nothing more: for a program that ends. */
+        void end() {
+        }
+
         /** {spans that have ended, sent, not taken by the receiver} */
         abstract long[] counts();
 
@@ -152,10 +173,19 @@ final class Spans {
      * wrong with them or with the libraries, the program goes on without paths.
      */
     static void open(Map<String, String> env) {
+        open(env, "job-details-fetcher", true);
+    }
+
+    /**
+     * @param service the name of the program in the paths, where OTEL_SERVICE_NAME does not give another
+     * @param atExit whether what waits is sent by a shutdown hook of its own; false: the program calls end() when it has done
+     * what it has to do at its end, as hooks run side by side
+     */
+    static void open(Map<String, String> env, String service, boolean atExit) {
         boolean endpoint = !env.getOrDefault("OTEL_EXPORTER_OTLP_ENDPOINT", "").isBlank() || !env.getOrDefault("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "").isBlank();
         if (!endpoint || env.getOrDefault("OTEL_SDK_DISABLED", "").equalsIgnoreCase("true")) return;
         try {
-            OtelSpans.open();
+            OtelSpans.open(service, atExit);
         } catch (Exception | LinkageError e) {
             Log.line("no paths: %s", Log.sort(e));
         }
@@ -164,6 +194,12 @@ final class Spans {
     /** null: nothing is recorded any more */
     static void recordWith(Recorder with) {
         recorder = with;
+    }
+
+    /** For a program that ends and has opened without a hook of its own: sends what waits, for a moment at most. */
+    static void end() {
+        Recorder now = recorder;
+        if (now != null) now.end();
     }
 
     /** For what goes wrong with paths outside the recorder: they are turned off, and the program goes on. */
@@ -180,6 +216,12 @@ final class Spans {
 
     static boolean on() {
         return recorder != null;
+    }
+
+    /** A batch of messages that is taken and processed: a path of its own. */
+    static Span consume(String name) {
+        Recorder now = recorder;
+        return now == null ? Span.NONE : now.consume(name);
     }
 
     static Span current() {

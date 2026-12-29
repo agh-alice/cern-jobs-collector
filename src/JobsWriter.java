@@ -64,6 +64,7 @@ final class JobsWriter {
     private final CollectorMetrics metrics;
     private final int keepDays;
     private final JobCounts counts; // null: switched off
+    private final CollectorPaths paths;
     private final JobCountsTable countsTable = new JobCountsTable();
     private long countsAt = System.nanoTime();
     private String countsSaid = "";
@@ -78,12 +79,13 @@ final class JobsWriter {
     private volatile long confirmed = System.nanoTime(); // when everything was last found in order
     private volatile long committedAt = System.nanoTime() - Time.nanos(LATELY);
 
-    JobsWriter(Changes changes, JobStatusTable table, CollectorMetrics metrics, int keepDays, JobCounts counts) {
+    JobsWriter(Changes changes, JobStatusTable table, CollectorMetrics metrics, int keepDays, JobCounts counts, CollectorPaths paths) {
         this.changes = changes;
         this.table = table;
         this.metrics = metrics;
         this.keepDays = keepDays;
         this.counts = counts;
+        this.paths = paths;
     }
 
     /** Never returns. */
@@ -92,8 +94,9 @@ final class JobsWriter {
         String said = "";
         for (double wait = 1;;) {
             Pulse.beat();
+            paths.tell(); // here, so that it is told while the database is away, too
+            long began = System.nanoTime();
             try {
-                long began = System.nanoTime();
                 if (broke) writeAgain();
                 broke = false;
                 owes = false;
@@ -101,8 +104,10 @@ final class JobsWriter {
                 if (newest < 0 || System.nanoTime() - askedAt >= Time.nanos(ASK)) ask();
                 List<Changes.Change> batch = changes.head(BATCH);
                 if (!batch.isEmpty()) {
+                    paths.taken(batch);
                     write(batch, true);
                     changes.done(batch.size());
+                    paths.written();
                 }
                 if (batch.size() < BATCH) lookForUnnamed(); // caught up: what came before is in the table
                 if (finishing) {
@@ -110,7 +115,10 @@ final class JobsWriter {
                     confirmed = began;
                 }
                 if (keepDays > 0 && System.nanoTime() - dropAt >= 0) {
-                    metrics.partitionsDropped(table.dropOlderThan(keepDays));
+                    long dropping = System.nanoTime();
+                    int dropped = table.dropOlderThan(keepDays);
+                    metrics.partitionsDropped(dropped);
+                    paths.dropped(dropped, dropping);
                     dropAt = System.nanoTime() + Time.nanos(DROP);
                 }
                 if (!said.isEmpty()) Log.line("the database takes rows again");
@@ -118,7 +126,9 @@ final class JobsWriter {
                 wait = 1;
                 // The changes first, always: not while a full batch of them waits, nor on the way to the end.
                 if (batch.size() < BATCH && !finishing) {
+                    paths.owing();
                     table.writeOwed(); // what job_info is still owed, a portion at a time
+                    paths.owed();
                     writeCounts();
                 }
                 // A full batch means there is more: at once.
@@ -128,8 +138,10 @@ final class JobsWriter {
                 broke = true;
                 owes = !recent.isEmpty();
                 metrics.writeFailed();
-                if (!String.valueOf(e.getMessage()).equals(said)) {
-                    said = String.valueOf(e.getMessage());
+                paths.failed(e, began);
+                String answer = String.valueOf(Log.said(e));
+                if (!answer.equals(said)) {
+                    said = answer;
                     Log.line("the database takes no rows, trying again: %s", said);
                 }
                 pause(finishing ? 1 : wait);
@@ -147,10 +159,12 @@ final class JobsWriter {
         if (counts == null || System.nanoTime() - countsAt < 0) return;
         countsAt = System.nanoTime() + Time.nanos(COUNTS_EVERY);
         Pulse.beat();
+        long began = System.nanoTime();
         try {
             table.use(countsTable::create); // also with nothing to write yet: whoever reads finds it
             List<JobCounts.Row> batch = counts.head(BATCH);
             if (!batch.isEmpty()) {
+                paths.counting();
                 writeCounts(batch);
                 counts.done(batch.size());
                 if (!counts.head(1).isEmpty()) countsAt = System.nanoTime() + Time.nanos(EVERY);
@@ -160,9 +174,10 @@ final class JobsWriter {
         } catch (SQLException | RuntimeException e) {
             countsTable.forget();
             metrics.countsWriteFailed();
-            String why = e instanceof SQLException ? String.valueOf(e.getMessage()) : e.toString();
-            if (!why.equals(countsSaid)) Log.line("the database takes no counts, trying again in a minute: %s", why);
-            countsSaid = why;
+            paths.countsFailed(e, began);
+            String answer = e instanceof SQLException ? String.valueOf(Log.said((SQLException) e)) : Log.sort(e);
+            if (!answer.equals(countsSaid)) Log.line("the database takes no counts, trying again in a minute: %s", answer);
+            countsSaid = answer;
         }
     }
 
@@ -172,6 +187,7 @@ final class JobsWriter {
         for (String row : refused.values()) Log.line("the database refuses the counts of %s", row);
         metrics.countsRefused("by_database", refused.size());
         metrics.countsWrote(added, batch.size() - added - refused.size());
+        paths.counted(added, batch.size() - added - refused.size(), refused.size());
         for (JobCounts.Row row : batch) if (!refused.containsKey(row)) metrics.countsInTable(row.ofAllJobs, row.time);
     }
 
@@ -260,12 +276,14 @@ final class JobsWriter {
 
     private void writeAgain() throws SQLException {
         if (recent.isEmpty()) return;
+        paths.again();
         int again = 0;
         int missing = 0;
         for (Written w : recent) {
             again += w.changes.size();
             missing += write(w.changes, false);
         }
+        paths.writtenAgain(again, missing);
         Log.line("written again after the break: %d changes, %d of their rows had been missing", again, missing);
     }
 
@@ -311,7 +329,7 @@ final class JobsWriter {
                 return write(batch.subList(0, half), search) + write(batch.subList(half, batch.size()), search);
             }
             search.refused.add(batch.get(0));
-            search.why.add(e.getMessage());
+            search.why.add(Log.said(e));
             if (search.first && !search.accepted && search.refused.size() == ALL_OF_THEM) stopIfTheTableIsAtFault(search);
             return 0;
         }
@@ -319,8 +337,16 @@ final class JobsWriter {
 
     private int writeAll(List<Changes.Change> batch, boolean first) throws SQLException {
         table.prepare(batch);
+        Spans.Span statement = paths.statement();
         long began = System.nanoTime();
-        long[] added = table.write(batch);
+        long[] added;
+        try {
+            added = table.write(batch);
+        } catch (SQLException e) {
+            paths.statementFailed(statement, e);
+            throw e;
+        }
+        paths.statementDone(statement, added.length);
         metrics.reached();
         metrics.wrote((System.nanoTime() - began) / 1e9, batch, added, batch.size() - added.length);
         if (first) remember(batch);

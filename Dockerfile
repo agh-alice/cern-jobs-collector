@@ -39,7 +39,7 @@ COPY src /src
 RUN chmod -R a+rX /otel && javac -Xlint:all,-processing,-path -Werror -d /fetcher -cp "bin:lib/*:/otel/*" /src/*.java
 
 # The new collector's own image (--target collector, pushed as <tag>-collector): a current Java 11 runtime, our classes,
-# the library's security policy, and of the inherited image only the jars the program needs. Its tests run against exactly
+# OpenTelemetry's libraries, the library's security policy, and of the inherited image only the jars the program needs. Its tests run against exactly
 # this, and tests/test_collector_image.py finds every class that the program and MonALISA's client refer to. Still Java 11:
 # the libraries are of 2018 and use the security manager. lazyj.jar and backport-util-concurrent.jar are left out: nothing
 # refers to a class that only they have. The last stage stays the large image, which `docker build` makes without --target.
@@ -49,6 +49,7 @@ COPY --from=base /app/conf/policy.all conf/
 COPY --from=base /app/lib/JStoreClient.jar /app/lib/ML_WS.jar /app/lib/MSRC_WEB.jar /app/lib/alien-users.jar \
     /app/lib/jini-core.jar /app/lib/jini-ext.jar /app/lib/postgresql-42.4.0.jar lib/
 COPY --from=build /fetcher fetcher/
+COPY --from=build /otel otel/
 USER 65534:65534
 
 FROM base

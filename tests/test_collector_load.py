@@ -5,12 +5,17 @@ from __future__ import annotations
 import time
 
 import collector_rig
+import pytest
+import receiver
 import rig
 from collector_rig import Change
+from test_paths import on
 
 
-def test_collector_takes_10000_at_once_and_then_2500_a_second(image, empty, tmp_path):
-    collector = collector_rig.Collector(image, empty, tmp_path)
+@pytest.mark.parametrize("paths", ["off", "on"])
+def test_collector_takes_10000_at_once_and_then_2500_a_second(image, empty, tmp_path, paths):
+    to = receiver.Receiver() if paths == "on" else None
+    collector = collector_rig.Collector(image, empty, tmp_path, env={} if to is None else on(to, OTEL_BSP_SCHEDULE_DELAY="5000"))
     collector.wait_up(empty)
     total = 0
     now = collector_rig.now_ms()
@@ -37,6 +42,11 @@ def test_collector_takes_10000_at_once_and_then_2500_a_second(image, empty, tmp_
         f"heap used {metrics['heap_used_bytes'] / 2**20:.0f} MB, {metrics['gc_seconds_total']:.2f} s collecting garbage"
     )
     assert took < 25
+    if to:
+        sent = metrics['path_spans_exported_total{result="sent"}']
+        print(f"paths: {sent:.0f} spans sent in {len(to.bodies)} exports, {to.bytes() / max(1, sent):.0f} bytes a span as sent")
+        assert sent > 0 and metrics['path_spans_exported_total{result="failed"}'] == 0
+        to.stop()
     assert metrics["changes_dropped_total"] == 0 and metrics["writes_failed_total"] == 0
     assert metrics['change_to_row_seconds_bucket{le="5.0"}'] >= 0.99 * total
     assert p99 < 5

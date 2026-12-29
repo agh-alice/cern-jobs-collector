@@ -67,6 +67,9 @@ final class CollectorMetrics {
     private long writesFailed;
     private long partitionsDropped;
     private long reconnects;
+    private double silentSeconds; // of the last silence that asked for another proxy
+    private boolean deaf; // and whether the table had newer changes then
+    private long pastJoined; // changes of a past that were put together from its halves
     private long libraryErrors;
     private double gapSeconds;
     private long unresolved;
@@ -187,8 +190,47 @@ final class CollectorMetrics {
         partitionsDropped += n;
     }
 
-    synchronized void reconnected() {
+    /** Another proxy is asked for, after so long without a change; deaf: while the table has newer ones. */
+    synchronized void reconnected(double seconds, boolean whileTheTableHasNewer) {
         reconnects++;
+        silentSeconds = seconds;
+        deaf = whileTheTableHasNewer;
+    }
+
+    synchronized void pastJoined(long n) {
+        pastJoined += n;
+    }
+
+    /** What has been counted so far of what is rare, for the paths to tell what is new of it (CollectorPaths). */
+    static final class Rare {
+        long reconnects;
+        double silentSeconds;
+        boolean deaf;
+        double gapSeconds;
+        long unresolved;
+        long dropped;
+        long pastJoined;
+        Map<String, Long> refused; // by reason
+        Map<String, Long> countsRefused; // by reason
+    }
+
+    synchronized Rare rare() {
+        Rare rare = new Rare();
+        rare.reconnects = reconnects;
+        rare.silentSeconds = silentSeconds;
+        rare.deaf = deaf;
+        rare.gapSeconds = gapSeconds;
+        rare.unresolved = unresolved;
+        rare.dropped = changes.dropped();
+        rare.pastJoined = pastJoined;
+        rare.refused = new LinkedHashMap<>(refused);
+        rare.countsRefused = new LinkedHashMap<>(countsRefused);
+        return rare;
+    }
+
+    /** {rows written, changes that were there already, refused by the database, rows of job_info written} */
+    synchronized long[] tally() {
+        return new long[] {written, repeated, refused.get("by_database"), jobInfoRows};
     }
 
     synchronized void reached() {
@@ -225,6 +267,13 @@ final class CollectorMetrics {
         one(s, "partitions_dropped_total", "counter", "Days dropped because they were old", partitionsDropped);
         if (counts) counts(s);
         if (jobInfo) jobInfo(s);
+        long[] spans = Spans.counts();
+        if (spans != null) { // with paths on
+            one(s, "path_spans_total", "counter", "Spans of paths that have ended and are to be sent", spans[0]);
+            family(s, "path_spans_exported_total", "counter", "Spans sent to the receiver of paths, by whether it took them");
+            sample(s, "path_spans_exported_total", "{result=\"sent\"}", spans[1]);
+            sample(s, "path_spans_exported_total", "{result=\"failed\"}", spans[2]);
+        }
         Jvm.write(s, PREFIX);
         return s.toString();
     }

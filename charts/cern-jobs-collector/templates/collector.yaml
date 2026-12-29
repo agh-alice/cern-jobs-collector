@@ -82,7 +82,7 @@ spec:
                 -Duser.home=/tmp \
                 -Djava.net.preferIPv4Stack=true \
                 -Djava.security.policy=conf/policy.all \
-                -classpath "fetcher:bin$(printf ':%s' lib/*.jar)" \
+                -classpath "fetcher:bin$(printf ':%s' lib/*.jar):otel/*" \
                 JobsCollector
           env:
             - {name: METRICS_PORT, value: "9405"}
@@ -98,6 +98,11 @@ spec:
             {{- /* int64: Helm would write 2000000 as 2e+06 */}}
             {{- range $key, $value := $c.settings }}
             - {name: {{ $key }}, value: {{ (kindIs "string" $value | ternary $value (int64 $value)) | quote }}}
+            {{- end }}
+            {{- if or $c.otel.OTEL_EXPORTER_OTLP_ENDPOINT $c.otel.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }}
+            {{- range $name, $value := $c.otel }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
             {{- end }}
           ports:
             - {name: metrics, containerPort: 9405}

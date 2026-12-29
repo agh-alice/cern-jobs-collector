@@ -212,7 +212,7 @@ final class JobStatusTable implements Closeable {
         try {
             connection.abort(Runnable::run);
         } catch (SQLException e) {
-            Log.line("that failed: %s", e.getMessage());
+            Log.line("that failed: %s", Log.sort(e));
         }
     }
 
@@ -393,7 +393,7 @@ final class JobStatusTable implements Closeable {
                 if (drop(old.get(i))) dropped++;
             } catch (SQLException e) {
                 // Tried again in an hour; the writing goes on.
-                Log.line("%s cannot be dropped: %s", old.get(i), e.getMessage());
+                Log.line("%s cannot be dropped: %s", old.get(i), Log.said(e));
                 if (db.isClosed()) throw e;
                 if (!db.getAutoCommit()) db.rollback();
                 db.setAutoCommit(true);

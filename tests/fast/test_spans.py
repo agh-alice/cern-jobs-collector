@@ -19,6 +19,13 @@ ALLOWED = {
     "alice.write.attempts", "alice.write.waited_seconds", "alice.look", "alice.look.jobs", "rpc.system.name", "rpc.method",
     "server.address", "server.port", "network.peer.address", "db.system.name", "db.collection.name", "db.response.status_code",
     "error.type",
+    # the collector's: batches of messages by OpenTelemetry's names, and counts of what has become of the changes
+    "messaging.system.name", "messaging.operation.name", "messaging.operation.type", "messaging.destination.name",
+    "messaging.batch.message_count", "alice.changes.waiting", "alice.changes.oldest_age_seconds",
+    "alice.changes.newest_age_seconds", "alice.changes.oldest_waited_seconds", "alice.changes.newest_waited_seconds",
+    "alice.write.repeated", "alice.job_info.rows", "alice.job_info.owed", "alice.silence.seconds", "alice.silence.deaf",
+    "alice.gap.seconds", "alice.changes.lost", "alice.changes.dropped", "alice.past.joined", "alice.past.ambiguous",
+    "alice.refused.reason", "alice.refused.count", "alice.partitions.dropped",
 }  # fmt: skip
 
 
@@ -29,7 +36,10 @@ def test_a_span_says_only_what_is_on_this_list():
 
 def test_only_one_class_knows_opentelemetry():
     """Where paths are off, none of it is loaded."""
-    knows = {path.name for path in (REPO / "src").glob("*.java") if "io.opentelemetry" in re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.DOTALL)}
+    # the name of its logger, in the settings that MonALISA's library reads: a name in a text loads nothing
+    logger = '"io.opentelemetry.level = OFF",'
+    code = {path.name: re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text().replace(logger, ""), flags=re.DOTALL) for path in (REPO / "src").glob("*.java")}
+    knows = {name for name, source in code.items() if "io.opentelemetry" in source}
     assert knows == {"OtelSpans.java"}
 
 
@@ -46,8 +56,12 @@ def test_every_library_of_the_image_is_pinned_by_its_checksum():
     assert {url.rsplit("/", 2)[1] for _, url in fetched} == {"1.69.1"}, "one version of all of them"
 
 
-def test_the_libraries_are_on_the_class_path_wherever_the_fetcher_is_started():
-    """The chart, the test of the image, and the program that compiles it."""
-    for file in ("charts/cern-jobs-collector/templates/fetcher.yaml", "tests/image_starts.sh"):
+def test_the_libraries_are_on_the_class_path_wherever_a_program_is_started():
+    """The chart, the tests of the images, and the program that compiles them."""
+    charted = ("fetcher.yaml", "collector.yaml")
+    for file in (*(f"charts/cern-jobs-collector/templates/{name}" for name in charted), "tests/image_starts.sh", "tests/collector_image_starts.sh"):
         assert ":otel/*" in (REPO / file).read_text(), file
-    assert "lib/*:/otel/*" in (REPO / "Dockerfile").read_text()
+    dockerfile = (REPO / "Dockerfile").read_text()
+    assert "lib/*:/otel/*" in dockerfile
+    collectors = dockerfile.split(" AS collector\n")[1].split("\nFROM ")[0]
+    assert "COPY --from=build /otel otel/" in collectors, "the collector's own image has them, too"

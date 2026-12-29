@@ -64,6 +64,9 @@ final class MonalisaSource implements Source {
                 ".level = WARNING",
                 "java.util.logging.ConsoleHandler.level = WARNING",
                 "java.util.logging.ConsoleHandler.formatter = java.util.logging.SimpleFormatter",
+                // Here, and not only when the paths are set up: the library reads this file into the logging whenever it sees
+                // a change, and that forgets every level set since. What OpenTelemetry would log quotes its exceptions.
+                "io.opentelemetry.level = OFF",
                 // Or the library puts "now" for every time that is more than a minute ahead or more than a day old.
                 "lia.Monitor.JStore.correctTimestamps=false",
                 "lia.Monitor.JStore.storeLocalTime=false",

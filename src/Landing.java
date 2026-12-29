@@ -1,5 +1,4 @@
 import alien.taskQueue.Job;
-import org.postgresql.util.PSQLException;
 
 import java.io.Closeable;
 import java.sql.Connection;
@@ -205,10 +204,9 @@ final class Landing implements Closeable {
         return r.getArray(column) == null ? new Long[0] : (Long[]) r.getArray(column).getArray();
     }
 
-    /** What the database says, without the details of its report, which can quote the whole row that it refuses. */
+    /** What the database says, without the details of its report: Log.said, which the collector uses, too. */
     static String said(SQLException e) {
-        if (e instanceof PSQLException && ((PSQLException) e).getServerErrorMessage() != null) return ((PSQLException) e).getServerErrorMessage().getMessage();
-        return e.getMessage();
+        return Log.said(e);
     }
 
     /** Whether the courses reach trace_usage: then the lines they give back may leave the text. For any thread. */

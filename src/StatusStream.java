@@ -84,10 +84,13 @@ final class StatusStream implements DataReceiver {
         } catch (Throwable e) {
             // The library's thread would swallow it: what is this bad ends the program.
             if (e instanceof Error) {
-                e.printStackTrace();
-                Runtime.getRuntime().halt(1);
+                try {
+                    Log.line("ending: %s", Log.way(e));
+                } finally {
+                    Runtime.getRuntime().halt(1);
+                }
             }
-            refuse("malformed", "a result that cannot be read: " + e);
+            refuse("malformed", "a result that cannot be read: " + Log.sort(e));
         }
     }
 
@@ -201,15 +204,18 @@ final class StatusStream implements DataReceiver {
         boolean complete = now - pastLatest >= Time.nanos(QUIET) || now - pastBegan >= Time.nanos(LONGEST);
         if (!complete && !last) return;
         List<long[]> lost = new ArrayList<>();
+        AtomicLong joined = new AtomicLong();
         halves.forEach((key, h) -> {
             long time = (Long) key.get(0);
             if (complete && !h.refused && time != pastOldest && oneStatus(h)) {
                 for (long job : h.jobs) change(job, h.statuses.get(0), time, (String) key.get(1));
+                joined.addAndGet(h.jobs.size());
             } else {
                 metrics.refused("ambiguous", Math.max(h.jobs.size(), h.statuses.size()));
                 if (keepDays == 0 || time >= System.currentTimeMillis() - keepDays * DAY) for (long job : h.jobs) lost.add(new long[] {job, time});
             }
         });
+        metrics.pastJoined(joined.get());
         if (!lost.isEmpty()) unnamed.accept(lost);
         halves.clear();
         held = 0;
