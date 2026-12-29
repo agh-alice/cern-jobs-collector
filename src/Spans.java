@@ -45,6 +45,8 @@ final class Spans {
      */
     static class Span implements AutoCloseable {
         static final Span NONE = new Span();
+        /** The first of a path that is not recorded, and everything below it: nobody is asked for a span of theirs. */
+        static final Span UNSAMPLED = new Span();
 
         Span set(Key key, String value) {
             return this;
@@ -94,7 +96,7 @@ final class Spans {
         }
 
         final void end() {
-            if (this != NONE) end(System.nanoTime());
+            if (this != NONE && this != UNSAMPLED) end(System.nanoTime());
         }
 
         @Override
@@ -114,6 +116,7 @@ final class Spans {
 
         /** Makes it the current one, of which begin() begins children, until closed. */
         final In in() {
+            if (this == NONE) return AS_BEFORE; // paths are off, and no other is ever current
             Span before = CURRENT.get();
             CURRENT.set(this);
             return () -> CURRENT.set(before);
@@ -137,6 +140,7 @@ final class Spans {
         abstract void stop(Throwable why);
     }
 
+    private static final In AS_BEFORE = () -> { };
     private static final ThreadLocal<Span> CURRENT = ThreadLocal.withInitial(() -> Span.NONE);
     private static volatile Recorder recorder; // null: paths are off
 
@@ -174,6 +178,10 @@ final class Spans {
         return now == null ? null : now.counts();
     }
 
+    static boolean on() {
+        return recorder != null;
+    }
+
     static Span current() {
         return CURRENT.get();
     }
@@ -198,6 +206,7 @@ final class Spans {
     }
 
     private static Span start(String name, boolean client, Span parent, long nanos, List<Span> links) {
+        if (parent == Span.UNSAMPLED) return Span.UNSAMPLED;
         Recorder now = recorder;
         return now == null ? Span.NONE : now.begin(name, client, parent, nanos, links);
     }

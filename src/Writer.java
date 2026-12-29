@@ -132,7 +132,7 @@ final class Writer {
      * one that was asked for in another lease is dropped, and its path ends here.
      */
     private static Spans.Span taken(List<Answer> all, long lease) {
-        Spans.Span write = Spans.linked("write answers", all.stream().map(a -> a.path).collect(Collectors.toList()));
+        Spans.Span write = Spans.on() ? Spans.linked("write answers", all.stream().map(a -> a.path).collect(Collectors.toList())) : Spans.Span.NONE;
         long now = System.nanoTime();
         for (Answer a : all) {
             a.step.end(now);
@@ -142,6 +142,7 @@ final class Writer {
                 a.path.failed("lease_ended").end(now);
             }
         }
+        if (!write.recorded()) return write; // nobody would read what follows
         return write.set(Spans.Key.ANSWERS, all.size()).set(Spans.Key.WRITE_JOBS, all.stream().mapToInt(a -> a.jobs.size()).sum())
                 .set(Spans.Key.WRITE_WAITED, (now - all.stream().mapToLong(a -> a.handed).min().orElse(now)) / 1e9);
     }

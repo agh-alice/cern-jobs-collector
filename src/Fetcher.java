@@ -20,6 +20,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -61,6 +62,8 @@ final class Fetcher {
     private static final int OUT_OF_MEMORY = 3;
     /** A first question that comes so many seconds after its job had become due is late, as the alert JobDetailsLate has it. */
     private static final double LATE = 1200;
+    /** A computing element as CERN names one: only what has this shape goes into a path, as a trace holds what jobs print. */
+    private static final Pattern ELEMENT = Pattern.compile("ALICE::[\\w-]{1,40}::[\\w-]{1,40}");
 
     /** Something done over and over: every so many seconds, and more seldom, but at least every minute, when it takes long. */
     private static class Turn {
@@ -469,9 +472,9 @@ final class Fetcher {
             traced = kind == Kind.TRACE && row != null;
             course = traced && usage ? course(job, text, metrics, reading) : null;
         }
-        String element = kind == Kind.TRACE ? Rows.element(row) : null;
-        // by CERN's name of it: the site is named in the database. Only the shape of a name, as a trace holds what jobs print.
-        if (element != null && element.matches("ALICE::[\\w-]{1,40}::[\\w-]{1,40}")) path.set(Spans.Key.ELEMENT, element);
+        // by CERN's name of it: the site is named in the database
+        String element = kind == Kind.TRACE && path.recorded() ? Rows.element(row) : null;
+        if (element != null && ELEMENT.matcher(element).matches()) path.set(Spans.Key.ELEMENT, element);
         // the lines of the course leave the text only where they are written elsewhere
         List<String> given = course != null && coursesWritten.getAsBoolean() ? course.given : List.of();
         Usage lists = course == null ? null : course.withoutText(); // an answer that waits holds no text of the trace

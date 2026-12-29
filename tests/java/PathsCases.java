@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
@@ -278,5 +279,50 @@ final class PathsCases {
         int written = db.writeDetails(Kind.TRACE, Map.of(job, row), Map.of(job, Instant.now()), Map.of(job, Usage.of(text)), Map.of(), refused::add, one -> path);
         check(written == 0 && refused.isEmpty(), "nothing is replaced", written, refused);
         check(((Recording.Kept) path).error == null, "and nothing is missed", path, paths.spans);
+    }
+
+    /** Below a root that is not recorded the recorder is not asked again, in another thread either. */
+    @SuppressWarnings("try") // a scope is there to be closed
+    static void belowARootThatIsNotRecordedNothingIsAsked(String[] args) throws Exception {
+        AtomicInteger asked = new AtomicInteger();
+        Spans.recordWith(new Spans.Recorder() {
+            @Override
+            Spans.Span begin(String name, boolean client, Spans.Span parent, long nanos, List<Spans.Span> links) {
+                asked.incrementAndGet();
+                return Spans.Span.UNSAMPLED;
+            }
+
+            @Override
+            long[] counts() {
+                return null;
+            }
+
+            @Override
+            void stop(Throwable why) {
+                throw new AssertionError("paths are stopped", why);
+            }
+        });
+        Spans.Span root = Spans.begin("question made up");
+        List<Spans.Span> below = new ArrayList<>();
+        Thread text = new Thread(() -> {
+            try (Spans.In in = root.in()) {
+                below.add(Spans.begin("mask and pack the text"));
+            }
+        });
+        text.start();
+        text.join();
+        try (Spans.In in = root.in()) {
+            check(Spans.current() == root, "the current one, so that what begins next is below it", Spans.current());
+            below.add(Spans.begin("wait for the brake"));
+            below.add(Spans.call("GetJDL"));
+            below.add(root.child("write"));
+        }
+        check(below.stream().allMatch(span -> span == Spans.Span.UNSAMPLED) && asked.get() == 1, "asked once", asked.get());
+    }
+
+    /** OpenTelemetry's recorder says so of a path that the sampler does not choose. */
+    static void aPathThatIsNotChosenIsNotRecorded(String[] args) {
+        Spans.open(System.getenv());
+        check(Spans.begin("question made up") == Spans.Span.UNSAMPLED, "not chosen");
     }
 }

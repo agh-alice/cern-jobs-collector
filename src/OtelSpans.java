@@ -25,9 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 /**
  * Records the paths with OpenTelemetry's Java SDK, set up by its own variables (docs/decisions/0014). The only class that knows
@@ -267,7 +267,8 @@ final class OtelSpans extends Spans.Recorder {
             builder.setStartTimestamp(day + (nanos - mark), TimeUnit.NANOSECONDS);
             // only those that are recorded: a link to a path that nobody keeps leads nowhere
             for (Spans.Span link : links) if (link.recorded()) builder.addLink(((Recorded) link).span.getSpanContext());
-            return new Recorded(builder.startSpan(), day, mark);
+            io.opentelemetry.api.trace.Span started = builder.startSpan();
+            return started.isRecording() ? new Recorded(started, day, mark) : Spans.Span.UNSAMPLED;
         } catch (Throwable e) {
             stop(e);
             return Spans.Span.NONE;

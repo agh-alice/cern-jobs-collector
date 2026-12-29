@@ -158,6 +158,11 @@ def test_a_trace_too_large_to_read_is_an_error_of_the_call(image, key, landing, 
     assert found[0].failed == "java.lang.OutOfMemoryError", (found[0], log)
 
 
+def test_nothing_is_built_below_a_path_that_is_not_recorded(image):
+    cases(image, "belowARootThatIsNotRecordedNothingIsAsked")
+    cases(image, "aPathThatIsNotChosenIsNotRecorded", env=on(receiver.Receiver(), "always_off"))
+
+
 def test_a_thread_of_the_paths_that_dies_does_not_end_the_program_and_turns_them_off(image):
     collector = receiver.Receiver()
     process = image.java("PathsThreads", env={**os.environ, **on(collector)}, stdout=subprocess.PIPE, text=True)
