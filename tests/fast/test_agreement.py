@@ -123,8 +123,8 @@ def test_no_line_of_the_fetchers_log_gives_an_exception_as_it_is():
     for name in ("Fetcher", "Rows", "Writer", "Landing", "Companions", "Texts", "Usage", "Work", "Learn"):
         source = (REPO / f"src/{name}.java").read_text()
         for line in re.findall(r"(?:Log\.line|new Nothing)\((?:[^;]|;(?=[^\n]))*?\);", source):
-            if name == "Rows" and line.startswith('Log.line("cannot use %s, ending'):
-                continue  # our own directory
+            if line.startswith(('Log.line("cannot use %s, ending', 'Log.line("ending: %s", e.getMessage')):
+                continue  # our own directory, and a setting: nothing of CERN's is in those
             assert not re.search(r"getMessage\(\)|\+ e\b|, (?:e|why)\)", line), f"{name}: {line}"
         assert "printStackTrace" not in source, name
 

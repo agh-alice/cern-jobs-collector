@@ -194,7 +194,16 @@ final class Fetcher {
             Runtime.getRuntime().halt(1);
         });
         Logger.getLogger("").setLevel(Level.WARNING); // the library and Trace write job details at INFO
-        new Fetcher().run();
+        Fetcher fetcher;
+        try {
+            fetcher = new Fetcher();
+        } catch (IllegalArgumentException e) {
+            // a setting that will not do: said in full, as nothing of CERN's has been read yet that it could quote
+            Log.line("ending: %s", e.getMessage());
+            Runtime.getRuntime().halt(1);
+            return;
+        }
+        fetcher.run();
     }
 
     private void run() throws Exception {
