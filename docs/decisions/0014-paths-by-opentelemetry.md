@@ -74,7 +74,7 @@ It writes some ten batches a minute a pod, and what is worth seeing is where the
 | Span | When | Status ERROR |
 |---|---|---|
 | `write TaskQueue_Jobs_ALICE` | a batch: rows new, there already, refused, and what became of `job_info` | `refused` by the database, `job_info_failed` |
-| `write failed` | a turn that the database has failed outside a batch; inside one the batch's span says it | the class of the exception |
+| `write failed` | a step of the writer that the database has failed and that has no span of its own, from where the step began; inside a batch the batch's span says it | the class of the exception |
 | `write again` | after a break: how many changes, how many rows had been missing | |
 | `write owed job_info` | after `job_info` could not be written | |
 | `write counts` | CERN's counts of jobs, when there are some | `refused`, or the class of the exception |
@@ -85,7 +85,7 @@ It writes some ten batches a minute a pod, and what is worth seeing is where the
 | `changes lost`, `changes dropped` | unnamed and not in the table; no room in memory | `unresolved`, `dropped` |
 | `changes refused`, `counts refused` | by reason | as the alerts have them |
 
-**Only the writing thread makes spans.** What happens on the watching thread and on MonALISA's threads is only counted there; the writer tells what is new of those counts, at most every 10 s, one span for each sort. So nothing is added where MonALISA delivers, nothing grows with what happens, and nothing is done for a single change. The price: such a span has no length and can be 10 s late, more while a statement hangs, and what happens in the last seconds before the end is not told. Where the database is away the writer tells them between its tries.
+**Only the writing thread makes spans.** What happens on the watching thread and on MonALISA's threads is only counted there; the writer tells what is new of those counts, at most every 10 s, one span for each sort. So the paths add nothing where MonALISA delivers, nothing grows with what happens, and nothing is done for a single change. The price: such a span has no length and can be 10 s late, more while a statement hangs, and what happens in the last seconds before the end is not told; two requests for another proxy within those 10 s are told as one, the later, while the counter has both. Where the database is away the writer tells them between its tries.
 
 **Never at the cost of the collection**, as above, and:
 

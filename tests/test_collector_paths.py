@@ -477,4 +477,3 @@ def test_collector_paths_a_batch_with_a_refused_row_and_a_failure_of_job_info_sa
         failed = wait_span(to, BATCH, where=lambda s: s.status == receiver.ERROR)
     collector.kill()
     assert [failed.failed, failed.attributes["db.response.status_code"], failed.attributes["alice.write.refused"]] == ["job_info_failed", "P0001", 1]
-
