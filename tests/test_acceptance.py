@@ -107,9 +107,10 @@ class Stream(threading.Thread):
             time.sleep(0.1)
 
 
-def about_the_late(late, requests, complete, last_report, begin, paths) -> dict:
+def about_the_late(late, requests, watch, last_report, begin, paths) -> dict:
     """Where the time of the jobs went that were not complete in time, so that a run that fails says more than a share: by
     what reached the server, and by the fetchers' paths (docs/decisions/0014)."""
+    complete = watch.complete
     first: dict[tuple[str, int], float] = {}
     traces: dict[int, list[float]] = collections.defaultdict(list)  # when each was asked for its trace
     asked_before = set()  # about its status, before its last report: seen to run
@@ -139,6 +140,10 @@ def about_the_late(late, requests, complete, last_report, begin, paths) -> dict:
         # asked again and again: the answers were of no use, or lost; asked once and long ago: they waited to be written
         "questions for the trace, by how many jobs": dict(sorted(collections.Counter(len(traces[j.id]) for j in late).items())),
         "median seconds from the last question for the trace to complete": middle(complete[j.id] - max(traces[j.id]) for j in late if traces[j.id] and j.id in complete),
+        "what came last, by how many jobs": dict(collections.Counter(max(watch.since[j.id], key=watch.since[j.id].get) for j in late if j.id in complete)),
+        "asked for the description, by the second": dict(
+            sorted(collections.Counter(int(r.at - begin) // 10 * 10 for r in requests if r.kind == "GetJDL" for _ in wanted.intersection(r.jobs)).items())
+        ),
         "complete, by the second": dict(sorted(collections.Counter(int(complete[j.id] - begin) // 10 * 10 for j in late if j.id in complete).items())),
         "by the paths of their questions": receiver.where_the_time_went(paths.about([j.id for j in late]), [j.id for j in late], last_report) if late else None,
     }
@@ -147,12 +152,14 @@ def about_the_late(late, requests, complete, last_report, begin, paths) -> dict:
 class Watch(threading.Thread):
     """Notes when each job was first seen with all its details, by asking the database, not the fetcher."""
 
-    COMPLETE = "SELECT job_id FROM job_info WHERE jdl_set AND trace_set AND status IN ('DONE', 'DONE_WARN', 'ERROR_E', 'ERROR_V', 'EXPIRED', 'KILLED')"
+    PARTS = ("description", "trace", "final status")
+    HAS = "SELECT job_id, jdl_set IS TRUE, trace_set IS TRUE, (status IN ('DONE', 'DONE_WARN', 'ERROR_E', 'ERROR_V', 'EXPIRED', 'KILLED')) IS TRUE FROM job_info"
 
     def __init__(self, landing):
         super().__init__(daemon=True)
         self.landing = landing
         self.complete: dict[int, float] = {}
+        self.since: dict[int, dict[str, float]] = collections.defaultdict(dict)  # each part: since when it is there without a break
         self.stopped = False
 
     def run(self):
@@ -161,10 +168,18 @@ class Watch(threading.Thread):
             with contextlib.suppress(psycopg2.Error):
                 conn = conn if conn and not conn.closed else self.landing.connect()
                 cur = conn.cursor()
-                cur.execute(self.COMPLETE)
+                cur.execute(self.HAS)
                 now = time.time()
-                for (job,) in cur.fetchall():
-                    self.complete.setdefault(job, now)
+                for job, *has in cur.fetchall():
+                    if job in self.complete:
+                        continue
+                    for part, there in zip(self.PARTS, has, strict=True):
+                        if there:
+                            self.since[job].setdefault(part, now)
+                        else:
+                            self.since[job].pop(part, None)  # not yet, or gone with a failover
+                    if all(has):
+                        self.complete[job] = now
             time.sleep(0.5)
 
 
@@ -266,7 +281,7 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
         "not complete in time": about_the_late(
             [j for j in recorded if watch.complete.get(j.id, float("inf")) - collector.last_report[j.id] > ALLOWED],
             requests,
-            watch.complete,
+            watch,
             collector.last_report,
             begin,
             paths,
