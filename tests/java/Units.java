@@ -1139,6 +1139,35 @@ final class Units {
         for (String list : usage.lists) check(list.split(",").length == Usage.MOST_LINES, "all of one length");
     }
 
+    // --- the log
+
+    /** Whoever keeps the logs may show them to anybody: what a trace or a JDL holds is not to be read there. */
+    static void anErrorIsLoggedByItsSortAndNotWithWhatItQuotes(Path dir) throws Exception {
+        String name = "bob" + "smith";
+        Exception inner = null;
+        try {
+            Integer.parseInt(name);
+        } catch (NumberFormatException e) {
+            inner = e;
+        }
+        check(inner != null && inner.getMessage().contains(name), "the case is one", inner);
+        Exception outer = new IllegalStateException("cannot read " + name, inner);
+        for (String said : new String[] {Log.sort(outer), Log.way(outer)}) {
+            check(!said.contains(name), "quoted", said);
+            check(said.contains("java.lang.IllegalStateException at Units.") && said.contains("because of java.lang.NumberFormatException at "), "what and where", said);
+        }
+        Exception one = new Exception("one"), two = new Exception("two", one);
+        one.initCause(two);
+        check(Log.sort(one).length() < 1000, "one that is its own cause comes to an end", Log.sort(one));
+        // the image's own parsers, given something else than what they read
+        Rows rows = new Rows(dir.resolve("traces"));
+        try {
+            rows.jdl(7, "[ User = " + name + " { \"/alice/cern.ch/user/b/" + name + "\" ");
+        } catch (Rows.Nothing e) {
+            check(!e.getMessage().contains(name), "of a JDL", e.getMessage());
+        }
+    }
+
     // --- the off switch
 
     /** The collector's own class: whatever its loops are told to run waits behind a task that never ends. */

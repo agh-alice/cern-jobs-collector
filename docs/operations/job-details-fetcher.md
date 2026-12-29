@@ -356,6 +356,10 @@ make logs PART=fetcher NAMESPACE=... CONTEXT=...
 make metrics PART=fetcher NAMESPACE=... CONTEXT=...
 ```
 
+**What the log can hold:** numbers of jobs, and an error by its sort and its place in the program, never with its message, which
+can quote a piece of a trace or of a JDL. So it may be kept where more people read than those who may read the tables. Only what
+concerns a connection is said in full.
+
 Ask the database, not the program: `make verify`. Of the jobs that fell silent in the last hour, nearly all should have everything.
 **Silent is not ended**: jobs can go on running for more than an hour after their last report (2026-12-23: a fifth of the silent
 ones, most of them of one batch). They have no trace, and only the last line, about those that ended, says whether traces are

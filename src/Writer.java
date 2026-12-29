@@ -132,7 +132,7 @@ final class Writer {
             try {
                 db.writeStatuses(a.known.values(), a.sent);
             } catch (SQLException e) {
-                Log.line("the database refuses the status of one of %d jobs, asking again in parts: %s", a.jobs.size(), e.getMessage());
+                Log.line("the database refuses the status of one of %d jobs, asking again in parts: %s", a.jobs.size(), Landing.said(e));
                 work.inVain(a.jobs, true);
                 continue;
             }

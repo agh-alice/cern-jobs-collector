@@ -190,7 +190,7 @@ final class Fetcher {
     public static void main(String[] args) throws Exception {
         // A thread that dies unexpectedly would leave a program that looks alive and does nothing.
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> {
-            e.printStackTrace();
+            Log.line("a thread has died, %s: %s", thread.getName(), Log.way(e));
             Runtime.getRuntime().halt(1);
         });
         Logger.getLogger("").setLevel(Level.WARNING); // the library and Trace write job details at INFO
@@ -298,7 +298,7 @@ final class Fetcher {
             // The others go on, and this one is tried again soon: JobDetailsLooksFail counts.
             db.close();
             metrics.lookFailed();
-            Log.line("a look at the database failed, %s: %s", look.query, e.getMessage());
+            Log.line("a look at the database failed, %s: %s", look.query, Landing.said(e));
         }
         look.done(began, well);
     }
@@ -316,7 +316,7 @@ final class Fetcher {
                 metrics.measured(db.row(RECENT, 30));
             } catch (SQLException e) {
                 metrics.lookFailed();
-                Log.line("a look at the database failed, %s: %s", RECENT, e.getMessage());
+                Log.line("a look at the database failed, %s: %s", RECENT, Landing.said(e));
             } finally {
                 db.close(); // ten minutes later it could be dead without anybody having noticed
             }
@@ -354,12 +354,19 @@ final class Fetcher {
         }
     }
 
+    /** Our own words, and those about a connection, as they are; of anything else only the sort (Log.sort). */
+    private static String said(Throwable why) {
+        if (why instanceof Rows.Nothing) return why.getMessage();
+        boolean connection = why instanceof Jalien.NoConnection || why instanceof IOException && !(why instanceof Jalien.Unreadable);
+        return connection ? why.toString() : Log.sort(why);
+    }
+
     private void inVain(List<Work.Job> jobs, Kind kind, Throwable why, boolean tell, boolean oneOfThem) {
         int givenUp = work.inVain(jobs, oneOfThem);
         // A later run's trace that is not to be had, for whatever reason: the row stays, and so does trace_read_at.
         if (kind == Kind.TRACE && givenUp > 0 && jobs.get(0).reread) metrics.readAgain(0, 0, 1);
         if (!tell && givenUp == 0) return;
-        Log.line("%s of %d%s: %s%s", kind.label, jobs.get(0).id, jobs.size() > 1 ? " and " + (jobs.size() - 1) + " others" : "", why,
+        Log.line("%s of %d%s: %s%s", kind.label, jobs.get(0).id, jobs.size() > 1 ? " and " + (jobs.size() - 1) + " others" : "", said(why),
                 givenUp > 0 ? ". Giving up on " + givenUp : "");
     }
 
@@ -399,7 +406,7 @@ final class Fetcher {
             if (course.lines == 0) metrics.noCourse();
             return course;
         } catch (RuntimeException | StackOverflowError e) {
-            Log.line("trace of %d: its course cannot be read: %s", job, e);
+            Log.line("trace of %d: its course cannot be read: %s", job, Log.sort(e));
             return Usage.NONE;
         }
     }

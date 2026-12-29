@@ -2,6 +2,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 
 /** What is asked of trace_text and its dictionaries besides the writing, which is Landing's. */
 final class TextTables {
@@ -26,6 +27,11 @@ final class TextTables {
      * @return the number of the new dictionary: the next one. None is ever changed
      */
     static int addWords(Connection db, byte[] words, double madeAt) throws SQLException {
+        try (Statement s = db.createStatement()) {
+            // on the disk before anybody packs with it, also where the database is set not to wait: without its dictionary no text
+            // can be unpacked
+            s.execute("SET synchronous_commit = on");
+        }
         String insert = "INSERT INTO trace_text_dictionary (dictionary, words, made_at, packed_mean) "
                 + "SELECT coalesce(max(dictionary), 0) + 1, ?, now(), ? FROM trace_text_dictionary RETURNING dictionary";
         try (PreparedStatement s = db.prepareStatement(insert)) {

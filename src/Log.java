@@ -15,6 +15,29 @@ final class Log {
         OUT.println(Instant.now().truncatedTo(ChronoUnit.MILLIS) + " " + String.format(Locale.ROOT, format, args));
     }
 
+    /**
+     * An exception by its sort and by where it came from, with those that caused it, and without a message: that can quote what
+     * was being read, as a NumberFormatException does, and so a piece of a trace or of a JDL, with names and paths in it. Whoever
+     * keeps logs shows them to more people than those.
+     */
+    static String sort(Throwable e) {
+        StringBuilder out = new StringBuilder();
+        int most = 5;
+        for (Throwable one = e; one != null && most > 0; one = one.getCause(), most--) {
+            StackTraceElement[] at = one.getStackTrace();
+            out.append(out.length() == 0 ? "" : ", because of ").append(one.getClass().getName());
+            if (at.length > 0) out.append(" at ").append(at[0].getClassName()).append('.').append(at[0].getMethodName()).append(':').append(at[0].getLineNumber());
+        }
+        return out.toString();
+    }
+
+    /** As `sort`, with every step of the way: for one that ends the program. */
+    static String way(Throwable e) {
+        StringBuilder out = new StringBuilder(sort(e));
+        for (StackTraceElement at : e.getStackTrace()) out.append("\n\tat ").append(at);
+        return out.toString();
+    }
+
     /** What others print to standard output from now on is lost. Standard error stays. */
     static void onlyOurs() {
         System.setOut(new PrintStream(OutputStream.nullOutputStream()));
