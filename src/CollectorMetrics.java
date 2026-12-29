@@ -145,8 +145,9 @@ final class CollectorMetrics {
      */
     void wrote(double seconds, List<Changes.Change> batch, long[] added, int there) {
         // A row says only its time. Changes of one millisecond came together, so the first of them stands for them all.
-        Map<Long, Changes.Change> ofTime = new HashMap<>();
-        for (Changes.Change c : batch) ofTime.putIfAbsent(c.time, c);
+        // Only where a row is new: of two that write side by side, half of the batches add nothing.
+        Map<Long, Changes.Change> ofTime = added.length == 0 ? Map.of() : new HashMap<>();
+        if (added.length > 0) for (Changes.Change c : batch) ofTime.putIfAbsent(c.time, c);
         synchronized (this) { // not for the map: the library's threads count here, too
             write.observe(seconds);
             lastWrite = System.currentTimeMillis();
