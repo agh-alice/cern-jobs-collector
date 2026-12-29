@@ -1,6 +1,11 @@
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -110,5 +115,58 @@ final class PathsCases {
         check("refused".equals(((Recording.Kept) jdl).error), "the description was refused", jdl, trace);
         check(((Recording.Kept) trace).error == null, "the trace was not", jdl, trace);
         check(said.toString().contains("noted as done without a row, as the collector does with one it cannot write" + jdl.ids() + "\n"), "its line", said);
+    }
+
+    /** A connection of the case's own to the same database. */
+    private static Connection own(String[] args) throws SQLException {
+        return DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + args[0] + "/" + args[1], "mon_user", null);
+    }
+
+    /** Ends the server's side of the writer's statement, once that waits for a lock. */
+    private static void endTheWaitingStatement(Connection db) throws SQLException, InterruptedException {
+        String end = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'job-details-fetcher' AND wait_event_type = 'Lock'";
+        for (long until = System.nanoTime() + 30_000_000_000L;; Thread.sleep(20)) {
+            try (Statement s = db.createStatement(); ResultSet r = s.executeQuery(end)) {
+                if (r.next()) return;
+            }
+            check(System.nanoTime() < until, "no statement waits");
+        }
+    }
+
+    /** One description, whose write fails once: the path of its question and the span of the statement. */
+    private static Recording.Kept[] writtenAfterAFailure(String[] args, boolean leaseEnds) throws Exception {
+        Recording paths = Recording.start();
+        long job = Long.parseLong(args[3]);
+        Work.Missing jdls = new Work.Missing(Kind.JDL, false, 0);
+        Work work = new Work(jdls);
+        Brake brake = leased(args);
+        Writer writer = new Writer(landing(args), work, brake, new Metrics(brake));
+        List<Work.Job> forJdl = asked(work, jdls, job);
+        Spans.Span jdl = Spans.begin("question jdl");
+        try (Connection lock = own(args); Connection other = own(args)) {
+            lock.setAutoCommit(false);
+            try (Statement s = lock.createStatement()) {
+                s.execute("LOCK TABLE job_info IN EXCLUSIVE MODE");
+            }
+            writer.write(new Writer.Answer(brake.whichLease(), Instant.now(), Kind.JDL, forJdl, new Object[] {job, "a type", "{}"}, null, null, null, jdl));
+            writing(writer);
+            endTheWaitingStatement(other);
+            if (leaseEnds) brake.endLease(); // before the next try, a second later
+            lock.rollback();
+        }
+        ended(jdl);
+        check(paths.named("database write").size() == 1, "one statement", paths.spans);
+        return new Recording.Kept[] {(Recording.Kept) jdl, paths.named("database write").get(0)};
+    }
+
+    static void aWriteThatSucceedsAtTheSecondTry(String[] args) throws Exception {
+        Recording.Kept[] found = writtenAfterAFailure(args, false);
+        check(found[0].error == null && found[1].error == null, "no error", (Object[]) found);
+        check(found[1].said.get(Spans.Key.WRITE_ATTEMPTS).equals(2L), "two tries", found[1].said);
+    }
+
+    static void aWriteThatIsNoLongerAllowed(String[] args) throws Exception {
+        Recording.Kept[] found = writtenAfterAFailure(args, true);
+        check("lease_ended".equals(found[0].error) && "lease_ended".equals(found[1].error), "dropped", (Object[]) found);
     }
 }

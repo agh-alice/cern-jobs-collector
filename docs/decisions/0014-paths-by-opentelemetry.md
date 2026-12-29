@@ -26,7 +26,7 @@ A write takes up to 500 answers: a span of its own, `write answers`, with [links
 
 **A span says only what `Spans.Key` lists**: numbers of jobs, kinds, counts, bytes, seconds, sorts, the computing element. No text of a trace, no description, user, path or file name, and no message of an exception: the sort is `Log.sort`, classes and places in the code. A test holds the list. `job.site` is not there: the site of a job is named in the database (`site_names`), the program knows the computing element that the trace names.
 
-**Status ERROR** with `error.type` for a question that failed, and for what is no error of its own and is to be found: `given_up`, `late` (a first question after 1,200 s, what `JobDetailsLate` alerts on), `lease_ended`, `refused` by the database, `course_refused`, `text_withheld`, `text_not_kept`.
+**Status ERROR** with `error.type` for a question that failed, and for what is no error of its own and is to be found: `given_up`, `late` (a first question after 1,200 s, what `JobDetailsLate` alerts on), `lease_ended`, `refused` by the database, `course_refused`, `text_withheld`, `text_not_kept`. A statement that succeeds at a later try is no error: `alice.write.attempts` says that it took more than one.
 
 **Log lines about a job** end with `trace_id=` and `span_id=` ([the fields](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/)), where the path is recorded.
 

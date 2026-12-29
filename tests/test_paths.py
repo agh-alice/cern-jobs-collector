@@ -92,6 +92,11 @@ def test_of_two_answers_about_one_job_in_one_write_each_has_its_own_path(image, 
     against(landing, tmp_path, image, "twoAnswersAboutOneJobInOneWrite", JOB)
 
 
+@pytest.mark.parametrize("name", ["aWriteThatSucceedsAtTheSecondTry", "aWriteThatIsNoLongerAllowed"])
+def test_a_write_is_an_error_only_for_what_is_thrown(image, landing, tmp_path, name):
+    against(landing, tmp_path, image, name, JOB)
+
+
 def test_a_thread_of_the_paths_that_dies_does_not_end_the_program_and_turns_them_off(image):
     collector = receiver.Receiver()
     process = image.java("PathsThreads", env={**os.environ, **on(collector)}, stdout=subprocess.PIPE, text=True)

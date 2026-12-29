@@ -156,8 +156,13 @@ final class Landing implements Closeable {
     private Object[] write(String table, String statement, boolean another, Object[]... columns) throws SQLException, InterruptedException, Dropped {
         try (Spans.Span span = Spans.call("database write").set(Spans.Key.DB_SYSTEM, "postgresql").set(Spans.Key.DB_TABLE, table)) {
             int attempt = 1;
+            SQLException before = null; // what the try before failed on
+            // The span is an error only for what is thrown. One that succeeds at a later try says so by its attempts alone.
             for (double wait = 1;; wait = Math.min(10, wait * 2), attempt++) {
-                if (!allowed.getAsBoolean()) throw new Dropped();
+                if (!allowed.getAsBoolean()) {
+                    span.failed("lease_ended", before);
+                    throw new Dropped();
+                }
                 Pulse.beat();
                 span.set(Spans.Key.WRITE_ATTEMPTS, attempt);
                 try {
@@ -165,9 +170,12 @@ final class Landing implements Closeable {
                     span.set(Spans.Key.WRITE_ROWS, (long) got[0]);
                     return got;
                 } catch (SQLException e) {
-                    failed(span, e);
                     close();
-                    if (refusesTheRow(e) || another && refusesTheStatement(e)) throw e;
+                    if (refusesTheRow(e) || another && refusesTheStatement(e)) {
+                        failed(span, e);
+                        throw e;
+                    }
+                    before = e;
                     Log.line("the database takes no rows, trying again: %s", said(e));
                 }
                 Pulse.sleep(Time.nanos(wait));
