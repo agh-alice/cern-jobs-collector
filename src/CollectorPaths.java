@@ -197,7 +197,10 @@ final class CollectorPaths {
 
     /** @param began when the try began, if there is no span of it yet: also the table may be what cannot be made */
     void countsFailed(Exception e, long began) {
-        if (!Spans.on()) return;
+        if (!Spans.on()) {
+            doing = Spans.Span.NONE; // turned off in the middle: nothing of it is taken up again
+            return;
+        }
         try {
             if (doing == Spans.Span.NONE) doing = countsSpan(began);
             if (e instanceof SQLException) inDatabase(doing, (SQLException) e);
@@ -214,7 +217,10 @@ final class CollectorPaths {
      * @param began when the step began that has failed, for that span: what had ended well before it is not under it
      */
     void failed(SQLException e, long began) {
-        if (!Spans.on()) return;
+        if (!Spans.on()) {
+            doing = Spans.Span.NONE;
+            return;
+        }
         try {
             if (doing == Spans.Span.NONE) doing = Spans.call("write failed", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL);
             doing.set(Spans.Key.CHANGES_WAITING, changes.waiting());

@@ -110,8 +110,8 @@ final class JobsWriter {
                 if (!batch.isEmpty()) {
                     paths.taken(batch);
                     write(batch, true);
+                    paths.written(); // before done(): from then on the program may end, and the span with it
                     changes.done(batch.size());
-                    paths.written();
                 }
                 step = System.nanoTime();
                 if (batch.size() < BATCH) lookForUnnamed(); // caught up: what came before is in the table
