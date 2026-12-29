@@ -222,6 +222,31 @@ def test_collector_paths_a_turn_that_fails_outside_a_batch_has_a_span_of_its_own
     assert failed.attributes["db.response.status_code"].startswith("08") and failed.attributes["alice.changes.waiting"] == 0
 
 
+def test_collector_paths_a_step_that_fails_after_a_batch_has_a_span_from_where_it_began(image, empty, tmp_path):
+    """The batch is written, slowly, and the step after it fails: the look for old days, which here follows the first batch."""
+    start(image, empty, tmp_path, None, "first").kill()  # it makes the table
+    empty.execute(
+        "CREATE FUNCTION slow_then_lost() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); "
+        "PERFORM set_config('search_path', 'nowhere', false); RETURN NEW; END $$"
+    )  # what comes next on the connection fails
+    empty.execute("CREATE TRIGGER slow_then_lost BEFORE INSERT ON job_status_changes FOR EACH ROW EXECUTE FUNCTION slow_then_lost()")
+    to = receiver.Receiver()
+    lock = empty.connect()
+    lock.autocommit = False
+    lock.cursor().execute("LOCK TABLE job_status_changes IN ACCESS EXCLUSIVE MODE")  # nothing is read: the first turn waits
+    collector = collector_rig.Collector(image, empty, tmp_path, env={"SILENCE_SECONDS": "86400", **on(to)})
+    rig.wait_for(lambda: collector.status("healthz") == 200, 30, 0.05)
+    collector.tell([Change(7_000_001, 15, collector_rig.now_ms())])
+    rig.wait_for(lambda: collector.total("changes_total") == 1, 10, 0.05)
+    lock.rollback()
+    lock.close()
+    failed = wait_span(to, "write failed")
+    batch = wait_span(to, BATCH)
+    collector.kill()
+    assert failed.attributes["db.response.status_code"] == "42P01" and batch.seconds > 1.4
+    assert failed.start_ns >= batch.end_ns and failed.seconds < 1, "not over what had ended well"
+
+
 def test_collector_paths_a_row_that_the_database_refuses_is_an_error_and_its_log_line_has_no_row(image, empty, tmp_path):
     to = receiver.Receiver()
     collector = start(image, empty, tmp_path, to)

@@ -96,12 +96,16 @@ final class JobsWriter {
             Pulse.beat();
             paths.tell(); // here, so that it is told while the database is away, too
             long began = System.nanoTime();
+            long step = began; // when what is tried now began: for a path of its failure, where it has no span of its own
             try {
                 if (broke) writeAgain();
                 broke = false;
                 owes = false;
                 // Before anything is written: what is there now was there before us.
-                if (newest < 0 || System.nanoTime() - askedAt >= Time.nanos(ASK)) ask();
+                if (newest < 0 || System.nanoTime() - askedAt >= Time.nanos(ASK)) {
+                    step = System.nanoTime();
+                    ask();
+                }
                 List<Changes.Change> batch = changes.head(BATCH);
                 if (!batch.isEmpty()) {
                     paths.taken(batch);
@@ -109,16 +113,18 @@ final class JobsWriter {
                     changes.done(batch.size());
                     paths.written();
                 }
+                step = System.nanoTime();
                 if (batch.size() < BATCH) lookForUnnamed(); // caught up: what came before is in the table
                 if (finishing) {
+                    step = System.nanoTime();
                     if (committedLately()) ask(); // the connection has to answer once more
                     confirmed = began;
                 }
                 if (keepDays > 0 && System.nanoTime() - dropAt >= 0) {
-                    long dropping = System.nanoTime();
+                    step = System.nanoTime();
                     int dropped = table.dropOlderThan(keepDays);
                     metrics.partitionsDropped(dropped);
-                    paths.partitionsDropped(dropped, dropping);
+                    paths.partitionsDropped(dropped, step);
                     dropAt = System.nanoTime() + Time.nanos(DROP);
                 }
                 if (!said.isEmpty()) Log.line("the database takes rows again");
@@ -140,7 +146,7 @@ final class JobsWriter {
                 broke = true;
                 owes = !recent.isEmpty();
                 metrics.writeFailed();
-                paths.failed(e, began);
+                paths.failed(e, step);
                 String answer = String.valueOf(Log.said(e));
                 if (!answer.equals(said)) {
                     said = answer;

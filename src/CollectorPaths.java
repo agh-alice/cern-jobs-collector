@@ -207,7 +207,11 @@ final class CollectorPaths {
         end();
     }
 
-    /** A turn of the writer that the database has failed: what was under way ends with the error, or a span for the turn. */
+    /**
+     * The database has failed the writer: what was under way ends with the error, or a span of its own says it.
+     *
+     * @param began when the step began that has failed, for that span: what had ended well before it is not under it
+     */
     void failed(SQLException e, long began) {
         if (!Spans.on()) return;
         try {
