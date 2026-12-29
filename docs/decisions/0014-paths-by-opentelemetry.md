@@ -26,7 +26,7 @@ A write takes up to 500 answers: a span of its own, `write answers`, with [links
 
 **A span says only what `Spans.Key` lists**: numbers of jobs, kinds, counts, bytes, seconds, sorts, the computing element. No text of a trace, no description, user, path or file name, and no message of an exception: the sort is `Log.sort`, classes and places in the code. A test holds the list. `job.site` is not there: the site of a job is named in the database (`site_names`), the program knows the computing element that the trace names.
 
-**Status ERROR** with `error.type` for a question that failed, and for what is no error of its own and is to be found: `given_up`, `late` (a first question after 1,200 s, what `JobDetailsLate` alerts on), `lease_ended`, `refused` by the database, `text_withheld`, `text_not_kept`.
+**Status ERROR** with `error.type` for a question that failed, and for what is no error of its own and is to be found: `given_up`, `late` (a first question after 1,200 s, what `JobDetailsLate` alerts on), `lease_ended`, `refused` by the database, `course_refused`, `text_withheld`, `text_not_kept`.
 
 **Log lines about a job** end with `trace_id=` and `span_id=` ([the fields](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/)), where the path is recorded.
 
@@ -63,4 +63,4 @@ At 190 questions a second against the stand-in, without texts (`tests/test_paths
 | spans a question | 0 | 0.19 | 8.07 |
 | bytes a question, as sent (OTLP) | 0 | 33 | 1,419 |
 
-So all of them cost a seventh more of the processor the fetcher takes without texts, and some 30 MB. An ordinary question's own path has 6 spans (JDL, status) or 8 (a trace with its text); its writes and the looks add some 2 a question at that rate, and up to 3 where each answer is written alone. At 20 questions a second that is some 3 GB a day as sent, before whoever keeps them packs them.
+So all of them cost a seventh more of the processor the fetcher takes without texts, and some 30 MB. An ordinary question's own path has 6 spans (JDL, status) or 8 (a trace with its text); its writes and the looks add some 2 a question at that rate, and up to 3 where each answer is written alone. At 20 questions a second that is some 2.5 GB a day as sent, without texts, before whoever keeps them packs them.

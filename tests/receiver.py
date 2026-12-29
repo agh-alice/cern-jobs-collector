@@ -55,7 +55,7 @@ def attributes(pairs) -> dict:
 
 class Receiver:
     """mode: "take" answers as a receiver does; "refuse" says 503, which the exporter tries again; "slow" answers after SLOW
-    seconds; "hangup" closes the connection without an answer."""
+    seconds; "hangup" closes the connection without an answer. Only one that takes them keeps what came."""
 
     def __init__(self, mode: str = "take"):
         self.mode = mode
@@ -75,7 +75,7 @@ class Receiver:
                 if receiver.mode == "slow":
                     time.sleep(SLOW)
                 status = 503 if receiver.mode == "refuse" else 200
-                if status == 200 and self.path == "/v1/traces":
+                if receiver.mode == "take" and self.path == "/v1/traces":
                     receiver.bodies.append(body)
                 self.send_response(status)
                 self.send_header("Content-Type", "application/x-protobuf")

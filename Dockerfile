@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The inherited collector's image, unchanged, plus our own classes in /app/fetcher and OpenTelemetry's libraries in
 # /app/otel, the large image: its Java, its JAliEn library. groundnuty/mlclient:66ff27d on Docker Hub, linux/amd64 only
 # (docs/chart.md).
