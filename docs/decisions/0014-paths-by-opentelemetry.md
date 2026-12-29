@@ -95,7 +95,16 @@ It writes some ten batches a minute a pod, and what is worth seeing is where the
 - **`-XX:+ExitOnOutOfMemoryError`** ends the collector at any full memory, in the paths too, whatever they catch. What they keep is small and bounded: a queue of 8,192 spans that drops.
 - The collector's messages about the database say what the server says without the details, which quote the row it refuses, or what the driver says where no server answers (`Log.said`); everything else is said by its sort.
 
-**What it costs.** Against a real database, 29 December 2026. At 2,500 changes a second, some 57 times CERN's mean, for 20 s (`tests/test_collector_load.py`): on a CI runner a batch took 18 ms with all paths and 17 without, and from a change to its row it was 0.52 s in the median either way; 443 bytes a span as sent. Processor and memory, one run on a shared machine: 3.06 s of processor for the 50,000 changes with paths and 2.75 without, 259 MB at most and 231. From the table being free to the end of a collector that holds 14,000 changes: 0.46 s without paths, 0.72 s with a receiver that stalls, 0.46 to 0.51 s with one that is away, refuses, is slow, hangs up or floods (`tests/test_collector_paths.py`, on a CI runner). Two spans a batch: at ten batches a minute a pod some 13 MB a day, at one batch a second some 77 MB.
+**What it costs.** Against a real database on a CI runner, 29 December 2026. At 2,500 changes a second, some 57 times CERN's mean, for 20 s (`tests/test_collector_load.py`), one run each:
+
+| | without paths | with paths | with a receiver that stalls |
+|---|---|---|---|
+| a batch, ms | 13 | 14 | 13 |
+| from a change to its row, median and 99%, s | 0.52, 1.00 | 0.52, 1.01 | 0.51, 1.00 |
+| processor for the 50,000 changes, s | 0.53 | 0.90 | 0.77 |
+| most memory, MB | 145 | 246 | 141 |
+
+The paths cost some 0.02 of a processor at this rate. What they cost in memory these runs do not tell: the Java machine's heap moves by more. A span is 443 bytes as sent, and a batch has two: at ten batches a minute a pod some 13 MB a day, at one batch a second some 77 MB. From the table being free to the end of a collector that holds 14,000 changes it was 0.46 s without paths and with a receiver that is away, refuses, is slow, hangs up or floods, and 0.71 s with one that stalls (`tests/test_collector_paths.py`).
 
 Considered: a span for each change (44 a second a pod, and nothing to see in them that the histograms do not say); spans where MonALISA delivers (on threads that must not block); sending the paths by a hook of their own, as the fetcher does (the last batches' spans would be lost each time).
 
