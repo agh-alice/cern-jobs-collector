@@ -420,6 +420,7 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `recent_share{what}` | the share of these, 0 to 1, that has its JDL (`jdl`), a status (`status`), a submit time (`submitted`) and, of those that have ended (they have their trace, or a status that says so), their trace (`trace_of_ended`). A job without a status or a submit time counts as lacking it. NaN when there is no such job |
 | `recent_timestamp_seconds` | when the two above were last measured; 0: not yet, and they are NaN. The fetcher that holds the lease measures every 10 minutes. It reads the whole table, for 30 s at most. A measurement that fails counts in `looks_failed_total` and leaves the old values |
 | `heap_used_bytes`, `heap_max_bytes`, `gc_seconds_total`, `start_timestamp_seconds` | the Java machine |
+| `path_spans_total`, `path_spans_exported_total{result}` | only with [paths](#paths) on: spans that are to be sent, and those the receiver took (`sent`) or did not (`failed`). What is in neither for long has been dropped by a full queue |
 
 | Alert | Means |
 |---|---|
@@ -434,12 +435,44 @@ after it was started, nor months before ([`submitted.sql`](../../scripts/sql/sub
 | `JobDetailsIncomplete` | for half an hour, more than 5 in 100 of the jobs of the last hour have lacked a detail; the label `what` says which. A job is asked about for a day after its last report, then the detail is lost |
 | `JobDetailsNotMeasured` | how complete the work is has not been measured for an hour: the fetcher's log says why |
 
+### Paths
+
+A path (a trace of OpenTelemetry; a job's `trace` is CERN's text) says for one question to CERN where its time went and why
+it failed ([decision 14](../decisions/0014-paths-by-opentelemetry.md) has the spans). Off until the chart has an endpoint,
+for OTLP over HTTP:
+
+```yaml
+fetcher:
+  otel:
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.monitoring.svc.cluster.local:4318
+    # by default a share of 0.02 is chosen at the start; where the receiver chooses which to keep, parentbased_always_on
+```
+
+Every variable of OpenTelemetry may go there; the fetcher says once that paths are on, then when the receiver stops or starts
+taking them, and once if it has to turn them off (`paths are off`: a full memory, a dead thread or a fault in the libraries;
+only a restart turns them on again, and nothing else is affected).
+
+- **Find one job:** its number is `alice.job.id`, or in `alice.job.ids` for a question about several; `status = error` finds
+  what failed or was found to be late, with its sort in `error.type` (`given_up`, `late`, `lease_ended`, `refused`,
+  `text_withheld`, `text_not_kept`, `course_refused`, or the class of an exception). With a head sampler most paths of an
+  ordinary job do not exist.
+- **The log:** a line about a job ends with `trace_id=` and `span_id=` where its path is recorded.
+- **No contents:** what a span may say is the list `Spans.Key`. A new entry is a decision, not a convenience: the repository
+  is public and paths are read by more people than the rows.
+- **Never at the cost of the collection:** a receiver that is away, refuses, is slow or hangs up costs spans only
+  (`tests/test_paths.py`). At the end the queue is sent for a quarter of a second at most; in the pod Java gets no signal to
+  end (it is started from a shell), so the spans of the last seconds are lost there.
+- **What it costs** ([measured](../decisions/0014-paths-by-opentelemetry.md#what-it-costs)): all paths are 1.4 kB a question as
+  sent and some 30 to 40 MB of memory; what they cost the processor was less than two runs differ by. At 20 questions a second
+  all of them are some 2.5 GB a day.
+
 ## 6. When something breaks
 
 | | What happens |
 |---|---|
 | connections break, answers fail or are slow | slower at once, then back by itself; the jobs concerned are asked about again |
 | CERN is away | one attempt every 5 minutes at most; afterwards the newest jobs first |
+| the receiver of paths is away, refuses or is slow | spans are lost, nothing else; the log says it once, `path_spans_exported_total{result="failed"}` counts |
 | the program or its node dies | the next one starts with what the database says is missing. In the same pod it has no more of the allowance than the one before; a new pod has a full one |
 | the allowance cannot be written (the directory, which the traces share, is full) | nothing is asked until it can be; the log and `make status` say so; after ten minutes the kubelet starts the container again, which empties the directory but for the allowance |
 | the database fails over | no requests until 20 seconds after it is back; answers not yet written are dropped and asked for again, like what the new primary has lost |

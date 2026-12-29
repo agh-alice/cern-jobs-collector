@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.LongConsumer;
 
 /** One connection to the landing database, used by one thread and opened again whenever it breaks. */
@@ -45,6 +46,7 @@ final class Landing implements Closeable {
     private boolean only;
     private BooleanSupplier allowed = () -> false;
     private final Companions companions = new Companions(); // trace_usage and trace_text, beside trace
+    private int refused; // jobs whose row the database has refused, ever
 
     /** @param patience seconds after which a silent database counts as away */
     Landing(String url, Properties login, double patience) {
@@ -133,31 +135,64 @@ final class Landing implements Closeable {
         this.allowed = allowed;
     }
 
+    /** How many rows the database has refused: what a write adds to it is that write's. */
+    int refused() {
+        return refused;
+    }
+
+    /** What a span says of a statement that has failed: its sort and the database's code, never its message. */
+    static void failed(Spans.Span span, SQLException e) {
+        if (e.getSQLState() != null) span.set(Spans.Key.DB_STATUS, e.getSQLState());
+        span.failed(e);
+    }
+
     /**
      * Runs one statement; tries again when the database, not the statement, is the problem, for as long as it is allowed.
      *
+     * @param table what it writes, for its span
      * @param another whether the statement names a table beside trace: then one that cannot be done at all is thrown, too
      * @return the rows it has written; of one that ends in a SELECT, what its one row holds: numbers, and arrays of numbers
      */
-    private Object[] write(String statement, boolean another, Object[]... columns) throws SQLException, InterruptedException, Dropped {
-        for (double wait = 1;; wait = Math.min(10, wait * 2)) {
-            if (!allowed.getAsBoolean()) throw new Dropped();
-            Pulse.beat();
-            try (PreparedStatement s = open().prepareStatement(statement)) {
-                for (int i = 0; i < columns.length; i++) s.setArray(i + 1, db.createArrayOf(typeOf(columns[i]), columns[i]));
-                if (!s.execute()) return new Object[] {(long) s.getUpdateCount()};
-                try (ResultSet r = s.getResultSet()) {
-                    r.next();
-                    Object[] got = new Object[r.getMetaData().getColumnCount()];
-                    for (int i = 0; i < got.length; i++) got[i] = r.getMetaData().getColumnType(i + 1) == Types.ARRAY ? numbers(r, i + 1) : (Object) r.getLong(i + 1);
-                    return got;
+    private Object[] write(String table, String statement, boolean another, Object[]... columns) throws SQLException, InterruptedException, Dropped {
+        try (Spans.Span span = Spans.call("database write").set(Spans.Key.DB_SYSTEM, "postgresql").set(Spans.Key.DB_TABLE, table)) {
+            int attempt = 1;
+            SQLException before = null; // what the try before failed on
+            // The span is an error only for what is thrown. One that succeeds at a later try says so by its attempts alone.
+            for (double wait = 1;; wait = Math.min(10, wait * 2), attempt++) {
+                if (!allowed.getAsBoolean()) {
+                    span.failed("lease_ended", before);
+                    throw new Dropped();
                 }
-            } catch (SQLException e) {
-                close();
-                if (refusesTheRow(e) || another && refusesTheStatement(e)) throw e;
-                Log.line("the database takes no rows, trying again: %s", said(e));
+                Pulse.beat();
+                span.set(Spans.Key.WRITE_ATTEMPTS, attempt);
+                try {
+                    Object[] got = execute(statement, columns);
+                    span.set(Spans.Key.WRITE_ROWS, (long) got[0]);
+                    return got;
+                } catch (SQLException e) {
+                    close();
+                    if (refusesTheRow(e) || another && refusesTheStatement(e)) {
+                        failed(span, e);
+                        throw e;
+                    }
+                    before = e;
+                    Log.line("the database takes no rows, trying again: %s", said(e));
+                }
+                Pulse.sleep(Time.nanos(wait));
             }
-            Pulse.sleep(Time.nanos(wait));
+        }
+    }
+
+    private Object[] execute(String statement, Object[][] columns) throws SQLException {
+        try (PreparedStatement s = open().prepareStatement(statement)) {
+            for (int i = 0; i < columns.length; i++) s.setArray(i + 1, db.createArrayOf(typeOf(columns[i]), columns[i]));
+            if (!s.execute()) return new Object[] {(long) s.getUpdateCount()};
+            try (ResultSet r = s.getResultSet()) {
+                r.next();
+                Object[] got = new Object[r.getMetaData().getColumnCount()];
+                for (int i = 0; i < got.length; i++) got[i] = r.getMetaData().getColumnType(i + 1) == Types.ARRAY ? numbers(r, i + 1) : (Object) r.getLong(i + 1);
+                return got;
+            }
         }
     }
 
@@ -205,7 +240,7 @@ final class Landing implements Closeable {
     void writeStatuses(Collection<Job> answered, Instant sent) throws SQLException, InterruptedException, Dropped {
         List<Job> jobs = new ArrayList<>(answered);
         jobs.sort(Comparator.comparingLong(j -> j.queueId));
-        write(Rows.statuses(confirming), false, jobs.stream().map(j -> j.queueId).toArray(Long[]::new), jobs.stream().map(Job::getStatusName).toArray(String[]::new),
+        write("job_info", Rows.statuses(confirming), false, jobs.stream().map(j -> j.queueId).toArray(Long[]::new), jobs.stream().map(Job::getStatusName).toArray(String[]::new),
                 jobs.stream().map(j -> j.received > 0 ? j.received : null).toArray(Long[]::new), jobs.stream().map(j -> sent.toString()).toArray(String[]::new),
                 jobs.stream().map(j -> (long) j.resubmission).toArray(Long[]::new), jobs.stream().map(Rows::errorCode).toArray(Long[]::new),
                 jobs.stream().map(j -> (long) j.priority).toArray(Long[]::new), jobs.stream().map(j -> Float.toString(j.price)).toArray(String[]::new));
@@ -225,24 +260,27 @@ final class Landing implements Closeable {
      * @param texts of traces: by job; a row of trace without one here gets no text
      * @param kept for traces that are read again, or null: told of a job whose new row the database refuses. Its old row stays,
      *             and nothing is noted for it
+     * @param paths of each job, the path of the question whose answer is written: what the database says of the job goes to it
      * @return the rows written into mon_jdls or trace
      */
-    int writeDetails(Kind kind, Map<Long, Object[]> unordered, Map<Long, Instant> sent, Map<Long, Usage> courses, Map<Long, TraceText> texts, LongConsumer kept)
-            throws SQLException, InterruptedException, Dropped {
+    int writeDetails(Kind kind, Map<Long, Object[]> unordered, Map<Long, Instant> sent, Map<Long, Usage> courses, Map<Long, TraceText> texts, LongConsumer kept,
+            Function<Long, Spans.Span> paths) throws SQLException, InterruptedException, Dropped {
         Map<Long, Object[]> rows = new TreeMap<>(unordered); // see writeStatuses
         boolean traces = kind == Kind.TRACE;
-        Beside beside = new Beside(traces && companions.coursesKept() ? courses : null, traces && companions.textsKept() && !texts.isEmpty() ? texts : null);
+        Beside beside = new Beside(traces && companions.coursesKept() ? courses : null, traces && companions.textsKept() && !texts.isEmpty() ? texts : null, paths);
         return details(kind, rows, sent, beside, kept);
     }
 
-    /** What a batch of traces has for the tables beside trace, by job; null where there is nothing for one. */
+    /** What a batch has beside its rows, by job: for the tables beside trace, null where there is nothing for one, and the paths. */
     private static final class Beside {
         final Map<Long, Usage> courses;
         final Map<Long, TraceText> texts;
+        final Function<Long, Spans.Span> paths;
 
-        Beside(Map<Long, Usage> courses, Map<Long, TraceText> texts) {
+        Beside(Map<Long, Usage> courses, Map<Long, TraceText> texts, Function<Long, Spans.Span> paths) {
             this.courses = courses;
             this.texts = texts;
+            this.paths = paths;
         }
     }
 
@@ -251,10 +289,10 @@ final class Landing implements Closeable {
         Companions.With first = companions.first(beside.courses != null, beside.texts != null);
         try {
             if (rows.values().stream().allMatch(Objects::isNull)) {
-                write(kind == Kind.JDL ? Rows.JDL_FLAGS : Rows.TRACE_FLAGS, false, parameters(kind, rows, sent));
+                write("job_info", kind == Kind.JDL ? Rows.JDL_FLAGS : Rows.TRACE_FLAGS, false, parameters(kind, rows, sent));
                 return 0;
             }
-            if (kind == Kind.JDL) return (int) (long) write(Rows.JDLS, false, parameters(kind, rows, sent))[0];
+            if (kind == Kind.JDL) return (int) (long) write("mon_jdls", Rows.JDLS, false, parameters(kind, rows, sent))[0];
             return traces(rows, sent, beside, first);
         } catch (SQLException e) {
             if (first.another() && refusesTheStatement(e)) return withoutATable(rows, sent, beside, first, kept, e); // every trace would fail like this one
@@ -292,7 +330,7 @@ final class Landing implements Closeable {
             columns.add(Arrays.stream(texted).map(job -> packed(beside.texts.get(job), with).bytes).toArray(byte[][]::new));
             columns.add(Arrays.stream(texted).map(job -> packed(beside.texts.get(job), with).md5).toArray(String[]::new));
         }
-        Object[] got = write(Rows.traces(with.course != Companions.Part.NONE, with.text != Companions.Part.NONE), with.another(), columns.toArray(new Object[0][]));
+        Object[] got = write("trace", Rows.traces(with.course != Companions.Part.NONE, with.text != Companions.Part.NONE), with.another(), columns.toArray(new Object[0][]));
         int written = (int) (long) got[0];
         if (with.course != Companions.Part.NONE) companions.courses((long) got[1], (long) got[2]);
         if (with.text == Companions.Part.ALL) {
@@ -300,7 +338,20 @@ final class Landing implements Closeable {
         }
         int texted = beside.texts == null ? 0 : (int) rows.keySet().stream().filter(job -> rows.get(job) != null && beside.texts.containsKey(job)).count();
         companions.wrote(with, beside.courses != null, Math.min(written, texted), written);
+        if (written > 0) missed(rows, beside, with); // else nothing was to be written beside them either
         return written;
+    }
+
+    /** What was read for the tables beside trace and has not got there whole: said by the path of each job it is of. */
+    private void missed(Map<Long, Object[]> rows, Beside beside, Companions.With with) {
+        for (Map.Entry<Long, Object[]> row : rows.entrySet()) {
+            if (row.getValue() == null) continue;
+            long job = row.getKey();
+            if (beside.courses != null && with.course != Companions.Part.ALL && beside.courses.getOrDefault(job, Usage.NONE).lines > 0) {
+                beside.paths.apply(job).failed("course_refused");
+            }
+            if (beside.texts != null && with.text != Companions.Part.ALL && beside.texts.containsKey(job)) beside.paths.apply(job).failed("text_not_kept");
+        }
     }
 
     private static TraceText.Packed packed(TraceText text, Companions.With with) {
@@ -315,15 +366,16 @@ final class Landing implements Closeable {
         for (Companions.With with : Companions.less(first, lines, text)) {
             try {
                 int written = traces(row, sent, beside, with);
-                if (with.course == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its course, written with empty lists: %s", job, said(why));
-                if (with.text == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its text, written as not kept: %s", job, said(why));
+                String ids = beside.paths.apply(job).ids();
+                if (with.course == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its course, written with empty lists: %s%s", job, said(why), ids);
+                if (with.text == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its text, written as not kept: %s%s", job, said(why), ids);
                 companions.took(first, with, why);
                 return written;
             } catch (SQLException e) {
                 why = e;
             }
         }
-        return refused(kind, job, sent, kept, why); // the row of trace itself
+        return refused(kind, job, sent, kept, beside.paths, why); // the row of trace itself
     }
 
     /** A statement that cannot be done, whatever is in the rows, and that names a table beside trace. */
@@ -364,15 +416,17 @@ final class Landing implements Closeable {
     }
 
     /** For one row that the database refuses for what is in it. */
-    private int refused(Kind kind, long job, Map<Long, Instant> sent, LongConsumer kept, SQLException why)
+    private int refused(Kind kind, long job, Map<Long, Instant> sent, LongConsumer kept, Function<Long, Spans.Span> paths, SQLException why)
             throws SQLException, InterruptedException, Dropped {
+        refused++;
+        Spans.Span path = paths.apply(job).failed("refused", why);
         if (kept != null) {
-            Log.line("%s of %d: the database refuses the new row, the old one stays: %s", kind.label, job, said(why));
+            Log.line("%s of %d: the database refuses the new row, the old one stays: %s%s", kind.label, job, said(why), path.ids());
             kept.accept(job);
             return 0;
         }
-        Log.line("%s of %d: noted as done without a row, as the collector does with one it cannot write", kind.label, job);
-        return details(kind, Collections.singletonMap(job, null), sent, new Beside(null, null), null);
+        Log.line("%s of %d: noted as done without a row, as the collector does with one it cannot write%s", kind.label, job, path.ids());
+        return details(kind, Collections.singletonMap(job, null), sent, new Beside(null, null, paths), null);
     }
 
     /** Bad or too much data, or a constraint. */

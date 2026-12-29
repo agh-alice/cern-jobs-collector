@@ -97,7 +97,7 @@ spec:
                 -Duser.home="$STATE_DIR" \
                 -Djava.net.preferIPv4Stack=true \
                 -Dhostname={{ $name }}.local \
-                -classpath "fetcher:bin$(printf ':%s' lib/*.jar)" \
+                -classpath "fetcher:bin$(printf ':%s' lib/*.jar):otel/*" \
                 Fetcher
           env:
             - {name: MAX_REQUESTS_PER_SECOND, value: {{ $f.maxRequestsPerSecond | quote }}}
@@ -113,6 +113,11 @@ spec:
             - {name: JALIEN_SERVER, value: {{ $f.server | quote }}}
             - {name: KEEP_USAGE, value: {{ $f.usage | quote }}}
             - {name: KEEP_TEXT, value: {{ $f.text | quote }}}
+            {{- if or $f.otel.OTEL_EXPORTER_OTLP_ENDPOINT $f.otel.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }}
+            {{- range $name, $value := $f.otel }}
+            - {name: {{ $name }}, value: {{ $value | quote }}}
+            {{- end }}
+            {{- end }}
             - {name: METRICS_PORT, value: "9404"}
             # Traces on their way to the parser; the brake, a file named `stop`; and what is left of the allowance.
             - {name: STATE_DIR, value: /run/fetcher}

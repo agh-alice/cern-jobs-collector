@@ -248,6 +248,13 @@ final class Metrics implements Usage.Counts, TraceText.Counts {
         family(s, "recent_share", "gauge", "Of these, the share that has a detail");
         for (int i = 0; i < SHARES.length; i++) sample(s, "recent_share", "{what=\"" + SHARES[i] + "\"}", recent[i + 1]);
         one(s, "recent_timestamp_seconds", "gauge", "When the recent jobs were last measured", lastMeasured);
+        long[] spans = Spans.counts();
+        if (spans != null) { // with paths on
+            one(s, "path_spans_total", "counter", "Spans of paths that have ended and are to be sent", spans[0]);
+            family(s, "path_spans_exported_total", "counter", "Spans sent to the receiver of paths, by whether it took them");
+            sample(s, "path_spans_exported_total", "{result=\"sent\"}", spans[1]);
+            sample(s, "path_spans_exported_total", "{result=\"failed\"}", spans[2]);
+        }
         Jvm.write(s, "job_details_");
         return s.toString();
     }

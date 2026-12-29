@@ -151,9 +151,12 @@ final class Rows {
     /** Thrown for an answer without the thing asked for. Perhaps there is one later. */
     static final class Nothing extends Exception {
         private static final long serialVersionUID = 1;
+        /** Why, in a word: what a path says of it (Spans), where the sentence is for the log. */
+        final String sort;
 
-        Nothing(String why) {
+        Nothing(String sort, String why) {
             super(why, null, false, false);
+            this.sort = sort;
         }
     }
 
@@ -163,7 +166,7 @@ final class Rows {
         try {
             jdl = new JDL(text);
         } catch (IOException | RuntimeException e) {
-            throw new Nothing("no JDL: " + Log.sort(e));
+            throw new Nothing("no_jdl", "no JDL: " + Log.sort(e));
         }
         try {
             String type = (String) jdl.get("LPMJobTypeID");
@@ -178,7 +181,7 @@ final class Rows {
      * @return a row of trace; the same null as above
      */
     Object[] trace(long job, String text, boolean asItIs) throws Nothing {
-        if (text == null || text.isEmpty()) throw new Nothing("no trace");
+        if (text == null || text.isEmpty()) throw new Nothing("no_trace", "no trace");
         Path file = traces.resolve(job / 10000 + "/" + job + ".log");
         Trace t;
         try {
@@ -189,7 +192,7 @@ final class Rows {
             try {
                 t = new Trace(job);
             } catch (RuntimeException e) {
-                throw new Nothing("unreadable trace: " + Log.sort(e));
+                throw new Nothing("unreadable_trace", "unreadable trace: " + Log.sort(e));
             } finally {
                 synchronized (this) {
                     Files.delete(file);
@@ -202,7 +205,7 @@ final class Rows {
             Runtime.getRuntime().halt(1);
             return null;
         }
-        if (t.getFinalTimestamp() <= 0 && !asItIs) throw new Nothing("the trace has no end yet");
+        if (t.getFinalTimestamp() <= 0 && !asItIs) throw new Nothing("no_end", "the trace has no end yet");
         // The collector's INSERT fails on a number like Infinity.
         if (!Float.isFinite(t.getAliEnCpuEfficiency()) || !Float.isFinite(t.getCpuTime())) return null;
         long[] unread = unread(text);
@@ -225,7 +228,7 @@ final class Rows {
      */
     private static void endAtTheLastLine(Object[] row, String text) throws Nothing {
         long last = 1000 * Usage.latest(MESSAGE, text);
-        if (last == 0) throw new Nothing("the trace has no end yet, and no line with a time");
+        if (last == 0) throw new Nothing("no_end", "the trace has no end yet, and no line with a time");
         long changed = (Long) row[row.length - 1], end = Math.max(last, changed);
         row[6] = (Long) row[12] > 0 && end == changed ? end + 1 : end; // finalTimestamp; savingTimestamp is row[12]
     }

@@ -78,6 +78,16 @@ final class Work {
         boolean takenAsItIs() {
             return ended && tries >= TRIES - 1;
         }
+
+        /**
+         * For its path: seconds it has waited for its first question, for the one about its trace since it has ended, else since it
+         * was first seen or last reported; as summary counts it. -1 where it has been asked about before, or lacks nothing and is
+         * only checked (Missing).
+         */
+        double unasked(long now) {
+            if (vain != 0 || goesOn != 0 || next == Kind.STATUS && !wantsTrace) return -1;
+            return (now - (next == Kind.TRACE ? due : since)) / 1e9;
+        }
     }
 
     /**

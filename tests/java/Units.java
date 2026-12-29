@@ -794,6 +794,17 @@ final class Units {
         check(ended[0] == 1 && ended[1] == 0, "waits for its trace since CERN has said that it has ended, not since its last report", ended[0], ended[1]);
     }
 
+    /** JobDetailsLate reads it: a job that is only looked at lacks nothing, however long it has not been asked about. */
+    static void theOldestUnaskedLeavesOutWhatIsOnlyLookedAt(Path dir) throws Exception {
+        Work.Missing lacking = new Work.Missing(Kind.STATUS, true, 7200 * 60), looked = new Work.Missing(Kind.STATUS, false, 7200 * 60);
+        Work work = new Work(lacking, looked);
+        found(work, lacking, System.nanoTime(), List.of(new long[] {1, 3600}));
+        found(work, looked, System.nanoTime(), List.of(new long[] {2, 7000}));
+        java.util.Map<List<Object>, long[]> now = work.summary();
+        long[] waiting = now.get(Arrays.asList(Kind.STATUS, false, Work.WAITING));
+        check(now.size() == 1 && waiting[0] == 1 && waiting[1] == 3600, "the one that lacks something, and its hour", now.size(), waiting[0], waiting[1]);
+    }
+
     /** If CERN cannot answer questions about the status at all, cutting them up would only make more of them. */
     static void statusQuestionsThatAlwaysFailDoNotMultiply(Path dir) throws Exception {
         Work.Missing trace = new Work.Missing(Kind.STATUS, true, 0);
