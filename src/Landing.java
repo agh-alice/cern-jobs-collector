@@ -338,7 +338,7 @@ final class Landing implements Closeable {
         }
         int texted = beside.texts == null ? 0 : (int) rows.keySet().stream().filter(job -> rows.get(job) != null && beside.texts.containsKey(job)).count();
         companions.wrote(with, beside.courses != null, Math.min(written, texted), written);
-        missed(rows, beside, with);
+        if (written > 0) missed(rows, beside, with); // else nothing was to be written beside them either
         return written;
     }
 

@@ -66,6 +66,7 @@ final class Writer {
     private final Work work;
     private final Brake brake;
     private final Metrics metrics;
+    private int refusedStatuses; // of the write under way, which the end of the lease can break off
 
     Writer(Landing db, Work work, Brake brake, Metrics metrics) {
         this.db = db;
@@ -97,13 +98,14 @@ final class Writer {
                 some.removeAll(dropped);
                 Spans.Span write = taken(all, lease);
                 try (Spans.In in = write.in()) {
-                    int refused = 0, before = db.refused();
+                    int before = db.refused();
+                    refusedStatuses = 0;
                     try {
                         db.writeWhile(() -> lease != 0 && brake.whichLease() == lease);
                         details(Kind.JDL, false, some);
                         details(Kind.TRACE, false, some);
                         details(Kind.TRACE, true, some);
-                        refused = statuses(some);
+                        statuses(some);
                     } catch (Landing.Dropped e) {
                         dropped.addAll(some); // Work knows which of them are written
                     }
@@ -114,7 +116,7 @@ final class Writer {
                         jobs += unwritten;
                     }
                     if (jobs > 0) Log.line("the lease has ended: the answers about %d jobs are not written, they will be asked about again", jobs);
-                    write.set(Spans.Key.WRITE_DROPPED, jobs).set(Spans.Key.WRITE_REFUSED, refused + db.refused() - before);
+                    write.set(Spans.Key.WRITE_DROPPED, jobs).set(Spans.Key.WRITE_REFUSED, refusedStatuses + db.refused() - before);
                 } finally {
                     all.forEach(Answer::done);
                     write.end();
@@ -178,9 +180,7 @@ final class Writer {
         }
     }
 
-    /** @return how many of these answers the database has refused */
-    private int statuses(List<Answer> some) throws InterruptedException, Landing.Dropped {
-        int refused = 0;
+    private void statuses(List<Answer> some) throws InterruptedException, Landing.Dropped {
         for (Answer a : some) {
             if (a.kind != Kind.STATUS) continue;
             try {
@@ -190,7 +190,7 @@ final class Writer {
                 a.path.failed("refused", e);
                 work.inVain(a.jobs, true);
                 a.done();
-                refused++;
+                refusedStatuses++;
                 continue;
             }
             for (Work.Job job : a.jobs) {
@@ -199,6 +199,5 @@ final class Writer {
             }
             a.done();
         }
-        return refused;
     }
 }

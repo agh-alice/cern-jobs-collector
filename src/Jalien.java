@@ -252,7 +252,7 @@ final class Jalien implements Closeable {
             metrics.answerTook(kind, seconds);
             if (((Request) answer).getException() != null) call.failed(((Request) answer).getException());
             return answer;
-        } catch (IOException e) {
+        } catch (IOException | Error e) { // an Error: the memory, or a stack too deep for the answer
             call.failed(e);
             throw e;
         } finally {

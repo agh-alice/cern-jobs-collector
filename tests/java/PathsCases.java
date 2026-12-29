@@ -1,5 +1,9 @@
+import alien.taskQueue.Job;
+import alien.taskQueue.JobStatus;
+
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -7,8 +11,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.stream.Collectors;
 
@@ -204,5 +210,73 @@ final class PathsCases {
         Recording.Kept whole = paths.named("write answers").get(1);
         check(whole.said.containsKey(Spans.Key.WRITE_DROPPED) && whole.links.equals(List.of(late)), "a write that says what it dropped", whole.said);
         check(paths.below(late).stream().noneMatch(span -> span.name.equals("write")), "no write", paths.below(late));
+    }
+
+    /** A status that the database refuses is counted by its write, also where the lease ends before the next one. */
+    static void aRefusalBeforeTheLeaseEndsIsCounted(String[] args) throws Exception {
+        Recording paths = Recording.start();
+        long job = Long.parseLong(args[3]);
+        Work.Missing one = new Work.Missing(Kind.STATUS, true, 0), other = new Work.Missing(Kind.STATUS, true, 0);
+        Work work = new Work(one);
+        Brake brake = new Brake(1, Path.of(args[2], "stop"));
+        brake.lease(System.nanoTime() - 1, System.nanoTime() + 1_500_000_000L); // the database takes 3 s to refuse the first
+        Writer writer = new Writer(landing(args), work, brake, new Metrics(brake));
+        List<Work.Job> first = asked(work, one, job), second = asked(new Work(other), other, job + 1);
+        Spans.Span refused = Spans.begin("question status"), dropped = Spans.begin("question status");
+        writer.write(new Writer.Answer(brake.whichLease(), Instant.now(), Kind.STATUS, first, null, null, null, Map.of(job, expired(job)), refused));
+        writer.write(new Writer.Answer(brake.whichLease(), Instant.now(), Kind.STATUS, second, null, null, null, Map.of(job + 1, expired(job + 1)), dropped));
+        writing(writer);
+        ended(refused, dropped);
+        for (long until = System.nanoTime() + 30_000_000_000L; paths.named("write answers").get(0).end == 0; Thread.sleep(20)) {
+            check(System.nanoTime() < until, "the write does not end");
+        }
+        check("refused".equals(((Recording.Kept) refused).error) && "lease_ended".equals(((Recording.Kept) dropped).error), "both", refused, dropped);
+        Object counted = paths.named("write answers").get(0).said.get(Spans.Key.WRITE_REFUSED);
+        check(Long.valueOf(1).equals(counted), "the one that was refused", counted);
+    }
+
+    private static Job expired(long id) throws ReflectiveOperationException {
+        Job job = new Job();
+        job.queueId = id;
+        Field status = Job.class.getDeclaredField("status");
+        status.setAccessible(true);
+        status.set(job, JobStatus.EXPIRED);
+        return job;
+    }
+
+    /** A course that cannot be read is an error of the reading; the row of trace is written all the same. */
+    static void aCourseThatCannotBeReadIsAnErrorOfTheReading(String[] args) {
+        Recording paths = Recording.start();
+        Spans.Span reading = Spans.begin("read the answer");
+        Usage course = Fetcher.course(1, null, new Metrics(new Brake(1, Path.of("stop"))), reading); // no text at all: not from CERN
+        check(course == Usage.NONE, "without a course");
+        check("java.lang.NullPointerException".equals(((Recording.Kept) reading).error), "said", paths.spans);
+    }
+
+    /** A trace read again that replaces nothing: nothing was to be written beside it, so nothing is missed. */
+    static void aTraceThatReplacesNothingMissesNothing(String[] args) throws Exception {
+        Recording paths = Recording.start();
+        long job = Long.parseLong(args[3]);
+        String text = "100 [trace     ]: Job inserted by central.example [Masterjob is 7]\n"
+                + "200 [state     ]: Job state transition from ASSIGNED to STARTED\n"
+                + "300 [proc      ]: 00:01:40 100 95.00 1.00 95.00 500.00 500.00 8 6 2000 1.00 500.00 500.00 1 1\n"
+                + "400 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: 400 \n";
+        Object[] row = new Rows(Path.of(args[2], "traces")).trace(job, text, false);
+        Landing db = landing(args);
+        db.keepUsage(new Usage.Counts() {
+            @Override
+            public void courses(long rows, long lines) {
+            }
+
+            @Override
+            public void coursesRefused(long traces) {
+            }
+        });
+        db.writeWhile(() -> true);
+        Spans.Span path = Spans.begin("question trace");
+        List<Long> refused = new ArrayList<>();
+        int written = db.writeDetails(Kind.TRACE, Map.of(job, row), Map.of(job, Instant.now()), Map.of(job, Usage.of(text)), Map.of(), refused::add, one -> path);
+        check(written == 0 && refused.isEmpty(), "nothing is replaced", written, refused);
+        check(((Recording.Kept) path).error == null, "and nothing is missed", path, paths.spans);
     }
 }

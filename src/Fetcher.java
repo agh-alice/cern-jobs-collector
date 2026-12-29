@@ -420,7 +420,7 @@ final class Fetcher {
             late |= !job.backlog && unasked * 1e9 > Time.nanos(LATE);
         }
         path.set(Spans.Key.KIND, kind.label).set(Spans.Key.JOBS, jobs.size()).set(Spans.Key.ATTEMPT, attempt)
-                .set(Spans.Key.REREAD, jobs.get(0).reread).set(Spans.Key.BACKLOG, jobs.stream().anyMatch(job -> job.backlog));
+                .set(Spans.Key.REREAD, jobs.stream().anyMatch(job -> job.reread)).set(Spans.Key.BACKLOG, jobs.stream().anyMatch(job -> job.backlog));
         if (jobs.size() == 1) path.set(Spans.Key.JOB, jobs.get(0).id);
         else path.set(Spans.Key.JOB_IDS, jobs.stream().mapToLong(job -> job.id).toArray());
         if (waited >= 0) path.set(Spans.Key.WAITED, waited);
@@ -467,7 +467,7 @@ final class Fetcher {
             }
             // only now: a trace of which a run goes on is not read for its course
             traced = kind == Kind.TRACE && row != null;
-            course = traced && usage ? course(job, text) : null;
+            course = traced && usage ? course(job, text, metrics, reading) : null;
         }
         String element = kind == Kind.TRACE ? Rows.element(row) : null;
         // by CERN's name of it: the site is named in the database. Only the shape of a name, as a trace holds what jobs print.
@@ -485,13 +485,14 @@ final class Fetcher {
     }
 
     /** The course in the trace. Nothing that is wrong with reading it may cost the job its row of trace. */
-    private Usage course(long job, String text) {
+    static Usage course(long job, String text, Metrics metrics, Spans.Span reading) {
         try {
             Usage course = Usage.of(text);
             if (course.lines == 0) metrics.noCourse();
             return course;
         } catch (RuntimeException | StackOverflowError e) {
-            Log.line("trace of %d: its course cannot be read: %s%s", job, Log.sort(e), Spans.current().ids());
+            reading.failed(e);
+            Log.line("trace of %d: its course cannot be read: %s%s", job, Log.sort(e), reading.ids());
             return Usage.NONE;
         }
     }

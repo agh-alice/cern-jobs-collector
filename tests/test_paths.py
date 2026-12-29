@@ -101,6 +101,63 @@ def test_an_answer_that_is_dropped_before_its_write_has_no_span_of_one(image, la
     against(landing, tmp_path, image, "aDroppedAnswerIsNotWritten", JOB)
 
 
+def test_a_refused_status_is_counted_also_where_the_lease_ends_before_the_next(image, landing, tmp_path):
+    record(landing, JOB, JOB + 1, ago="7 min")
+    landing.execute("CREATE FUNCTION no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(3); RAISE 'no' USING ERRCODE = '23514'; END $$")
+    landing.execute(f"CREATE TRIGGER no BEFORE UPDATE ON job_info FOR EACH ROW WHEN (OLD.job_id = {JOB}) EXECUTE FUNCTION no()")
+    cases(image, "aRefusalBeforeTheLeaseEndsIsCounted", landing.server.port, landing.name, tmp_path, JOB)
+
+
+def test_a_course_that_cannot_be_read_is_an_error_of_the_reading(image):
+    cases(image, "aCourseThatCannotBeReadIsAnErrorOfTheReading")
+
+
+def test_a_trace_that_replaces_nothing_misses_nothing(image, landing, tmp_path):
+    record(landing, JOB, ago="7 min")
+    landing.execute("INSERT INTO trace (job_id, lastStatusChangeTimestamp) VALUES (%s, 99999999999999)", (JOB,))
+    landing.execute("REVOKE INSERT, UPDATE, DELETE ON trace_usage FROM mon_user")
+    cases(image, "aTraceThatReplacesNothingMissesNothing", landing.server.port, landing.name, tmp_path, JOB)
+
+
+def test_a_question_about_a_job_read_again_and_a_new_one_says_so(image, key, landing, tmp_path):
+    jobs = jobs_of(2)
+    again, fresh = jobs[0].id, jobs[1].id
+    record(landing, fresh, ago="7 min")  # not of the backlog: first in the question
+    record(landing, again, ago="20 min")
+    landing.execute("UPDATE job_info SET jdl_set = true, trace_set = true, status = 'DONE', trace_read_at = now() - interval '1 hour' WHERE job_id = %s", (again,))
+    stub = rig.Stub(image, key, jobs, tmp_path)
+    collector = receiver.Receiver()
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 30, otel=on(collector))
+
+    def asked_together():
+        return [s for s in collector.spans() if s.name == "question status" and sorted(s.attributes.get("alice.job.ids", [])) == sorted([again, fresh])]
+
+    found = rig.wait_for(asked_together, 60, every=0.5)
+    fetcher.kill()
+    assert found[0].attributes["alice.question.reread"] is True
+
+
+def test_a_trace_too_large_to_read_is_an_error_of_the_call(image, key, landing, tmp_path):
+    jobs = jobs_of(30)
+    huge = jobs[10].id
+    record(landing, *[j.id for j in jobs], ago="7 min")
+    stub = rig.Stub(image, key, jobs, tmp_path)
+    stub.tell(f"huge {huge}")
+    collector = receiver.Receiver()
+    # time only ten times as fast: an answer has 6 s, and this one takes more than 1 to come
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 10, ["-Xmx60m"], otel=on(collector))
+
+    def calls():
+        paths = [p for p in receiver.questions(collector.spans(), huge) if p[0].name == "question trace"]
+        return [s for p in paths for s in p if s.name == "GetTraceLog"]
+
+    found = rig.wait_for(calls, 60, every=0.5)
+    log = fetcher.log.read_text()
+    fetcher.kill()
+    assert "OutOfMemoryError" in log, "it was the memory, not the time"
+    assert found[0].failed == "java.lang.OutOfMemoryError", (found[0], log)
+
+
 def test_a_thread_of_the_paths_that_dies_does_not_end_the_program_and_turns_them_off(image):
     collector = receiver.Receiver()
     process = image.java("PathsThreads", env={**os.environ, **on(collector)}, stdout=subprocess.PIPE, text=True)
