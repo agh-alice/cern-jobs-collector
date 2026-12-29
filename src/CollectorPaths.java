@@ -147,9 +147,9 @@ final class CollectorPaths {
         end();
     }
 
-    /** job_info is about to be given what it is owed, if it is time for that: until owed(). */
+    /** job_info is about to be given what it is owed: until owed(). */
     void owing() {
-        if (!Spans.on() || jobInfo == null || !jobInfo.due()) return;
+        if (!Spans.on()) return;
         try {
             before = metrics.tally();
             doing = Spans.call("write owed job_info").set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_info");

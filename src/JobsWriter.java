@@ -126,9 +126,11 @@ final class JobsWriter {
                 wait = 1;
                 // The changes first, always: not while a full batch of them waits, nor on the way to the end.
                 if (batch.size() < BATCH && !finishing) {
-                    paths.owing();
-                    table.writeOwed(); // what job_info is still owed, a portion at a time
-                    paths.owed();
+                    if (table.owedDue()) { // asked once, so that what is done and what a path says of it go together
+                        paths.owing();
+                        table.writeOwed(); // what job_info is still owed, a portion at a time
+                        paths.owed();
+                    }
                     writeCounts();
                 }
                 // A full batch means there is more: at once.
