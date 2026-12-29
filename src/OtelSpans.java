@@ -188,10 +188,6 @@ final class OtelSpans extends Spans.Recorder {
         }
     }
 
-    private long epoch(long nanos) {
-        return clock.now() - (System.nanoTime() - nanos);
-    }
-
     /**
      * With the memory full, too: the flags come first and take none, and nothing is waited for, as the thread that would send
      * what is queued may be the one that has died.
@@ -215,14 +211,24 @@ final class OtelSpans extends Spans.Recorder {
     Spans.Span begin(String name, boolean client, Spans.Span parent, long nanos, List<Spans.Span> links) {
         try {
             if (stopped.get()) return Spans.Span.NONE;
-            io.opentelemetry.api.trace.SpanBuilder builder = tracer.spanBuilder(name)
-                    .setSpanKind(client ? SpanKind.CLIENT : SpanKind.INTERNAL)
-                    .setStartTimestamp(epoch(nanos), TimeUnit.NANOSECONDS);
-            if (parent instanceof Recorded) builder.setParent(Context.root().with(((Recorded) parent).span));
-            else builder.setNoParent();
+            io.opentelemetry.api.trace.SpanBuilder builder = tracer.spanBuilder(name).setSpanKind(client ? SpanKind.CLIENT : SpanKind.INTERNAL);
+            // One reading of the clock of the day for a path, at its root, and from there the clock that only goes on: two
+            // readings at each time would put a child outside its parent, and an end before its beginning.
+            long day, mark;
+            if (parent instanceof Recorded) {
+                Recorded above = (Recorded) parent;
+                builder.setParent(Context.root().with(above.span));
+                day = above.day;
+                mark = above.mark;
+            } else {
+                builder.setNoParent();
+                day = clock.now();
+                mark = System.nanoTime();
+            }
+            builder.setStartTimestamp(day + (nanos - mark), TimeUnit.NANOSECONDS);
             // only those that are recorded: a link to a path that nobody keeps leads nowhere
             for (Spans.Span link : links) if (link.recorded()) builder.addLink(((Recorded) link).span.getSpanContext());
-            return new Recorded(builder.startSpan());
+            return new Recorded(builder.startSpan(), day, mark);
         } catch (Throwable e) {
             stop(e);
             return Spans.Span.NONE;
@@ -248,9 +254,14 @@ final class OtelSpans extends Spans.Recorder {
 
     private final class Recorded extends Spans.Span {
         private final io.opentelemetry.api.trace.Span span;
+        // of its path: nanoseconds since 1970 when System.nanoTime() said `mark`
+        private final long day;
+        private final long mark;
 
-        Recorded(io.opentelemetry.api.trace.Span span) {
+        Recorded(io.opentelemetry.api.trace.Span span, long day, long mark) {
             this.span = span;
+            this.day = day;
+            this.mark = mark;
         }
 
         private <T> Spans.Span put(Map<Spans.Key, AttributeKey<T>> keys, Spans.Key key, T value) {
@@ -339,7 +350,7 @@ final class OtelSpans extends Spans.Recorder {
         @Override
         void end(long nanos) {
             try {
-                if (!stopped.get()) span.end(epoch(nanos), TimeUnit.NANOSECONDS);
+                if (!stopped.get()) span.end(day + (nanos - mark), TimeUnit.NANOSECONDS);
             } catch (Throwable e) {
                 stop(e);
             }

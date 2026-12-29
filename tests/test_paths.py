@@ -144,7 +144,10 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
         assert [root.attributes.get(k) for k in ("alice.question.kind", "alice.question.jobs", "alice.job.id", "alice.question.attempt")] == ["trace", 1, job.id, 1]
         assert root.attributes["alice.question.result"] == "ok" and root.attributes["alice.computing_element"] == "ALICE::Made-Up::ARC"
         assert root.parent == b"" and all(s.parent == root.id for s in path[1:] if s.name != "connect"), names
-        assert all(root.start <= s.start + 0.001 and s.end <= root.end + 0.001 for s in path), "a path is one question: its root covers its parts"
+        assert all(root.start_ns <= s.start_ns <= s.end_ns <= root.end_ns for s in path), "a path is one question: its root covers its parts"
+        # one clock for a path: what was cut at one instant has that instant
+        part = {s.name: s for s in path}
+        assert part["wait for the brake"].end_ns == part["GetTraceLog"].start_ns and part["wait for the writer"].end_ns == part["write"].start_ns
         asked = next(s for s in path if s.name == "GetTraceLog")
         assert asked.attributes["rpc.system.name"] == "jalien" and asked.attributes["rpc.method"] == "GetTraceLog"
         assert asked.attributes["server.address"] == "127.0.0.1" and asked.attributes["server.port"] == stub.port
@@ -168,6 +171,7 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
     assert any(s.name == "look jdl" and s.attributes["alice.look.jobs"] == len(jobs) for s in spans)
 
     assert not [s for s in spans if s.status == receiver.ERROR]
+    assert not [s.name for s in spans if s.end_ns < s.start_ns]
     assert {k for s in spans for k in s.attributes} <= KEYS
     for resource in collector.resources():
         # the SDK's own: a random number for this run of the program, and what it is itself

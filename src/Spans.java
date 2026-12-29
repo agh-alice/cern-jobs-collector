@@ -104,7 +104,12 @@ final class Spans {
 
         /** A span of which this one is the parent. */
         final Span child(String name) {
-            return this == NONE ? NONE : start(name, false, this, System.nanoTime(), List.of());
+            return child(name, System.nanoTime());
+        }
+
+        /** The same, begun at `nanos`, by System.nanoTime(). */
+        final Span child(String name, long nanos) {
+            return this == NONE ? NONE : start(name, false, this, nanos, List.of());
         }
 
         /** Makes it the current one, of which begin() begins children, until closed. */

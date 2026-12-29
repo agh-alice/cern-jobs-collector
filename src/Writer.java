@@ -131,7 +131,7 @@ final class Writer {
         long now = System.nanoTime();
         for (Answer a : all) {
             a.step.end(now);
-            a.step = a.path.child("write");
+            a.step = a.path.child("write", now);
         }
         return write.set(Spans.Key.ANSWERS, all.size()).set(Spans.Key.WRITE_JOBS, all.stream().mapToInt(a -> a.jobs.size()).sum())
                 .set(Spans.Key.WRITE_WAITED, (now - all.stream().mapToLong(a -> a.handed).min().orElse(now)) / 1e9);

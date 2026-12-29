@@ -29,12 +29,20 @@ class Span:
     description: str
     links: list[tuple[bytes, bytes]]  # (trace, span)
     events: list[str]
-    start: float  # seconds since 1970
-    end: float
+    start_ns: int  # nanoseconds since 1970, as sent: a float would lose the last of them
+    end_ns: int
+
+    @property
+    def start(self) -> float:
+        return self.start_ns / 1e9
+
+    @property
+    def end(self) -> float:
+        return self.end_ns / 1e9
 
     @property
     def seconds(self) -> float:
-        return self.end - self.start
+        return (self.end_ns - self.start_ns) / 1e9
 
     @property
     def failed(self) -> str | None:
@@ -117,8 +125,8 @@ class Receiver:
                 s.status.message,
                 [(link.trace_id, link.span_id) for link in s.links],
                 [event.name for event in s.events],
-                s.start_time_unix_nano / 1e9,
-                s.end_time_unix_nano / 1e9,
+                s.start_time_unix_nano,
+                s.end_time_unix_nano,
             )
             for s in self.raw()
             if traces is None or s.trace_id in traces
