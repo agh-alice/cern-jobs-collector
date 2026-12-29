@@ -102,12 +102,21 @@ final class CollectorPaths {
     }
 
     void statementDone(Spans.Span statement, int added) {
-        statement.set(Spans.Key.WRITE_ROWS, added).end();
+        try {
+            statement.set(Spans.Key.WRITE_ROWS, added).end();
+        } catch (Throwable e) {
+            Spans.stop(e);
+        }
     }
 
+    /** Called while the writer holds the exception that says what to do next: nothing in here may take its place. */
     void statementFailed(Spans.Span statement, SQLException e) {
-        inDatabase(statement, e);
-        statement.end();
+        try {
+            inDatabase(statement, e);
+            statement.end();
+        } catch (Throwable also) {
+            Spans.stop(also);
+        }
     }
 
     /** With the status that the database gives, and its sort; never its message. */
@@ -129,7 +138,11 @@ final class CollectorPaths {
     /** @param missing how many of their rows had not been there */
     void writtenAgain(int again, int missing) {
         if (doing == Spans.Span.NONE) return;
-        doing.set(Spans.Key.MESSAGING_COUNT, again).set(Spans.Key.WRITE_ROWS, missing);
+        try {
+            doing.set(Spans.Key.MESSAGING_COUNT, again).set(Spans.Key.WRITE_ROWS, missing);
+        } catch (Throwable e) {
+            Spans.stop(e);
+        }
         end();
     }
 
@@ -171,8 +184,12 @@ final class CollectorPaths {
 
     void counted(int added, int repeated, int refused) {
         if (doing == Spans.Span.NONE) return;
-        doing.set(Spans.Key.WRITE_ROWS, added).set(Spans.Key.WRITE_REPEATED, repeated).set(Spans.Key.WRITE_REFUSED, refused);
-        if (refused > 0) doing.failed("refused");
+        try {
+            doing.set(Spans.Key.WRITE_ROWS, added).set(Spans.Key.WRITE_REPEATED, repeated).set(Spans.Key.WRITE_REFUSED, refused);
+            if (refused > 0) doing.failed("refused");
+        } catch (Throwable e) {
+            Spans.stop(e);
+        }
         end();
     }
 

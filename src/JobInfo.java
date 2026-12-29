@@ -58,7 +58,7 @@ final class JobInfo {
     private long retryAt;
     private boolean full; // some have found no room
     private String said = "";
-    private SQLException failure; // the latest one that has not been asked for
+    private SQLException failure; // the latest one that the paths have not asked for
 
     JobInfo(CollectorMetrics metrics) {
         this.metrics = metrics;
@@ -234,7 +234,7 @@ final class JobInfo {
         failing = true;
         retryAt = System.nanoTime() + Time.nanos(AGAIN);
         metrics.jobInfoFailed();
-        failure = e;
+        if (Spans.on()) failure = e;
         String answer = String.valueOf(Log.said(e));
         if (answer.equals(said)) return;
         said = answer;
