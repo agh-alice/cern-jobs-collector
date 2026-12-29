@@ -1,0 +1,189 @@
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The paths: the way of one question to CERN and what comes of it, of a write and of a look at the database, as spans of
+ * OpenTelemetry (docs/decisions/0014). This is all that the rest of the program sees of them. Unless an OTLP endpoint is set,
+ * nothing here does anything and no class of OpenTelemetry is loaded; where one is, OtelSpans records.
+ *
+ * What a span may say is in Key, and nowhere else: numbers of jobs, kinds, counts, bytes, seconds, sorts, the computing
+ * element. No text of a trace, no description, user, path or file name, and no message of an exception: the repository is
+ * public, and a path is read by more people than the rows. The sort of an error is Log.sort's.
+ */
+final class Spans {
+    /** The only attributes a span has. tests/fast/test_spans.py holds the list. */
+    enum Key {
+        KIND("alice.question.kind"), JOBS("alice.question.jobs"), ATTEMPT("alice.question.attempt"), REREAD("alice.question.reread"),
+        BACKLOG("alice.question.backlog"), WAITED("alice.question.waited_seconds"), RESULT("alice.question.result"),
+        IN_VAIN("alice.question.in_vain"), GIVEN_UP("alice.question.given_up"), JOB("alice.job.id"), JOB_IDS("alice.job.ids"),
+        ELEMENT("alice.computing_element"), ANSWER_BYTES("alice.answer.bytes"), LISTED("alice.answer.listed"),
+        NOT_LISTED("alice.answer.not_listed"), TEXT_PLAIN("alice.text.plain_bytes"), TEXT_PACKED("alice.text.packed_bytes"),
+        TEXT_DICTIONARY("alice.text.dictionary"), TEXT_MASKED("alice.text.masked"), TEXT_WITHHELD("alice.text.withheld"),
+        ANSWERS("alice.write.answers"), WRITE_JOBS("alice.write.jobs"), WRITE_ROWS("alice.write.rows"),
+        WRITE_DROPPED("alice.write.dropped"), WRITE_REFUSED("alice.write.refused"), WRITE_ATTEMPTS("alice.write.attempts"),
+        WRITE_WAITED("alice.write.waited_seconds"), LOOK("alice.look"), LOOK_JOBS("alice.look.jobs"),
+        RPC_SYSTEM("rpc.system.name"), RPC_METHOD("rpc.method"), SERVER_ADDRESS("server.address"), SERVER_PORT("server.port"),
+        PEER_ADDRESS("network.peer.address"), DB_SYSTEM("db.system.name"), DB_TABLE("db.collection.name"),
+        DB_STATUS("db.response.status_code"), ERROR_TYPE("error.type");
+
+        final String name;
+
+        Key(String name) {
+            this.name = name;
+        }
+    }
+
+    /** What is made the current one while it is open. */
+    interface In extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
+     * One span, or none: this is what there is where paths are off, and every method of it does nothing. OtelSpans has one that
+     * records. A span is used by one thread at a time, and handed from thread to thread with what it is about.
+     */
+    static class Span implements AutoCloseable {
+        static final Span NONE = new Span();
+
+        Span set(Key key, String value) {
+            return this;
+        }
+
+        Span set(Key key, long value) {
+            return this;
+        }
+
+        Span set(Key key, double value) {
+            return this;
+        }
+
+        Span set(Key key, boolean value) {
+            return this;
+        }
+
+        Span set(Key key, long[] values) {
+            return this;
+        }
+
+        /** Status ERROR. @param type error.type: the class of an exception, or a word of ours; @param why or null */
+        Span failed(String type, Throwable why) {
+            return this;
+        }
+
+        final Span failed(String type) {
+            return failed(type, null);
+        }
+
+        final Span failed(Throwable why) {
+            return failed(why.getClass().getName(), why);
+        }
+
+        /** Whether it is being recorded: then what it says can be found. */
+        boolean recorded() {
+            return false;
+        }
+
+        /** For the end of a log line about a job: the ids of its path, or nothing. */
+        String ids() {
+            return "";
+        }
+
+        /** Ends it at this time, by System.nanoTime(). A span that has ended stays as it is. */
+        void end(long nanos) {
+        }
+
+        final void end() {
+            if (this != NONE) end(System.nanoTime());
+        }
+
+        @Override
+        public final void close() {
+            end();
+        }
+
+        /** A span of which this one is the parent. */
+        final Span child(String name) {
+            return this == NONE ? NONE : start(name, false, this, System.nanoTime(), List.of());
+        }
+
+        /** Makes it the current one, of which begin() begins children, until closed. */
+        final In in() {
+            Span before = CURRENT.get();
+            CURRENT.set(this);
+            return () -> CURRENT.set(before);
+        }
+    }
+
+    /** What records: OtelSpans, where paths are on. */
+    abstract static class Recorder {
+        /**
+         * @param client whether it is a call to a server
+         * @param parent Span.NONE: a path of its own
+         * @param nanos when it began, by System.nanoTime()
+         * @param links what a write is for
+         */
+        abstract Span begin(String name, boolean client, Span parent, long nanos, List<Span> links);
+
+        /** {spans that have ended, sent, not taken by the receiver} */
+        abstract long[] counts();
+    }
+
+    private static final ThreadLocal<Span> CURRENT = ThreadLocal.withInitial(() -> Span.NONE);
+    private static volatile Recorder recorder; // null: paths are off
+
+    private Spans() {
+    }
+
+    /**
+     * Turns paths on where an OTLP endpoint is set, by OpenTelemetry's variables; without one nothing is loaded. Whatever is
+     * wrong with them or with the libraries, the program goes on without paths.
+     */
+    static void open(Map<String, String> env) {
+        boolean endpoint = !env.getOrDefault("OTEL_EXPORTER_OTLP_ENDPOINT", "").isBlank() || !env.getOrDefault("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "").isBlank();
+        if (!endpoint || env.getOrDefault("OTEL_SDK_DISABLED", "").equalsIgnoreCase("true")) return;
+        try {
+            OtelSpans.open();
+        } catch (Exception | LinkageError e) {
+            Log.line("no paths: %s", Log.sort(e));
+        }
+    }
+
+    static void recordWith(Recorder with) {
+        recorder = with;
+    }
+
+    /** null where paths are off; else Recorder.counts */
+    static long[] counts() {
+        Recorder now = recorder;
+        return now == null ? null : now.counts();
+    }
+
+    static Span current() {
+        return CURRENT.get();
+    }
+
+    /** A child of the current span, or where there is none the first of a path. */
+    static Span begin(String name) {
+        return start(name, false, CURRENT.get(), System.nanoTime(), List.of());
+    }
+
+    /** The same of a call to a server. */
+    static Span call(String name) {
+        return call(name, System.nanoTime());
+    }
+
+    static Span call(String name, long nanos) {
+        return start(name, true, CURRENT.get(), nanos, List.of());
+    }
+
+    /** The first of a path of its own, linked to those that it is for. */
+    static Span linked(String name, List<Span> links) {
+        return start(name, false, Span.NONE, System.nanoTime(), links);
+    }
+
+    private static Span start(String name, boolean client, Span parent, long nanos, List<Span> links) {
+        Recorder now = recorder;
+        return now == null ? Span.NONE : now.begin(name, client, parent, nanos, links);
+    }
+}

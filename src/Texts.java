@@ -81,13 +81,43 @@ final class Texts {
      */
     void write(long job, String text, List<String> given, Function<TraceText, Writer.Answer> answer) throws InterruptedException {
         TraceText.Words now = words;
+        Spans.Span path = Spans.current(); // of the question; a thread that makes the text goes on with it
         if (now == null) {
-            if (!known) metrics.textsRefused(1); // there may be one: this text is lost, and an earlier run's stays
+            if (!known) {
+                metrics.textsRefused(1); // there may be one: this text is lost, and an earlier run's stays
+                path.failed("text_not_kept");
+            }
             writer.write(answer.apply(null));
-        } else if (!waiting.offer(() -> writer.write(answer.apply(of(job, text, given, now))), Time.steady(PATIENCE), TimeUnit.NANOSECONDS)) {
-            Log.line("trace of %d: no place to make its text for %.0f s, it is not kept", job, PATIENCE);
+            return;
+        }
+        Spans.Span turn = Spans.begin("wait for a text thread");
+        Making making = () -> {
+            turn.end();
+            writer.write(answer.apply(made(job, text, given, now, path)));
+        };
+        if (!waiting.offer(making, Time.steady(PATIENCE), TimeUnit.NANOSECONDS)) {
+            turn.failed("text_not_kept").end();
+            Log.line("trace of %d: no place to make its text for %.0f s, it is not kept%s", job, PATIENCE, path.ids());
             writer.write(answer.apply(TraceText.failed(now)));
         }
+    }
+
+    /** The text, made under a span of its own, which says what became of it: in numbers and words, nothing of the text. */
+    @SuppressWarnings("try") // a scope is there to be closed
+    private static TraceText made(long job, String text, List<String> given, TraceText.Words words, Spans.Span path) {
+        try (Spans.In in = path.in(); Spans.Span span = Spans.begin("mask and pack the text")) {
+            TraceText made = of(job, text, given, words);
+            span.set(Spans.Key.TEXT_DICTIONARY, made.dictionary);
+            if (made.failed) return failed(span, made);
+            span.set(Spans.Key.TEXT_PLAIN, made.packed.plain).set(Spans.Key.TEXT_PACKED, made.packed.bytes.length).set(Spans.Key.TEXT_MASKED, made.masked);
+            if (made.withheld != null) span.set(Spans.Key.TEXT_WITHHELD, made.withheld).failed("text_withheld");
+            return made;
+        }
+    }
+
+    private static TraceText failed(Spans.Span span, TraceText made) {
+        span.failed("text_not_kept");
+        return made;
     }
 
     /** One of the threads that make texts. Never returns. */
@@ -102,10 +132,10 @@ final class Texts {
     private static TraceText of(long job, String text, List<String> given, TraceText.Words words) {
         try {
             TraceText made = TraceText.of(text, given, words);
-            if (made.failed) Log.line("trace of %d: its text does not get smaller packed, it is not kept", job);
+            if (made.failed) Log.line("trace of %d: its text does not get smaller packed, it is not kept%s", job, Spans.current().ids());
             return made;
         } catch (RuntimeException | StackOverflowError | OutOfMemoryError e) {
-            Log.line("trace of %d: its text cannot be made: %s", job, e.getClass().getSimpleName());
+            Log.line("trace of %d: its text cannot be made: %s%s", job, e.getClass().getSimpleName(), Spans.current().ids());
             return TraceText.failed(words);
         }
     }

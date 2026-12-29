@@ -20,6 +20,7 @@ import time
 import collector_rig
 import psycopg2
 import pytest
+import receiver
 import rig
 import world
 
@@ -106,8 +107,9 @@ class Stream(threading.Thread):
             time.sleep(0.1)
 
 
-def about_the_late(late, requests, complete, last_report, begin) -> dict:
-    """Where the time of the jobs went that were not complete in time, so that a run that fails says more than a share."""
+def about_the_late(late, requests, complete, last_report, begin, paths) -> dict:
+    """Where the time of the jobs went that were not complete in time, so that a run that fails says more than a share: by
+    what reached the server, and by the fetchers' paths (docs/decisions/0014)."""
     first: dict[tuple[str, int], float] = {}
     traces: dict[int, list[float]] = collections.defaultdict(list)  # when each was asked for its trace
     asked_before = set()  # about its status, before its last report: seen to run
@@ -138,6 +140,7 @@ def about_the_late(late, requests, complete, last_report, begin) -> dict:
         "questions for the trace, by how many jobs": dict(sorted(collections.Counter(len(traces[j.id]) for j in late).items())),
         "median seconds from the last question for the trace to complete": middle(complete[j.id] - max(traces[j.id]) for j in late if traces[j.id] and j.id in complete),
         "complete, by the second": dict(sorted(collections.Counter(int(complete[j.id] - begin) // 10 * 10 for j in late if j.id in complete).items())),
+        "by the paths of their questions": receiver.where_the_time_went(paths.about([j.id for j in late]), [j.id for j in late], last_report) if late else None,
     }
 
 
@@ -174,10 +177,12 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     collector = Collector(landing, jobs) if recorded_by == "mlclient" else Stream(image, landing, tmp_path, jobs)
     watch = Watch(landing)
     road = rig.SlowRoad(server, WRITE)
+    paths = receiver.Receiver()
+    otel = {"OTEL_EXPORTER_OTLP_ENDPOINT": paths.endpoint, "OTEL_TRACES_SAMPLER": "parentbased_always_on"}
 
     def fetcher(name):
         ask = 3600 if recorded_by == "stream" else None  # as the chart does where MLClient is off
-        return rig.Fetcher(image, key, stub.port, landing, tmp_path, name, RATE, CONNECTIONS, FASTER, road=road, running_ask=ask)
+        return rig.Fetcher(image, key, stub.port, landing, tmp_path, name, RATE, CONNECTIONS, FASTER, road=road, running_ask=ask, otel=otel)
 
     events = []
 
@@ -264,6 +269,7 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
             watch.complete,
             collector.last_report,
             begin,
+            paths,
         ),
     }
     print(json.dumps(result, indent=1))

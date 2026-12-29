@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import socket
+import subprocess
 import time
 from pathlib import Path
 
@@ -12,7 +14,7 @@ import pytest
 import receiver
 import rig
 import world
-from test_reruns import JOB, record, trace
+from test_reruns import JOB, record
 from test_text import dictionary, ran
 
 #: the only attributes a span may have, as the fetcher's own list says them; tests/fast/test_spans.py holds that list
@@ -54,7 +56,7 @@ def test_without_an_endpoint_nothing_of_opentelemetry_is_loaded_or_started(image
     otel = on(nowhere) if paths == "on" else {"OTEL_TRACES_SAMPLER": ALWAYS, "OTEL_SERVICE_NAME": "a name"}
     fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 30, [f"-Xlog:class+load=info:file={classes}"], otel=otel)
     rig.wait_for(lambda: complete(landing) == 5, 60)
-    names = threads(fetcher)
+    names, metrics = threads(fetcher), fetcher.metrics()
     fetcher.kill()
     of_them = {name for name in loaded(classes) if name.startswith(("io.opentelemetry", "OtelSpans"))}
     theirs = [name for name in names if re.match("BatchSpan|HttpClient|jdkhttp", name)]
@@ -63,7 +65,15 @@ def test_without_an_endpoint_nothing_of_opentelemetry_is_loaded_or_started(image
     else:
         assert not of_them and not theirs
         assert "paths" not in fetcher.log.read_text() and "trace_id=" not in fetcher.log.read_text()
-        assert not [name for name in fetcher.metrics() if "path" in name]
+        assert not [name for name in metrics if "path" in name]
+
+
+def test_a_thread_of_the_paths_that_dies_does_not_end_the_program(image):
+    collector = receiver.Receiver()
+    process = image.java("PathsThreads", env={**os.environ, **on(collector)}, stdout=subprocess.PIPE, text=True)
+    said, _ = process.communicate(timeout=60)
+    assert process.returncode == 0, said
+    assert {re.match("survived ([A-Za-z]+)", line)[1] for line in said.splitlines() if line.startswith("survived")} >= {"BatchSpanProcessor", "HttpClient", "jdkhttp"}, said
 
 
 def whole(path: list[receiver.Span]) -> bool:
@@ -91,7 +101,7 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
         mine = receiver.questions(spans, job.id)
         path = next(p for p in mine if p[0].name == "question trace")
         root, names = path[0], [s.name for s in path]
-        assert {"wait for the brake", "GetTraceLog", "read the answer", "wait for a text thread", "make the text", "wait for the writer", "write"} <= set(names), names
+        assert {"wait for the brake", "GetTraceLog", "read the answer", "wait for a text thread", "mask and pack the text", "wait for the writer", "write"} <= set(names), names
         assert [root.attributes.get(k) for k in ("alice.question.kind", "alice.question.jobs", "alice.job.id", "alice.question.attempt")] == ["trace", 1, job.id, 1]
         assert root.attributes["alice.question.result"] == "ok" and root.attributes["alice.computing_element"] == "ALICE::Made-Up::ARC"
         assert root.parent == b"" and all(s.parent == root.id for s in path[1:] if s.name != "connect"), names
@@ -100,7 +110,7 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
         assert asked.attributes["rpc.system.name"] == "jalien" and asked.attributes["rpc.method"] == "GetTraceLog"
         assert asked.attributes["server.address"] == "127.0.0.1" and asked.attributes["server.port"] == stub.port
         assert asked.attributes["alice.answer.bytes"] > len(job.trace) / 2
-        made = next(s for s in path if s.name == "make the text")
+        made = next(s for s in path if s.name == "mask and pack the text")
         assert made.attributes["alice.text.dictionary"] == 1 and 0 < made.attributes["alice.text.packed_bytes"] < made.attributes["alice.text.plain_bytes"]
         status = next(p for p in mine if p[0].name == "question status")[0]
         assert job.id in status.attributes.get("alice.job.ids", [status.attributes.get("alice.job.id")])
@@ -121,7 +131,8 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
     assert not [s for s in spans if s.status == receiver.ERROR]
     assert {k for s in spans for k in s.attributes} <= KEYS
     for resource in collector.resources():
-        assert set(resource) <= {"service.name", "telemetry.sdk.language", "telemetry.sdk.name", "telemetry.sdk.version"}
+        # the SDK's own: a random number for this run of the program, and what it is itself
+        assert set(resource) <= {"service.name", "service.instance.id", "telemetry.sdk.language", "telemetry.sdk.name", "telemetry.sdk.version"}
         assert resource["service.name"] == "job-details-fetcher"
     everything = b"".join(collector.bodies)
     for word in (
@@ -189,7 +200,8 @@ def test_a_job_that_is_given_up_has_an_error_on_the_question_that_gave_it_up(ima
     fetcher.kill()
     root = path[0]
     assert root.name == "question jdl" and root.status == receiver.ERROR
-    assert [root.attributes[k] for k in ("alice.question.given_up", "alice.question.attempt", "alice.question.result", "alice.question.in_vain")] == [1, 5, "in_vain", "no_jdl"]
+    assert [root.attributes[k] for k in ("alice.question.given_up", "alice.question.result", "alice.question.in_vain")] == [1, "in_vain", "no_jdl"]
+    assert root.attributes["alice.question.attempt"] >= 5, "five tries, and those that did not count"
 
 
 def test_a_text_that_is_withheld_is_an_error_of_its_span(image, key, landing, tmp_path):
@@ -199,7 +211,7 @@ def test_a_text_that_is_withheld_is_an_error_of_its_span(image, key, landing, tm
     record(landing, JOB, ago="7 min")
     collector = receiver.Receiver()
     fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 30, otel=on(collector))
-    found = rig.wait_for(lambda: [s for s in collector.spans() if s.name == "make the text"], 60, every=0.5)
+    found = rig.wait_for(lambda: [s for s in collector.spans() if s.name == "mask and pack the text"], 60, every=0.5)
     fetcher.kill()
     assert found[0].failed == "text_withheld" and found[0].attributes["alice.text.withheld"] == "password with a value"
     assert b"Tr0ub4dor" not in b"".join(collector.bodies)
@@ -228,19 +240,26 @@ def test_a_row_that_the_database_refuses_is_an_error_and_its_log_line_has_the_pa
     assert refusing and all(s.attributes["db.response.status_code"] == "23514" for s in refusing)
 
 
-def test_an_answer_that_is_dropped_because_the_lease_ended_says_so(image, key, server, landing, tmp_path):
-    jobs = jobs_of(400)
+def test_an_answer_that_is_dropped_because_the_lease_ended_says_so(image, key, landing, tmp_path):
+    """Writes are held up by a lock while answers wait for the writer; then the lease ends, and they are dropped."""
+    jobs = jobs_of(100)
     record(landing, *[j.id for j in jobs], ago="7 min")
     stub = rig.Stub(image, key, jobs, tmp_path)
     collector = receiver.Receiver()
-    road = rig.SlowRoad(server, 2)
-    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 30, 4, road=road, otel=on(collector))
-    rig.wait_for(lambda: len(stub.requests()) > 60, 60)
-    landing.execute("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory'")
+    with contextlib.closing(landing.connect()) as holding:
+        holding.autocommit = False
+        holding.cursor().execute("LOCK TABLE job_info IN EXCLUSIVE MODE")  # whoever only reads goes on
+        fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 30, 4, 30, otel=on(collector))
+        rig.wait_for(lambda: len(stub.requests()) > 30, 60)
+        landing.execute("SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory'")  # who holds it: the fetcher's `hold`
+        rig.wait_for(lambda: "no database, so no requests" in fetcher.log.read_text(), 30)
+        holding.rollback()
+
     dropped = rig.wait_for(lambda: [p for p in receiver.paths(collector.spans()).values() if p[0].failed == "lease_ended"], 60, every=0.5)
     fetcher.kill()
     assert all(p[0].name.startswith("question ") for p in dropped)
     assert any(s.name == "write answers" and s.attributes["alice.write.dropped"] for s in collector.spans())
+    assert "the lease has ended" in fetcher.log.read_text()
 
 
 def test_a_first_question_that_comes_late_is_an_error(image, key, landing, tmp_path):
@@ -332,7 +351,7 @@ def cost(image, key, server, tmp_path, name, jobs, otel, seconds=20) -> dict:
         variables = on(collector, otel, OTEL_BSP_SCHEDULE_DELAY="5000", OTEL_TRACES_SAMPLER_ARG="0.02") if collector else None
         fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, name, 200, 8, 30, otel=variables)
         rig.wait_for(lambda: "at full speed" in fetcher.log.read_text(), 60)
-        time.sleep(2)
+        time.sleep(10)  # what Java compiles of itself while it starts is not the price of a question
         begin, cpu = time.time(), fetcher.cpu_seconds()
         bodies = len(collector.bodies) if collector else 0
         time.sleep(seconds)
@@ -361,7 +380,7 @@ def cost(image, key, server, tmp_path, name, jobs, otel, seconds=20) -> dict:
 def test_what_the_paths_cost(image, key, server, tmp_path):
     """Printed for docs/operations/job-details-fetcher.md, at 200 questions a second against the stand-in, without texts
     (no dictionary). Nothing is asserted that a busy machine could miss."""
-    jobs = jobs_of(6000)
+    jobs = jobs_of(8000)
     result = {
         name: cost(image, key, server, tmp_path, name.replace(" ", "-"), jobs, sampler)
         for name, sampler in (("without paths", None), ("0.02 of them", "parentbased_traceidratio"), ("all of them", ALWAYS))

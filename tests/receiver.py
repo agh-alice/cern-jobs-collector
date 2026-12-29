@@ -97,29 +97,43 @@ class Receiver:
     def bytes(self) -> int:
         return sum(len(body) for body in self.bodies)
 
-    def spans(self) -> list[Span]:
-        found = []
+    def raw(self):
+        """The spans as they came."""
         for body in list(self.bodies):
-            request = trace_service_pb2.ExportTraceServiceRequest.FromString(body)
-            for resource in request.resource_spans:
+            for resource in trace_service_pb2.ExportTraceServiceRequest.FromString(body).resource_spans:
                 for scope in resource.scope_spans:
-                    for s in scope.spans:
-                        found.append(
-                            Span(
-                                s.trace_id,
-                                s.span_id,
-                                s.parent_span_id,
-                                s.name,
-                                attributes(s.attributes),
-                                s.status.code,
-                                s.status.message,
-                                [(link.trace_id, link.span_id) for link in s.links],
-                                [event.name for event in s.events],
-                                s.start_time_unix_nano / 1e9,
-                                s.end_time_unix_nano / 1e9,
-                            )
-                        )
-        return found
+                    yield from scope.spans
+
+    def spans(self, traces: set[bytes] | None = None) -> list[Span]:
+        """All of them, or those of these traces."""
+        return [
+            Span(
+                s.trace_id,
+                s.span_id,
+                s.parent_span_id,
+                s.name,
+                attributes(s.attributes),
+                s.status.code,
+                s.status.message,
+                [(link.trace_id, link.span_id) for link in s.links],
+                [event.name for event in s.events],
+                s.start_time_unix_nano / 1e9,
+                s.end_time_unix_nano / 1e9,
+            )
+            for s in self.raw()
+            if traces is None or s.trace_id in traces
+        ]
+
+    def about(self, jobs: list[int]) -> list[Span]:
+        """The paths of the questions about these jobs, without reading all the others."""
+        wanted = set(jobs)
+        traces = set()
+        for s in self.raw():
+            if s.name.startswith("question "):
+                about = attributes(s.attributes)
+                if about.get("alice.job.id") in wanted or wanted.intersection(about.get("alice.job.ids", [])):
+                    traces.add(s.trace_id)
+        return self.spans(traces)
 
     def resources(self) -> list[dict]:
         return [attributes(r.resource.attributes) for body in list(self.bodies) for r in trace_service_pb2.ExportTraceServiceRequest.FromString(body).resource_spans]

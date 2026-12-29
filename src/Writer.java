@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -33,8 +34,17 @@ final class Writer {
         final Usage course; // of a trace: what goes into trace_usage; null: there is no row of trace, or that table is not kept
         final TraceText text; // of a trace: what goes into trace_text; null: there is no row of trace, or no text is kept
         final Map<Long, Job> known; // for a status
+        final Spans.Span path; // of its question: ends once the answer is written or dropped
+        // What its path is at now, waiting for the writer and then in a write, and since when it waits. Set by whoever hands it
+        // on and then by the writer, never by both at once: the queue between them orders them.
+        private Spans.Span step = Spans.Span.NONE;
+        private long handed;
 
         Answer(long lease, Instant sent, Kind kind, List<Work.Job> jobs, Object[] row, Usage course, TraceText text, Map<Long, Job> known) {
+            this(lease, sent, kind, jobs, row, course, text, known, Spans.Span.NONE);
+        }
+
+        Answer(long lease, Instant sent, Kind kind, List<Work.Job> jobs, Object[] row, Usage course, TraceText text, Map<Long, Job> known, Spans.Span path) {
             this.lease = lease;
             this.sent = sent;
             this.kind = kind;
@@ -43,6 +53,12 @@ final class Writer {
             this.course = course;
             this.text = text;
             this.known = known;
+            this.path = path;
+        }
+
+        private void done() {
+            step.end();
+            path.end();
         }
     }
 
@@ -60,6 +76,8 @@ final class Writer {
     }
 
     void write(Answer answer) throws InterruptedException {
+        answer.handed = System.nanoTime();
+        answer.step = answer.path.child("wait for the writer");
         Pulse.put(answers, answer);
     }
 
@@ -68,30 +86,64 @@ final class Writer {
     }
 
     /** Never returns. */
+    @SuppressWarnings("try") // the write's scope is there to be closed
     void run() throws InterruptedException {
         try {
             for (List<Answer> some = new ArrayList<>();; some.clear()) {
                 some.add(Pulse.take(answers));
                 answers.drainTo(some);
+                List<Answer> all = List.copyOf(some);
                 long lease = brake.whichLease();
                 List<Answer> dropped = some.stream().filter(a -> a.lease != lease).collect(Collectors.toList());
                 some.removeAll(dropped);
-                try {
-                    db.writeWhile(() -> lease != 0 && brake.whichLease() == lease);
-                    details(Kind.JDL, false, some);
-                    details(Kind.TRACE, false, some);
-                    details(Kind.TRACE, true, some);
-                    statuses(some);
-                } catch (Landing.Dropped e) {
-                    dropped.addAll(some); // Work knows which of them are written
+                Spans.Span write = taken(all);
+                try (Spans.In in = write.in()) {
+                    int refused = 0;
+                    db.aboutJobs(paths(some));
+                    try {
+                        db.writeWhile(() -> lease != 0 && brake.whichLease() == lease);
+                        details(Kind.JDL, false, some);
+                        details(Kind.TRACE, false, some);
+                        details(Kind.TRACE, true, some);
+                        refused = statuses(some);
+                    } catch (Landing.Dropped e) {
+                        dropped.addAll(some); // Work knows which of them are written
+                    }
+                    int jobs = 0;
+                    for (Answer a : dropped) {
+                        int unwritten = work.dropped(a.jobs);
+                        if (unwritten > 0) a.path.failed("lease_ended");
+                        jobs += unwritten;
+                    }
+                    if (jobs > 0) Log.line("the lease has ended: the answers about %d jobs are not written, they will be asked about again", jobs);
+                    write.set(Spans.Key.WRITE_DROPPED, jobs).set(Spans.Key.WRITE_REFUSED, refused + db.refused());
+                } finally {
+                    all.forEach(Answer::done);
+                    write.end();
                 }
-                int jobs = 0;
-                for (Answer a : dropped) jobs += work.dropped(a.jobs);
-                if (jobs > 0) Log.line("the lease has ended: the answers about %d jobs are not written, they will be asked about again", jobs);
             }
         } catch (SQLException e) {
             throw new IllegalStateException(e); // the database refuses even a flag: ends the program, see Fetcher.main
         }
+    }
+
+    /** The span of a write of these answers, which wait no longer; the path of each has one of its own for it. */
+    private static Spans.Span taken(List<Answer> all) {
+        Spans.Span write = Spans.linked("write answers", all.stream().map(a -> a.path).collect(Collectors.toList()));
+        long now = System.nanoTime();
+        for (Answer a : all) {
+            a.step.end(now);
+            a.step = a.path.child("write");
+        }
+        return write.set(Spans.Key.ANSWERS, all.size()).set(Spans.Key.WRITE_JOBS, all.stream().mapToInt(a -> a.jobs.size()).sum())
+                .set(Spans.Key.WRITE_WAITED, (now - all.stream().mapToLong(a -> a.handed).min().orElse(now)) / 1e9);
+    }
+
+    /** The paths of the jobs whose details are about to be written, for what the database says of one of them. */
+    private static Function<Long, Spans.Span> paths(List<Answer> some) {
+        Map<Long, Spans.Span> paths = new HashMap<>();
+        for (Answer a : some) if (a.kind != Kind.STATUS) paths.put(a.jobs.get(0).id, a.path);
+        return job -> paths.getOrDefault(job, Spans.Span.NONE);
     }
 
     /** Of two answers about one job, which can overtake each other, the one to the question that was sent later. */
@@ -123,23 +175,31 @@ final class Writer {
         for (Answer a : these) {
             if (refused.contains(a.jobs.get(0).id)) work.giveUp(a.jobs.get(0));
             else work.written(a.jobs.get(0));
+            a.done();
         }
     }
 
-    private void statuses(List<Answer> some) throws InterruptedException, Landing.Dropped {
+    /** @return how many of these answers the database has refused */
+    private int statuses(List<Answer> some) throws InterruptedException, Landing.Dropped {
+        int refused = 0;
         for (Answer a : some) {
             if (a.kind != Kind.STATUS) continue;
             try {
                 db.writeStatuses(a.known.values(), a.sent);
             } catch (SQLException e) {
-                Log.line("the database refuses the status of one of %d jobs, asking again in parts: %s", a.jobs.size(), Landing.said(e));
+                Log.line("the database refuses the status of one of %d jobs, asking again in parts: %s%s", a.jobs.size(), Landing.said(e), a.path.ids());
+                a.path.failed("refused", e);
                 work.inVain(a.jobs, true);
+                a.done();
+                refused++;
                 continue;
             }
             for (Work.Job job : a.jobs) {
                 JobStatus now = a.known.get(job.id).status();
                 work.status(job, JobStatus.finalStates().contains(now), now == JobStatus.DONE);
             }
+            a.done();
         }
+        return refused;
     }
 }

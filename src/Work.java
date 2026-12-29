@@ -78,6 +78,15 @@ final class Work {
         boolean takenAsItIs() {
             return ended && tries >= TRIES - 1;
         }
+
+        /**
+         * Seconds it has waited for its first question: for the one about its trace since it has ended, else since it was first
+         * seen or last reported. -1 where it has been asked about before, or lacks nothing and is only checked (Missing).
+         */
+        double unasked(long now) {
+            if (vain != 0 || goesOn != 0 || next == Kind.STATUS && !wantsTrace) return -1;
+            return (now - (next == Kind.TRACE ? due : since)) / 1e9;
+        }
     }
 
     /**
@@ -419,7 +428,7 @@ final class Work {
                 String state = givenUp ? GIVEN_UP : job.asked || job.due - now <= 0 ? WAITING : LATER;
                 long[] s = summary.computeIfAbsent(Arrays.asList(next, job.backlog, state), k -> new long[2]);
                 s[0]++;
-                if (!job.asked && job.vain == 0 && job.goesOn == 0) s[1] = Math.max(s[1], (now - (next == Kind.TRACE ? job.due : job.since)) / 1_000_000_000L);
+                if (!job.asked) s[1] = Math.max(s[1], (long) job.unasked(now));
             }
         }
         return summary;

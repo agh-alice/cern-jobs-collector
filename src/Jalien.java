@@ -210,41 +210,80 @@ final class Jalien implements Closeable {
 
     private Object ask(Kind kind, Request request) throws IOException, InterruptedException {
         long[] left = new long[1];
-        brake.send(() -> {
-            synchronized (gate) {
-                if (plain.isClosed()) throw new Closed();
-                within(TO_WRITE);
-            }
-            out.writeUnshared(request); // into the buffer
-            // The last thing before the bytes go out: this program may have stood still at any point up to here.
-            lease = brake.whichLease();
-            if (lease == 0) throw new Closed();
-            sent = Instant.now();
-            out.flush();
-            left[0] = System.nanoTime();
-            within(TO_ANSWER);
-        });
-        read.sinceQuestion = 0;
-        Object answer;
+        // Its end is taken where the bytes go out: nothing of the paths runs while the turn is held.
+        Spans.Span turn = Spans.begin("wait for the brake");
         try {
-            answer = in.readObject();
-        } catch (ClassNotFoundException | RuntimeException | ObjectStreamException e) {
-            throw new Unreadable(e);
+            brake.send(() -> {
+                synchronized (gate) {
+                    if (plain.isClosed()) throw new Closed();
+                    within(TO_WRITE);
+                }
+                out.writeUnshared(request); // into the buffer
+                // The last thing before the bytes go out: this program may have stood still at any point up to here.
+                lease = brake.whichLease();
+                if (lease == 0) throw new Closed();
+                sent = Instant.now();
+                out.flush();
+                left[0] = System.nanoTime();
+                within(TO_ANSWER);
+            });
+        } finally {
+            turn.end(left[0] != 0 ? left[0] : System.nanoTime());
         }
-        within(2 * IDLE);
-        lastUsed = System.nanoTime();
-        double seconds = (lastUsed - left[0]) / 1e9;
-        if (answer == null || answer.getClass() != request.getClass() || !((Request) answer).getRequestID().equals(request.getRequestID())) {
-            throw new IOException("the answer is not to the question");
+        Spans.Span call = called(request.getClass().getSimpleName(), left[0]).set(Spans.Key.RPC_SYSTEM, "jalien")
+                .set(Spans.Key.RPC_METHOD, request.getClass().getSimpleName());
+        try {
+            read.sinceQuestion = 0;
+            Object answer;
+            try {
+                answer = in.readObject();
+            } catch (ClassNotFoundException | RuntimeException | ObjectStreamException e) {
+                throw new Unreadable(e);
+            }
+            within(2 * IDLE);
+            lastUsed = System.nanoTime();
+            double seconds = (lastUsed - left[0]) / 1e9;
+            if (answer == null || answer.getClass() != request.getClass() || !((Request) answer).getRequestID().equals(request.getRequestID())) {
+                throw new IOException("the answer is not to the question");
+            }
+            if (!hasAnswered) WASTED.set(0);
+            hasAnswered = true;
+            brake.answered(kind, seconds);
+            metrics.answerTook(kind, seconds);
+            if (((Request) answer).getException() != null) call.failed(((Request) answer).getException());
+            return answer;
+        } catch (IOException e) {
+            call.failed(e);
+            throw e;
+        } finally {
+            call.set(Spans.Key.ANSWER_BYTES, read.sinceQuestion).end();
         }
-        if (!hasAnswered) WASTED.set(0);
-        hasAnswered = true;
-        brake.answered(kind, seconds);
-        metrics.answerTook(kind, seconds);
-        return answer;
+    }
+
+    /** The span of a call to the server, which began at `nanos`. */
+    private Spans.Span called(String name, long nanos) {
+        Spans.Span call = Spans.call(name, nanos).set(Spans.Key.SERVER_ADDRESS, host).set(Spans.Key.SERVER_PORT, (long) port);
+        Socket s = plain; // watch() may have closed it, which leaves its address
+        if (call.recorded() && s != null && s.getInetAddress() != null) call.set(Spans.Key.PEER_ADDRESS, s.getInetAddress().getHostAddress());
+        return call;
     }
 
     private void connect() throws IOException, InterruptedException {
+        try (Spans.Span span = Spans.call("connect").set(Spans.Key.SERVER_ADDRESS, host).set(Spans.Key.SERVER_PORT, (long) port)) {
+            try {
+                establish();
+                if (span.recorded()) span.set(Spans.Key.PEER_ADDRESS, plain.getInetAddress().getHostAddress());
+            } catch (Closed e) {
+                throw e; // the lease has ended, or the connection was closed here: no failure
+            } catch (IOException e) {
+                span.failed(e);
+                throw e;
+            }
+        }
+    }
+
+    /** Opens one. No two are opened at once. */
+    private void establish() throws IOException, InterruptedException {
         Pulse.lock(CONNECTING);
         try {
             for (long wait; (wait = nextAttempt - System.nanoTime()) > 0;) Pulse.sleep(Math.min(wait, 1_000_000_000L));

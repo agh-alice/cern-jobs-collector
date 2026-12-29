@@ -59,6 +59,8 @@ final class Fetcher {
     private static final double BEFORE_THE_FIRST = LEASE + 5;
     /** So many answers in a row without enough memory for them: then it is not one huge trace. */
     private static final int OUT_OF_MEMORY = 3;
+    /** A first question that comes so many seconds after its job had become due is late, as the alert JobDetailsLate has it. */
+    private static final double LATE = 1200;
 
     /** Something done over and over: every so many seconds, and more seldom, but at least every minute, when it takes long. */
     private static class Turn {
@@ -86,11 +88,13 @@ final class Fetcher {
 
     /** One question to the database. */
     private static final class Look extends Turn {
+        final String name; // in its span: "look " and this
         final Work.Missing missing;
         final String query;
 
-        Look(Work.Missing missing, double every, String query) {
+        Look(String name, Work.Missing missing, double every, String query) {
             super(every);
+            this.name = name;
             this.missing = missing;
             this.query = query;
         }
@@ -115,22 +119,22 @@ final class Fetcher {
     private final String silentSince = "SELECT job_id, extract(epoch FROM now() - last_update)::int, " + ENDED + " FROM job_info WHERE ";
     /** The first three have a partial index each, which the chart creates. */
     private final Look[] looks = {
-        new Look(new Work.Missing(Kind.JDL, false, 0), 0, "SELECT job_id, 0, false FROM job_info WHERE jdl_set IS FALSE AND " + LAST_DAY),
-        new Look(new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent + (runningAsk > 0 ? " AND " + seenRunning + " IS NOT TRUE" : "")),
+        new Look("jdl", new Work.Missing(Kind.JDL, false, 0), 0, "SELECT job_id, 0, false FROM job_info WHERE jdl_set IS FALSE AND " + LAST_DAY),
+        new Look("status", new Work.Missing(Kind.STATUS, true, 900), 0, silentSince + "trace_set IS FALSE" + silent + (runningAsk > 0 ? " AND " + seenRunning + " IS NOT TRUE" : "")),
         // Failed jobs can be started again, and end differently: Work.Missing. This one reads those of all the days in the table,
         // and the first question comes an hour after the last report.
         // Those that have reported since are the next look's.
-        new Look(new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'"
+        new Look("status of failed", new Work.Missing(Kind.STATUS, false, 900), 1800, silentSince + "trace_set IS TRUE AND status IS DISTINCT FROM 'DONE'"
                 + " AND (trace_read_at < last_update) IS NOT TRUE" + silent),
         // Those that have reported since their trace was asked for, and those found DONE since: a job that failed and is DONE has
         // run again, also if it never reported. Work.Missing. No index can serve this, as none may name last_update
         // (job-details-indexes.sql): it reads the whole table, as measure() does.
-        new Look(Work.Missing.reread(), 600, silentSince + "trace_set IS TRUE AND (trace_read_at < last_update"
+        new Look("traces again", Work.Missing.reread(), 600, silentSince + "trace_set IS TRUE AND (trace_read_at < last_update"
                 + " OR status = 'DONE' AND status_read_at > coalesce(trace_read_at, '-infinity'))" + silent),
         // The rows from before trace_read_at whose job has reported long after their trace ended: each comes until it has its
         // note. A job that has started again after that looks the same, so its status comes first, as above. CERN keeps a trace
         // for five days, so this one, unlike all others, goes that far back.
-        new Look(Work.Missing.old(), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int, " + ENDED + " FROM job_info JOIN trace USING (job_id) "
+        new Look("old traces", Work.Missing.old(), 1800, "SELECT job_id, extract(epoch FROM now() - last_update)::int, " + ENDED + " FROM job_info JOIN trace USING (job_id) "
                 + "WHERE trace_set IS TRUE AND trace_read_at IS NULL AND finalTimestamp < 1000 * (extract(epoch FROM last_update::timestamptz) - 1800)"
                 + longSilent + " AND last_update > now() - '5 days'::interval"),
     };
@@ -213,6 +217,7 @@ final class Fetcher {
         }
         String server = need("JALIEN_SERVER"); // no default: nothing may reach CERN by accident
         Jalien.loadKey();
+        Spans.open(env); // before the threads, whose first spans it records
         Log.line("at most %s requests a second over %.0f connections", env.get("MAX_REQUESTS_PER_SECOND"), connections);
         if (runningAsk > 0) Log.line("the ends of jobs are told: one that is seen to run is asked about again after %.0f s", runningAsk);
         metrics.serve(Integer.parseInt(need("METRICS_PORT")));
@@ -299,17 +304,29 @@ final class Fetcher {
     private void lookAt(Look look, Landing db) {
         long began = System.nanoTime();
         boolean well = false;
-        try {
-            db.read(look.query, (job, seconds, ended) -> work.found(look.missing, began, job, seconds, ended));
-            work.foundAll(look.missing, began);
-            well = true;
-        } catch (SQLException e) {
-            // The others go on, and this one is tried again soon: JobDetailsLooksFail counts.
-            db.close();
-            metrics.lookFailed();
-            Log.line("a look at the database failed, %s: %s", look.query, Landing.said(e));
+        int[] found = new int[1];
+        try (Spans.Span span = looking(look.name)) {
+            try {
+                db.read(look.query, (job, seconds, ended) -> {
+                    found[0]++;
+                    work.found(look.missing, began, job, seconds, ended);
+                });
+                work.foundAll(look.missing, began);
+                well = true;
+                span.set(Spans.Key.LOOK_JOBS, found[0]);
+            } catch (SQLException e) {
+                // The others go on, and this one is tried again soon: JobDetailsLooksFail counts.
+                Landing.failed(span, e);
+                db.close();
+                metrics.lookFailed();
+                Log.line("a look at the database failed, %s: %s", look.query, Landing.said(e));
+            }
         }
         look.done(began, well);
+    }
+
+    private static Spans.Span looking(String name) {
+        return Spans.call("look " + name).set(Spans.Key.LOOK, name).set(Spans.Key.DB_SYSTEM, "postgresql").set(Spans.Key.DB_TABLE, "job_info");
     }
 
     /**
@@ -321,13 +338,18 @@ final class Fetcher {
         for (long next = System.nanoTime();; Pulse.sleep(Time.nanos(5))) {
             if (!brake.leased() || System.nanoTime() - next < 0) continue;
             next = System.nanoTime() + Time.nanos(600);
-            try {
-                metrics.measured(db.row(RECENT, 30));
-            } catch (SQLException e) {
-                metrics.lookFailed();
-                Log.line("a look at the database failed, %s: %s", RECENT, Landing.said(e));
-            } finally {
-                db.close(); // ten minutes later it could be dead without anybody having noticed
+            try (Spans.Span span = looking("measure")) {
+                try {
+                    double[] recent = db.row(RECENT, 30);
+                    metrics.measured(recent);
+                    span.set(Spans.Key.LOOK_JOBS, (long) recent[0]);
+                } catch (SQLException e) {
+                    Landing.failed(span, e);
+                    metrics.lookFailed();
+                    Log.line("a look at the database failed, %s: %s", RECENT, Landing.said(e));
+                } finally {
+                    db.close(); // ten minutes later it could be dead without anybody having noticed
+                }
             }
         }
     }
@@ -341,26 +363,57 @@ final class Fetcher {
         }
     }
 
+    @SuppressWarnings("try") // a scope is there to be closed
     private void fetch(List<Work.Job> jobs, Jalien cern) throws InterruptedException {
         Kind kind = jobs.get(0).next;
+        Spans.Span path = question(kind, jobs);
+        boolean handedOn = false; // the writer ends the path then
         try {
-            if (kind == Kind.STATUS) statuses(jobs, cern);
-            else details(jobs, kind, cern);
+            try (Spans.In in = path.in()) {
+                handedOn = kind == Kind.STATUS ? statuses(jobs, cern, path) : details(jobs, kind, cern, path);
+            }
             metrics.asked(kind, "ok");
             outOfMemory.set(0);
         } catch (LinkageError e) {
             throw e; // the program does not fit the image: no job is to blame, and it ends
         } catch (Rows.Nothing e) {
             metrics.asked(kind, "in_vain");
-            inVain(jobs, kind, e, jobs.size() > 1, false);
+            path.set(Spans.Key.RESULT, "in_vain").set(Spans.Key.IN_VAIN, e.sort);
+            inVain(jobs, kind, e, jobs.size() > 1, false, path);
         } catch (IOException | ServerException | RuntimeException | Error e) { // Error: too deep for the parser, or too large
             // One huge trace must not restart the program for ever: it is given up. A memory that stays full must.
             if (e instanceof OutOfMemoryError && outOfMemory.incrementAndGet() >= OUT_OF_MEMORY) throw (OutOfMemoryError) e;
             // Whatever CERN fails to do counts, however often for the same job. That we cannot read an answer does not.
             if (e instanceof ServerException || e instanceof IOException && !(e instanceof Jalien.NoConnection || e instanceof Jalien.Unreadable)) brake.failed();
             metrics.asked(kind, "failed");
-            inVain(jobs, kind, e, true, true);
+            path.set(Spans.Key.RESULT, "failed").failed(e);
+            inVain(jobs, kind, e, true, true, path);
+        } finally {
+            if (!handedOn) path.end();
         }
+    }
+
+    /** The first span of the path of a question: which jobs it is about, and how long they have waited. */
+    private Spans.Span question(Kind kind, List<Work.Job> jobs) {
+        Spans.Span path = Spans.begin("question " + kind.label);
+        if (!path.recorded()) return path;
+        long now = System.nanoTime();
+        int attempt = 1;
+        double waited = -1;
+        boolean late = false;
+        for (Work.Job job : jobs) {
+            attempt = Math.max(attempt, job.vain + 1);
+            double unasked = job.unasked(now);
+            waited = Math.max(waited, unasked);
+            late |= !job.backlog && unasked * 1e9 > Time.nanos(LATE);
+        }
+        path.set(Spans.Key.KIND, kind.label).set(Spans.Key.JOBS, jobs.size()).set(Spans.Key.ATTEMPT, attempt)
+                .set(Spans.Key.REREAD, jobs.get(0).reread).set(Spans.Key.BACKLOG, jobs.stream().anyMatch(job -> job.backlog));
+        if (jobs.size() == 1) path.set(Spans.Key.JOB, jobs.get(0).id);
+        else path.set(Spans.Key.JOB_IDS, jobs.stream().mapToLong(job -> job.id).toArray());
+        if (waited >= 0) path.set(Spans.Key.WAITED, waited);
+        if (late) path.failed("late");
+        return path;
     }
 
     /** Our own words, and those about a connection, as they are; of anything else only the sort (Log.sort). */
@@ -370,42 +423,53 @@ final class Fetcher {
         return connection ? why.toString() : Log.sort(why);
     }
 
-    private void inVain(List<Work.Job> jobs, Kind kind, Throwable why, boolean tell, boolean oneOfThem) {
+    private void inVain(List<Work.Job> jobs, Kind kind, Throwable why, boolean tell, boolean oneOfThem, Spans.Span path) {
         int givenUp = work.inVain(jobs, oneOfThem);
+        if (givenUp > 0) path.set(Spans.Key.GIVEN_UP, givenUp).failed("given_up", why);
         // A later run's trace that is not to be had, for whatever reason: the row stays, and so does trace_read_at.
         if (kind == Kind.TRACE && givenUp > 0 && jobs.get(0).reread) metrics.readAgain(0, 0, 1);
         if (!tell && givenUp == 0) return;
-        Log.line("%s of %d%s: %s%s", kind.label, jobs.get(0).id, jobs.size() > 1 ? " and " + (jobs.size() - 1) + " others" : "", said(why),
-                givenUp > 0 ? ". Giving up on " + givenUp : "");
+        Log.line("%s of %d%s: %s%s%s", kind.label, jobs.get(0).id, jobs.size() > 1 ? " and " + (jobs.size() - 1) + " others" : "", said(why),
+                givenUp > 0 ? ". Giving up on " + givenUp : "", path.ids());
     }
 
-    private void details(List<Work.Job> one, Kind kind, Jalien cern) throws Rows.Nothing, IOException, ServerException, InterruptedException {
+    /** @return whether the answer is on its way to the writer, which ends the path then */
+    @SuppressWarnings("try") // the span of reading is there to be closed
+    private boolean details(List<Work.Job> one, Kind kind, Jalien cern, Spans.Span path) throws Rows.Nothing, IOException, ServerException, InterruptedException {
         long job = one.get(0).id;
         Object[] row;
         String text = null; // of a trace
-        if (kind == Kind.JDL) row = rows.jdl(job, cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL());
-        else {
-            text = cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog();
-            row = rows.trace(job, text, one.get(0).takenAsItIs());
+        String jdl = null;
+        if (kind == Kind.JDL) jdl = cern.ask(kind, user -> new GetJDL(user, job, true)).getJDL();
+        else text = cern.ask(kind, user -> new GetTraceLog(user, job)).getTraceLog();
+        boolean traced;
+        Usage course;
+        try (Spans.Span reading = Spans.begin("read the answer")) {
+            row = kind == Kind.JDL ? rows.jdl(job, jdl) : rows.trace(job, text, one.get(0).takenAsItIs());
+            // Read again: without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
+            // And while a later run goes on that the log does not call a resubmission, the row would be a mixture of the two.
+            // (A first reading keeps such a row: better than none.)
+            if (kind == Kind.TRACE && one.get(0).reread) {
+                if (row == null) throw new Rows.Nothing("no_row", "no row can be made of this trace");
+                if (Rows.goesOn(row)) throw new Rows.Nothing("goes_on", "the trace has no end yet: a run goes on");
+            }
+            // only now: a trace of which a run goes on is not read for its course
+            traced = kind == Kind.TRACE && row != null;
+            course = traced && usage ? course(job, text) : null;
         }
-        // Read again: without a row it would only be noted as read, and the row of the earlier run would pass for this one's.
-        // And while a later run goes on that the log does not call a resubmission, the row would be a mixture of the two.
-        // (A first reading keeps such a row: better than none.)
-        if (kind == Kind.TRACE && one.get(0).reread) {
-            if (row == null) throw new Rows.Nothing("no row can be made of this trace");
-            if (Rows.goesOn(row)) throw new Rows.Nothing("the trace has no end yet: a run goes on");
-        }
-        // only now: a trace of which a run goes on is not read for its course
-        boolean traced = kind == Kind.TRACE && row != null;
-        Usage course = traced && usage ? course(job, text) : null;
+        String element = kind == Kind.TRACE ? Rows.element(row) : null;
+        // by CERN's name of it: the site is named in the database. Only the shape of a name, as a trace holds what jobs print.
+        if (element != null && element.matches("ALICE::[\\w-]{1,40}::[\\w-]{1,40}")) path.set(Spans.Key.ELEMENT, element);
         // the lines of the course leave the text only where they are written elsewhere
         List<String> given = course != null && coursesWritten.getAsBoolean() ? course.given : List.of();
         Usage lists = course == null ? null : course.withoutText(); // an answer that waits holds no text of the trace
         long lease = cern.lease();
         Instant sent = cern.sent();
-        Function<TraceText, Writer.Answer> answer = words -> new Writer.Answer(lease, sent, kind, one, row, lists, words, null);
+        Function<TraceText, Writer.Answer> answer = words -> new Writer.Answer(lease, sent, kind, one, row, lists, words, null, path);
+        path.set(Spans.Key.RESULT, "ok"); // before it is handed on: then it is the writer's
         if (traced && texts != null) texts.write(job, text, given, answer);
         else writer.write(answer.apply(null));
+        return true;
     }
 
     /** The course in the trace. Nothing that is wrong with reading it may cost the job its row of trace. */
@@ -415,23 +479,32 @@ final class Fetcher {
             if (course.lines == 0) metrics.noCourse();
             return course;
         } catch (RuntimeException | StackOverflowError e) {
-            Log.line("trace of %d: its course cannot be read: %s", job, Log.sort(e));
+            Log.line("trace of %d: its course cannot be read: %s%s", job, Log.sort(e), Spans.current().ids());
             return Usage.NONE;
         }
     }
 
-    private void statuses(List<Work.Job> jobs, Jalien cern) throws Rows.Nothing, IOException, ServerException, InterruptedException {
+    /** @return as details */
+    @SuppressWarnings("try")
+    private boolean statuses(List<Work.Job> jobs, Jalien cern, Spans.Span path) throws Rows.Nothing, IOException, ServerException, InterruptedException {
         List<Long> ids = jobs.stream().map(j -> j.id).collect(Collectors.toList());
         List<Job> answer = cern.ask(Kind.STATUS, user -> new GetPS(user, null, null, null, null, null, ids, null, ids.size())).returnPS();
-        if (answer == null) answer = List.of(); // no list at all is as good as an empty one
         Map<Long, Job> known = new HashMap<>();
-        for (Job job : answer) if (job.status() != null) known.put(job.queueId, job);
-        known.keySet().retainAll(new HashSet<>(ids)); // nobody else's
-        Map<Boolean, List<Work.Job>> listed = jobs.stream().collect(Collectors.partitioningBy(j -> known.containsKey(j.id)));
+        Map<Boolean, List<Work.Job>> listed;
+        try (Spans.Span reading = Spans.begin("read the answer")) {
+            if (answer == null) answer = List.of(); // no list at all is as good as an empty one
+            for (Job job : answer) if (job.status() != null) known.put(job.queueId, job);
+            known.keySet().retainAll(new HashSet<>(ids)); // nobody else's
+            listed = jobs.stream().collect(Collectors.partitioningBy(j -> known.containsKey(j.id)));
+        }
         metrics.listed(listed.get(true).size(), listed.get(false).size());
         metrics.queued(known.values());
-        if (listed.get(true).isEmpty() && jobs.size() > 1) throw new Rows.Nothing("CERN lists none of these jobs");
+        path.set(Spans.Key.LISTED, listed.get(true).size()).set(Spans.Key.NOT_LISTED, listed.get(false).size());
+        if (listed.get(true).isEmpty() && jobs.size() > 1) throw new Rows.Nothing("none_listed", "CERN lists none of these jobs");
         work.notListed(listed.get(false));
-        if (!listed.get(true).isEmpty()) writer.write(new Writer.Answer(cern.lease(), cern.sent(), Kind.STATUS, listed.get(true), null, null, null, known));
+        path.set(Spans.Key.RESULT, "ok");
+        if (listed.get(true).isEmpty()) return false;
+        writer.write(new Writer.Answer(cern.lease(), cern.sent(), Kind.STATUS, listed.get(true), null, null, null, known, path));
+        return true;
     }
 }
