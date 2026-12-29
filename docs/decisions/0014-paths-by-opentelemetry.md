@@ -36,7 +36,7 @@ A write takes up to 500 answers: a span of its own, `write answers`, with [links
 - Spans wait in a queue that drops when it is full; a thread of the SDK sends them. A receiver that is away, slow or refusing costs spans only.
 - The threads of the SDK and of the HTTP client are in a thread group of their own: the death of one does not end the fetcher, as that of its own threads does.
 - What the SDK itself would log quotes exceptions: its loggers are off, and the program says, once per change, that the receiver does not take the paths.
-- At the end the queue is sent for 0.25 s at most. **In the pod this never happens:** the chart starts Java from a shell that waits for it, so Java gets no SIGTERM and is killed after `terminationGracePeriodSeconds`, as before. The spans of the last seconds are lost there.
+- At the end the queue is sent for 0.25 s at most. The Java machine then ends some 0.3 s later than without paths, as it [waits for threads in native code](https://github.com/openjdk/jdk11u/blob/master/src/hotspot/share/runtime/vmOperations.cpp), the HTTP client's selector here: 0.5 s in all with a receiver that does not answer (0.61 s against 0.11 s on a CI runner). **In the pod none of this happens:** the chart starts Java from a shell that waits for it, so Java gets no SIGTERM and is killed after `terminationGracePeriodSeconds`, as before. The spans of the last seconds are lost there.
 
 ## Which are kept
 
@@ -53,4 +53,14 @@ Until the stack decides behind us, a share is chosen at the start: `OTEL_TRACES_
 
 ## What it costs
 
-To be measured against the stand-in; see the runbook.
+At 190 questions a second against the stand-in, without texts (`tests/test_paths.py`, one run on a CI runner, 29 December 2026):
+
+| | without paths | a share of 0.02 | all |
+|---|---|---|---|
+| processor, ms a question | 2.44 | 2.56 | 2.77 |
+| processors in use | 0.47 | 0.49 | 0.53 |
+| most memory, MB | 309 | 342 | 337 |
+| spans a question | 0 | 0.19 | 8.07 |
+| bytes a question, as sent (OTLP) | 0 | 33 | 1,419 |
+
+So all of them cost a seventh more of the processor the fetcher takes without texts, and some 30 MB. An ordinary question's own path has 6 spans (JDL, status) or 8 (a trace with its text); its writes and the looks add some 2 a question at that rate, and up to 3 where each answer is written alone. At 20 questions a second that is some 3 GB a day as sent, before whoever keeps them packs them.

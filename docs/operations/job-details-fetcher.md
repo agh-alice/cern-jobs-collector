@@ -461,6 +461,9 @@ or starts taking them.
 - **Never at the cost of the collection:** a receiver that is away, refuses, is slow or hangs up costs spans only
   (`tests/test_paths.py`). At the end the queue is sent for a quarter of a second at most; in the pod Java gets no signal to
   end (it is started from a shell), so the spans of the last seconds are lost there.
+- **What it costs** ([measured](../decisions/0014-paths-by-opentelemetry.md#what-it-costs)): all paths cost some 0.3 ms of a
+  processor and 1.4 kB a question, a share of 0.02 almost nothing. At 20 questions a second all of them are some 3 GB a day
+  as sent.
 
 ## 6. When something breaks
 
