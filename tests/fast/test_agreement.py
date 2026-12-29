@@ -117,6 +117,18 @@ def test_the_program_and_the_schema_have_the_same_ceilings():
     assert [fetcher[k]["maximum"] for k in ("maxRequestsPerSecond", "meanRequestsPerSecond", "maxConnections")] == [200, 120, 8]
 
 
+def test_no_line_of_the_fetchers_log_gives_an_exception_as_it_is():
+    """Its message can quote what was being read: a piece of a trace, with names and paths. Log.sort, Landing.said and
+    Fetcher.said leave that out."""
+    for name in ("Fetcher", "Rows", "Writer", "Landing", "Companions", "Texts", "Usage", "Work", "Learn"):
+        source = (REPO / f"src/{name}.java").read_text()
+        for line in re.findall(r"(?:Log\.line|new Nothing)\((?:[^;]|;(?=[^\n]))*?\);", source):
+            if line.startswith(('Log.line("cannot use %s, ending', 'Log.line("ending: %s", e.getMessage')):
+                continue  # our own directory, and a setting: nothing of CERN's is in those
+            assert not re.search(r"getMessage\(\)|\+ e\b|, (?:e|why)\)", line), f"{name}: {line}"
+        assert "printStackTrace" not in source, name
+
+
 def test_the_tests_take_the_programs_that_the_repository_has():
     """Paths in the slow tests: a wrong one would show only after minutes, on GitHub."""
     for file in (REPO / "tests").glob("*.py"):

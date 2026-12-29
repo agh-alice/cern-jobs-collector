@@ -109,12 +109,15 @@ class Stream(threading.Thread):
 def about_the_late(late, requests, complete, last_report, begin) -> dict:
     """Where the time of the jobs went that were not complete in time, so that a run that fails says more than a share."""
     first: dict[tuple[str, int], float] = {}
+    traces: dict[int, list[float]] = collections.defaultdict(list)  # when each was asked for its trace
     asked_before = set()  # about its status, before its last report: seen to run
     wanted = {j.id for j in late}
     for r in requests:
         for job in wanted.intersection(r.jobs):
             if r.at > last_report[job]:
                 first.setdefault((r.kind, job), r.at - last_report[job])
+                if r.kind == "GetTraceLog":
+                    traces[job].append(r.at)
             elif r.kind == "GetPS":
                 asked_before.add(job)
 
@@ -131,6 +134,10 @@ def about_the_late(late, requests, complete, last_report, begin) -> dict:
             middle(first[kind, j.id] for j in late if (kind, j.id) in first) for kind in ("GetPS", "GetTraceLog")
         ]
         + [middle(complete[j.id] - last_report[j.id] for j in late if j.id in complete)],
+        # asked again and again: the answers were of no use, or lost; asked once and long ago: they waited to be written
+        "questions for the trace, by how many jobs": dict(sorted(collections.Counter(len(traces[j.id]) for j in late).items())),
+        "median seconds from the last question for the trace to complete": middle(complete[j.id] - max(traces[j.id]) for j in late if traces[j.id] and j.id in complete),
+        "complete, by the second": dict(sorted(collections.Counter(int(complete[j.id] - begin) // 10 * 10 for j in late if j.id in complete).items())),
     }
 
 

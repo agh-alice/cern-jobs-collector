@@ -163,7 +163,7 @@ final class Rows {
         try {
             jdl = new JDL(text);
         } catch (IOException | RuntimeException e) {
-            throw new Nothing("no JDL: " + e.getMessage());
+            throw new Nothing("no JDL: " + Log.sort(e));
         }
         try {
             String type = (String) jdl.get("LPMJobTypeID");
@@ -189,7 +189,7 @@ final class Rows {
             try {
                 t = new Trace(job);
             } catch (RuntimeException e) {
-                throw new Nothing("unreadable trace: " + e);
+                throw new Nothing("unreadable trace: " + Log.sort(e));
             } finally {
                 synchronized (this) {
                     Files.delete(file);

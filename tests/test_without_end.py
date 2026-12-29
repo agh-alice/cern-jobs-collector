@@ -102,7 +102,8 @@ def test_the_trace_of_a_killed_job_is_taken_as_it_is_at_the_last_try(image, key,
 
     # and that is that: a failed job's status is asked for now and then, its trace not again
     questions = {job: asked(stub, "GetTraceLog", job) for job in (running, saving, late, delisted, says_killed)}
-    assert questions[running] >= 5 and questions[late] in (4, 5)
+    # the late end is told once the third question is there: it can be in the answer to that one already
+    assert questions[running] >= 5 and questions[late] in (3, 4, 5)
     time.sleep(5)  # 25 minutes
     assert {job: asked(stub, "GetTraceLog", job) for job in questions} == questions
     fetcher.kill()
