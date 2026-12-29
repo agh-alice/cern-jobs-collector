@@ -97,6 +97,10 @@ def test_a_write_is_an_error_only_for_what_is_thrown(image, landing, tmp_path, n
     against(landing, tmp_path, image, name, JOB)
 
 
+def test_an_answer_that_is_dropped_before_its_write_has_no_span_of_one(image, landing, tmp_path):
+    against(landing, tmp_path, image, "aDroppedAnswerIsNotWritten", JOB)
+
+
 def test_a_thread_of_the_paths_that_dies_does_not_end_the_program_and_turns_them_off(image):
     collector = receiver.Receiver()
     process = image.java("PathsThreads", env={**os.environ, **on(collector)}, stdout=subprocess.PIPE, text=True)

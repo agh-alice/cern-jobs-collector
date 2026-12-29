@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
+import java.util.stream.Collectors;
 
 /**
  * Cases of the paths that a run of the fetcher does not make for certain. test_paths.py runs each method by its name, in a
@@ -168,5 +169,40 @@ final class PathsCases {
     static void aWriteThatIsNoLongerAllowed(String[] args) throws Exception {
         Recording.Kept[] found = writtenAfterAFailure(args, true);
         check("lease_ended".equals(found[0].error) && "lease_ended".equals(found[1].error), "dropped", (Object[]) found);
+    }
+
+    /**
+     * An answer asked for in another lease ends at once, as dropped, and has no span of a write; the one of this lease is
+     * written. Then a write of which every answer is dropped: it has its own span, which says so.
+     */
+    static void aDroppedAnswerIsNotWritten(String[] args) throws Exception {
+        Recording paths = Recording.start();
+        long job = Long.parseLong(args[3]);
+        Work.Missing jdls = new Work.Missing(Kind.JDL, false, 0), traces = new Work.Missing(Kind.TRACE, false, 0);
+        Work work = new Work(jdls, traces);
+        Brake brake = leased(args);
+        Writer writer = new Writer(landing(args), work, brake, new Metrics(brake));
+        List<Work.Job> forJdl = asked(work, jdls, job), forTrace = asked(work, traces, job);
+        Spans.Span jdl = Spans.begin("question jdl"), trace = Spans.begin("question trace");
+        writer.write(new Writer.Answer(brake.whichLease(), Instant.now(), Kind.JDL, forJdl, new Object[] {job, "a type", "{}"}, null, null, null, jdl));
+        writer.write(new Writer.Answer(brake.whichLease() + 1, Instant.now(), Kind.TRACE, forTrace, null, null, null, null, trace));
+        writing(writer);
+        ended(jdl, trace);
+        Recording.Kept dropped = (Recording.Kept) trace, statement = paths.named("database write").get(0);
+        check("lease_ended".equals(dropped.error) && ((Recording.Kept) jdl).error == null, "the one of the other lease", jdl, trace);
+        check(paths.below(trace).stream().map(span -> span.name).collect(Collectors.toList()).equals(List.of("wait for the writer")), "no write", paths.below(trace));
+        check(dropped.end <= statement.start, "ended at once, not after the others are written", dropped.end - statement.start);
+        check(paths.below(jdl).stream().anyMatch(span -> span.name.equals("write")), "the other is written", paths.below(jdl));
+
+        brake.endLease(); // now every answer that comes is of another lease
+        Spans.Span late = Spans.begin("question jdl");
+        writer.write(new Writer.Answer(1, Instant.now(), Kind.JDL, forJdl, null, null, null, null, late));
+        ended(late);
+        for (long until = System.nanoTime() + 30_000_000_000L; paths.named("write answers").stream().anyMatch(span -> span.end == 0); Thread.sleep(20)) {
+            check(System.nanoTime() < until, "the write does not end");
+        }
+        Recording.Kept whole = paths.named("write answers").get(1);
+        check(whole.said.containsKey(Spans.Key.WRITE_DROPPED) && whole.links.equals(List.of(late)), "a write that says what it dropped", whole.said);
+        check(paths.below(late).stream().noneMatch(span -> span.name.equals("write")), "no write", paths.below(late));
     }
 }

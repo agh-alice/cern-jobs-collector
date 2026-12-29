@@ -95,7 +95,7 @@ final class Writer {
                 long lease = brake.whichLease();
                 List<Answer> dropped = some.stream().filter(a -> a.lease != lease).collect(Collectors.toList());
                 some.removeAll(dropped);
-                Spans.Span write = taken(all);
+                Spans.Span write = taken(all, lease);
                 try (Spans.In in = write.in()) {
                     int refused = 0, before = db.refused();
                     try {
@@ -110,7 +110,7 @@ final class Writer {
                     int jobs = 0;
                     for (Answer a : dropped) {
                         int unwritten = work.dropped(a.jobs);
-                        if (unwritten > 0) a.path.failed("lease_ended");
+                        if (unwritten > 0) a.path.failed("lease_ended"); // one whose write the end of the lease broke off
                         jobs += unwritten;
                     }
                     if (jobs > 0) Log.line("the lease has ended: the answers about %d jobs are not written, they will be asked about again", jobs);
@@ -125,13 +125,20 @@ final class Writer {
         }
     }
 
-    /** The span of a write of these answers, which wait no longer; the path of each has one of its own for it. */
-    private static Spans.Span taken(List<Answer> all) {
+    /**
+     * The span of a write of these answers, which wait no longer. The path of each that is written has one of its own for it;
+     * one that was asked for in another lease is dropped, and its path ends here.
+     */
+    private static Spans.Span taken(List<Answer> all, long lease) {
         Spans.Span write = Spans.linked("write answers", all.stream().map(a -> a.path).collect(Collectors.toList()));
         long now = System.nanoTime();
         for (Answer a : all) {
             a.step.end(now);
-            a.step = a.path.child("write", now);
+            if (a.lease == lease) {
+                a.step = a.path.child("write", now);
+            } else {
+                a.path.failed("lease_ended").end(now);
+            }
         }
         return write.set(Spans.Key.ANSWERS, all.size()).set(Spans.Key.WRITE_JOBS, all.stream().mapToInt(a -> a.jobs.size()).sum())
                 .set(Spans.Key.WRITE_WAITED, (now - all.stream().mapToLong(a -> a.handed).min().orElse(now)) / 1e9);
