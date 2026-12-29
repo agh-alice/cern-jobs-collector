@@ -42,6 +42,7 @@ It can have 43 connections to the database at once (10 as a rule), and changes a
 - **The fetcher's pod has a container `ask`** that does nothing but have `psql` and the login: from it `make status`, `verify` and the others ask the database, with MLClient or without.
 - **`fetcher.usage`, on by default,** keeps the course of each job's CPU, memory and disk in `trace_usage` ([decision 11](decisions/0011-the-course-of-cpu-memory-and-disk.md)). The table is made at the fetcher's start whether it is on or off.
 - **`fetcher.text`, on by default,** keeps the text of each job's trace in `trace_text`, masked and packed ([decision 13](decisions/0013-the-text-of-the-traces.md)). The tables are made at the fetcher's start whether it is on or off, and stay empty until somebody makes a dictionary.
+- **`fetcher.otel`, empty of an endpoint by default,** takes OpenTelemetry's variables for the fetcher's paths ([decision 14](decisions/0014-paths-by-opentelemetry.md)). Without `OTEL_EXPORTER_OTLP_ENDPOINT` (or the one for traces) none of them is given to the pod. No other name fits there.
 - **Without MLClient the fetcher gets `RUNNING_ASK_SECONDS=3600`**, and leaves a job that is seen to run alone for an hour: the new collector tells its end.
 
 ## The images
@@ -50,6 +51,7 @@ It can have 43 connections to the database at once (10 as a rule), and changes a
 |---|---|
 | The new collector's: `eclipse-temurin:11-jre-noble`, digest `f2b938d7…` | Java 11.0.33.1 on Ubuntu 24.04, plus our classes, `conf/policy.all` and seven jars of MLClient's image (`Dockerfile`, target `collector`), pushed as `<tag>-collector`. A node has about a third as much to pull as for the large image, which on 2026-12-25 took one 17 minutes; so long only one collector heard. Java stays 11: the libraries are of 2018 and use the security manager. Pinned by digest ([Docker's advice](https://docs.docker.com/build/building/best-practices/)): a new one is a change here |
 | Base of the large one: `groundnuty/mlclient`, digest `6a254de3…` | the tag `66ff27d`, pushed on 2025-10-29, for linux/amd64 only. It is what the original runs, **not** the `0.1.6` that its old chart names |
+| OpenTelemetry's Java libraries 1.69.1 | in `/app/otel` of the large image, on the fetcher's class path: 14 jars from Maven Central, each with its checksum in the `Dockerfile`. They are loaded only where paths are on ([decision 14](decisions/0014-paths-by-opentelemetry.md)) |
 | `kubectl` v1.37.4 | one minor release apart from the cluster is supported. It has no shell |
 | `x509-certificate-exporter` v4.2.7 | the digest was read in two ways that agree, from the registry and from quay.io's list of tags. The project signs its images with cosign; that was not checked |
 | `postgresql` 16.16 | the chart's default, only for its `psql`. Best the image your database runs from, so that `psql` and the server cannot drift apart: `psql.image`. Ours is on 19 since 2026-12-25 and has set it so |

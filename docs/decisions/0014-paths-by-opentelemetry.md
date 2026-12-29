@@ -19,7 +19,7 @@
 | `wait for the brake` | for the turn and for the limit |
 | `GetJDL`, `GetPS`, `GetTraceLog` | from the last byte sent to the answer read: bytes, error |
 | `read the answer` | the row, and the course of a trace |
-| `wait for a text thread`, `make the text` | the text of a trace, as one span |
+| `wait for a text thread`, `mask and pack the text` | the text of a trace, as one span |
 | `wait for the writer`, `write` | until the writer takes the answer, and until its rows are written |
 
 A write takes up to 500 answers: a span of its own, `write answers`, with [links](https://opentelemetry.io/docs/specs/otel/overview/#links-between-spans) to those of the questions that are recorded, and one `database write` for each statement. A look at the database is a span with the number of jobs found.
@@ -36,7 +36,7 @@ A write takes up to 500 answers: a span of its own, `write answers`, with [links
 - Spans wait in a queue that drops when it is full; a thread of the SDK sends them. A receiver that is away, slow or refusing costs spans only.
 - The threads of the SDK and of the HTTP client are in a thread group of their own: the death of one does not end the fetcher, as that of its own threads does.
 - What the SDK itself would log quotes exceptions: its loggers are off, and the program says, once per change, that the receiver does not take the paths.
-- At the end the queue is sent for 0.5 s at most. **In the pod this never happens:** the chart starts Java from a shell that waits for it, so Java gets no SIGTERM and is killed after `terminationGracePeriodSeconds`, as before. The spans of the last seconds are lost there.
+- At the end the queue is sent for 0.25 s at most. **In the pod this never happens:** the chart starts Java from a shell that waits for it, so Java gets no SIGTERM and is killed after `terminationGracePeriodSeconds`, as before. The spans of the last seconds are lost there.
 
 ## Which are kept
 
