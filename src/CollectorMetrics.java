@@ -145,21 +145,19 @@ final class CollectorMetrics {
      */
     void wrote(double seconds, List<Changes.Change> batch, long[] added, int there) {
         // A row says only its time. Changes of one millisecond came together, so the first of them stands for them all.
-        Map<Long, Long> heardAt = new HashMap<>();
-        for (Changes.Change c : batch) heardAt.putIfAbsent(c.time, c.arrived);
+        Map<Long, Changes.Change> ofTime = new HashMap<>();
+        for (Changes.Change c : batch) ofTime.putIfAbsent(c.time, c);
         synchronized (this) { // not for the map: the library's threads count here, too
             write.observe(seconds);
             lastWrite = System.currentTimeMillis();
             long now = System.nanoTime();
             for (long time : added) {
                 // Never below 0, also with a clock behind MonALISA's: the sum of a histogram must not fall.
-                double whole = Math.max(0, lastWrite - time) / 1000.0;
-                late.observe(whole);
-                Long heard = heardAt.get(time);
+                late.observe(Math.max(0, lastWrite - time) / 1000.0);
+                Changes.Change heard = ofTime.get(time);
                 if (heard == null) continue;
-                double since = (now - heard) / 1e9;
-                untilRow.observe(since);
-                untilHeard.observe(Math.max(0, whole - since));
+                untilHeard.observe(heard.untilHeard / 1000.0);
+                untilRow.observe((now - heard.arrived) / 1e9);
             }
             written += added.length;
             repeated += there;
