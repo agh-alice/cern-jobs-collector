@@ -356,7 +356,7 @@ def rates(image, key, server, tmp_path, name, jobs, otel, seconds=8, limit=100) 
 def test_a_receiver_that_will_not_take_them_costs_no_question_no_row_and_no_time_at_the_end(image, key, server, tmp_path):
     jobs = jobs_of(3000)
     without, ended = rates(image, key, server, tmp_path, "without", jobs, None)
-    for mode in ("away", "refuse", "slow", "hangup"):
+    for mode in ("away", "refuse", "slow", "hangup", "stall", "flood"):
         collector = None if mode == "away" else receiver.Receiver(mode)
         to = f"http://127.0.0.1:{rig.free_port()}" if collector is None else collector.endpoint
         asked, took = rates(image, key, server, tmp_path, mode, jobs, on(to))
@@ -389,6 +389,41 @@ def test_a_receiver_that_takes_them_again_is_said_and_counted(image, key, landin
 
     rig.wait_for(counted, 30)
     fetcher.kill()
+
+
+def test_an_answer_that_never_ends_holds_one_export_at_a_time(image, key, landing, tmp_path):
+    """The Java client's time limit ends with the head of an answer: what stalls after it would never end. One export at a time,
+    given up after a minute, here 6 s; and when the receiver starts again, the paths arrive again."""
+    jobs = jobs_of(600)
+    record(landing, *[j.id for j in jobs], ago="7 min")
+    stub = rig.Stub(image, key, jobs, tmp_path)
+    collector = receiver.Receiver("stall")
+    otel = on(collector, OTEL_BSP_EXPORT_TIMEOUT="500", OTEL_EXPORTER_OTLP_TIMEOUT="500")
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 50, 4, 10, otel=otel)
+    rig.wait_for(lambda: collector.stalled, 30, every=0.05)
+    time.sleep(4)
+    assert collector.most_stalled == 1, "one at a time, however long it takes"
+    assert len(list(Path(f"/proc/{fetcher.process.pid}/fd").iterdir())) < 100
+    rig.wait_for(lambda: collector.most_stalled == 2, 20)  # the first is given up
+    collector.mode = "take"
+    collector.release()
+    rig.wait_for(lambda: "takes the paths again" in fetcher.log.read_text() and collector.bodies, 30)
+    assert fetcher.log.read_text().count("does not take the paths") == 1
+    rig.wait_for(lambda: complete(landing) == len(jobs), 60)
+    fetcher.kill()
+
+
+def test_an_answer_of_100_mb_is_cut_off_and_costs_no_row(image, key, landing, tmp_path):
+    jobs = jobs_of(200)
+    record(landing, *[j.id for j in jobs], ago="7 min")
+    stub = rig.Stub(image, key, jobs, tmp_path)
+    collector = receiver.Receiver("flood")
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 50, 4, 30, otel=on(collector))
+    rig.wait_for(lambda: complete(landing) == len(jobs) and len(collector.flooded) >= 3, 60)
+    memory = fetcher.most_memory_mb()
+    fetcher.kill()
+    assert max(collector.flooded) < receiver.FLOOD / 4, "the exporter reads 4 MiB of an answer and hangs up"
+    assert memory < 700, memory
 
 
 def cost(image, key, server, tmp_path, name, jobs, otel, seconds=20) -> dict:

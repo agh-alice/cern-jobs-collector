@@ -448,8 +448,9 @@ fetcher:
     # by default a share of 0.02 is chosen at the start; where the receiver chooses which to keep, parentbased_always_on
 ```
 
-Every variable of OpenTelemetry may go there; the fetcher says once that paths are on, and then only when the receiver stops
-or starts taking them.
+Every variable of OpenTelemetry may go there; the fetcher says once that paths are on, then when the receiver stops or starts
+taking them, and once if it has to turn them off (`paths are off`: a full memory, a dead thread or a fault in the libraries;
+only a restart turns them on again, and nothing else is affected).
 
 - **Find one job:** its number is `alice.job.id`, or in `alice.job.ids` for a question about several; `status = error` finds
   what failed or was found to be late, with its sort in `error.type` (`given_up`, `late`, `lease_ended`, `refused`,

@@ -149,11 +149,32 @@ final class OtelSpans extends Spans.Recorder {
         }
     }
 
-    /** What the receiver takes, counted, and said when it changes. */
+    /**
+     * What the receiver takes, counted, and said when it changes; and one export at a time. The Java client's time limit ends
+     * with the head of an answer, so that an answer that stalls after it would never end, and every export after it would hold
+     * a connection more. While one is under way the next is dropped. After a minute it is given up, so that a receiver that
+     * starts again gets the paths again; no more than so many are ever left hanging.
+     */
     private static final class Sent implements SpanExporter {
+        private static final double GIVEN_UP_AFTER = 60; // seconds
+        private static final int MOST_UNENDED = 8;
+
+        private static final class Export {
+            final int spans;
+            final long began = System.nanoTime();
+            boolean givenUp; // counted as lost already
+
+            Export(int spans) {
+                this.spans = spans;
+            }
+        }
+
         private final SpanExporter exporter;
         private final Counts counts;
-        private boolean taking = true; // guarded by this
+        // guarded by this:
+        private boolean taking = true;
+        private Export waited; // the one under way; null: none
+        private int unended; // those that have not ended, the given up among them
 
         Sent(SpanExporter exporter, Counts counts) {
             this.exporter = exporter;
@@ -162,19 +183,37 @@ final class OtelSpans extends Spans.Recorder {
 
         @Override
         public CompletableResultCode export(Collection<SpanData> spans) {
-            int n = spans.size();
+            Export mine = new Export(spans.size());
+            synchronized (this) {
+                if (waited != null) {
+                    if (System.nanoTime() - waited.began < Time.nanos(GIVEN_UP_AFTER) || unended >= MOST_UNENDED) {
+                        count(mine.spans, false, null);
+                        return CompletableResultCode.ofFailure();
+                    }
+                    waited.givenUp = true;
+                    count(waited.spans, false, null);
+                }
+                waited = mine;
+                unended++;
+            }
             CompletableResultCode result = exporter.export(spans);
-            result.whenComplete(() -> done(n, result));
+            result.whenComplete(() -> ended(mine, result));
             return result;
         }
 
-        private synchronized void done(int n, CompletableResultCode result) {
-            (result.isSuccess() ? counts.sent : counts.failed).addAndGet(n);
-            if (result.isSuccess() == taking) return;
-            taking = result.isSuccess();
-            Throwable why = result.getFailureThrowable();
-            if (taking) Log.line("paths: the receiver takes the paths again");
-            else Log.line("paths: the receiver does not take the paths, spans are lost meanwhile: %s", why == null ? "no reason given" : Log.sort(why));
+        private synchronized void ended(Export export, CompletableResultCode result) {
+            unended--;
+            if (waited == export) waited = null;
+            if (!export.givenUp) count(export.spans, result.isSuccess(), result.getFailureThrowable());
+        }
+
+        /** With the lock held. */
+        private void count(int spans, boolean taken, Throwable why) {
+            (taken ? counts.sent : counts.failed).addAndGet(spans);
+            if (taken == taking) return;
+            taking = taken;
+            if (taken) Log.line("paths: the receiver takes the paths again");
+            else Log.line("paths: the receiver does not take the paths, spans are lost meanwhile: %s", why == null ? "no end of its answer" : Log.sort(why));
         }
 
         @Override

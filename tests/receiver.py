@@ -5,6 +5,7 @@ It keeps what comes as bytes and reads it only when asked, so that it takes litt
 from __future__ import annotations
 
 import collections
+import contextlib
 import dataclasses
 import http.server
 import threading
@@ -16,6 +17,8 @@ from opentelemetry.proto.trace.v1 import trace_pb2
 ERROR = trace_pb2.Status.STATUS_CODE_ERROR
 #: how long a slow receiver waits before it answers
 SLOW = 30
+#: the body of one that floods
+FLOOD = 100 * 1024 * 1024
 
 
 @dataclasses.dataclass
@@ -63,12 +66,17 @@ def attributes(pairs) -> dict:
 
 class Receiver:
     """mode: "take" answers as a receiver does; "refuse" says 503, which the exporter tries again; "slow" answers after SLOW
-    seconds; "hangup" closes the connection without an answer. Only one that takes them keeps what came."""
+    seconds; "hangup" closes the connection without an answer; "stall" sends the head of an answer and then nothing, until
+    release(); "flood" answers with FLOOD bytes. Only one that takes them keeps what came."""
 
     def __init__(self, mode: str = "take"):
         self.mode = mode
         self.bodies: list[bytes] = []
         self.asked = 0
+        self.stalled = 0  # connections that wait for the rest of an answer now
+        self.most_stalled = 0
+        self.flooded: list[int] = []  # how much of each flood could be written
+        self.released = threading.Event()
         receiver = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -82,6 +90,12 @@ class Receiver:
                     return
                 if receiver.mode == "slow":
                     time.sleep(SLOW)
+                if receiver.mode == "stall":
+                    self.stall()
+                    return
+                if receiver.mode == "flood":
+                    self.flood()
+                    return
                 status = 503 if receiver.mode == "refuse" else 200
                 if receiver.mode == "take" and self.path == "/v1/traces":
                     receiver.bodies.append(body)
@@ -89,6 +103,30 @@ class Receiver:
                 self.send_header("Content-Type", "application/x-protobuf")
                 self.send_header("Content-Length", "0")  # an empty ExportTraceServiceResponse
                 self.end_headers()
+
+            def head(self, length: int) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-protobuf")
+                self.send_header("Content-Length", str(length))
+                self.end_headers()
+
+            def stall(self) -> None:
+                self.head(1000)
+                receiver.stalled += 1
+                receiver.most_stalled = max(receiver.most_stalled, receiver.stalled)
+                receiver.released.wait(120)
+                receiver.stalled -= 1
+                self.close_connection = True
+
+            def flood(self) -> None:
+                self.head(FLOOD)
+                written = 0
+                with contextlib.suppress(OSError):  # the other side hangs up
+                    while written < FLOOD:
+                        self.wfile.write(b"x" * 65536)
+                        written += 65536
+                receiver.flooded.append(written)
+                self.close_connection = True
 
             def log_message(self, *args):
                 pass
@@ -98,7 +136,12 @@ class Receiver:
         self.endpoint = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def release(self) -> None:
+        """As a receiver that starts again: what hangs is closed."""
+        self.released.set()
+
     def stop(self) -> None:
+        self.release()
         self.server.shutdown()
         self.server.server_close()
 
