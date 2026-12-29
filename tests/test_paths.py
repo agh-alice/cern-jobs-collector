@@ -81,6 +81,17 @@ def test_a_memory_that_is_full_in_the_paths_turns_them_off_and_nothing_else(imag
     assert said.count("paths are off") == 1, said
 
 
+def against(landing, tmp_path, image, name, job: int, options=()) -> str:
+    """A case that writes into the test's database, about one job that lacks everything."""
+    record(landing, job, ago="7 min")
+    return cases(image, name, landing.server.port, landing.name, tmp_path, job, options=options)
+
+
+def test_of_two_answers_about_one_job_in_one_write_each_has_its_own_path(image, landing, tmp_path):
+    landing.execute(f"ALTER TABLE mon_jdls ADD CONSTRAINT no CHECK (job_id <> {JOB})")
+    against(landing, tmp_path, image, "twoAnswersAboutOneJobInOneWrite", JOB)
+
+
 def test_a_thread_of_the_paths_that_dies_does_not_end_the_program_and_turns_them_off(image):
     collector = receiver.Receiver()
     process = image.java("PathsThreads", env={**os.environ, **on(collector)}, stdout=subprocess.PIPE, text=True)

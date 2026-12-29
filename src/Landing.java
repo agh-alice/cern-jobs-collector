@@ -46,8 +46,7 @@ final class Landing implements Closeable {
     private boolean only;
     private BooleanSupplier allowed = () -> false;
     private final Companions companions = new Companions(); // trace_usage and trace_text, beside trace
-    private Function<Long, Spans.Span> paths = job -> Spans.Span.NONE; // of the jobs whose details are being written
-    private int refused; // jobs whose row the database has refused since aboutJobs
+    private int refused; // jobs whose row the database has refused, ever
 
     /** @param patience seconds after which a silent database counts as away */
     Landing(String url, Properties login, double patience) {
@@ -136,12 +135,7 @@ final class Landing implements Closeable {
         this.allowed = allowed;
     }
 
-    /** The paths of the jobs that are written next: what the database says of one of them goes to its path, and to its log line. */
-    void aboutJobs(Function<Long, Spans.Span> of) {
-        paths = of;
-        refused = 0;
-    }
-
+    /** How many rows the database has refused: what a write adds to it is that write's. */
     int refused() {
         return refused;
     }
@@ -258,24 +252,27 @@ final class Landing implements Closeable {
      * @param texts of traces: by job; a row of trace without one here gets no text
      * @param kept for traces that are read again, or null: told of a job whose new row the database refuses. Its old row stays,
      *             and nothing is noted for it
+     * @param paths of each job, the path of the question whose answer is written: what the database says of the job goes to it
      * @return the rows written into mon_jdls or trace
      */
-    int writeDetails(Kind kind, Map<Long, Object[]> unordered, Map<Long, Instant> sent, Map<Long, Usage> courses, Map<Long, TraceText> texts, LongConsumer kept)
-            throws SQLException, InterruptedException, Dropped {
+    int writeDetails(Kind kind, Map<Long, Object[]> unordered, Map<Long, Instant> sent, Map<Long, Usage> courses, Map<Long, TraceText> texts, LongConsumer kept,
+            Function<Long, Spans.Span> paths) throws SQLException, InterruptedException, Dropped {
         Map<Long, Object[]> rows = new TreeMap<>(unordered); // see writeStatuses
         boolean traces = kind == Kind.TRACE;
-        Beside beside = new Beside(traces && companions.coursesKept() ? courses : null, traces && companions.textsKept() && !texts.isEmpty() ? texts : null);
+        Beside beside = new Beside(traces && companions.coursesKept() ? courses : null, traces && companions.textsKept() && !texts.isEmpty() ? texts : null, paths);
         return details(kind, rows, sent, beside, kept);
     }
 
-    /** What a batch of traces has for the tables beside trace, by job; null where there is nothing for one. */
+    /** What a batch has beside its rows, by job: for the tables beside trace, null where there is nothing for one, and the paths. */
     private static final class Beside {
         final Map<Long, Usage> courses;
         final Map<Long, TraceText> texts;
+        final Function<Long, Spans.Span> paths;
 
-        Beside(Map<Long, Usage> courses, Map<Long, TraceText> texts) {
+        Beside(Map<Long, Usage> courses, Map<Long, TraceText> texts, Function<Long, Spans.Span> paths) {
             this.courses = courses;
             this.texts = texts;
+            this.paths = paths;
         }
     }
 
@@ -343,9 +340,9 @@ final class Landing implements Closeable {
             if (row.getValue() == null) continue;
             long job = row.getKey();
             if (beside.courses != null && with.course != Companions.Part.ALL && beside.courses.getOrDefault(job, Usage.NONE).lines > 0) {
-                paths.apply(job).failed("course_refused");
+                beside.paths.apply(job).failed("course_refused");
             }
-            if (beside.texts != null && with.text != Companions.Part.ALL && beside.texts.containsKey(job)) paths.apply(job).failed("text_not_kept");
+            if (beside.texts != null && with.text != Companions.Part.ALL && beside.texts.containsKey(job)) beside.paths.apply(job).failed("text_not_kept");
         }
     }
 
@@ -361,7 +358,7 @@ final class Landing implements Closeable {
         for (Companions.With with : Companions.less(first, lines, text)) {
             try {
                 int written = traces(row, sent, beside, with);
-                String ids = paths.apply(job).ids();
+                String ids = beside.paths.apply(job).ids();
                 if (with.course == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its course, written with empty lists: %s%s", job, said(why), ids);
                 if (with.text == Companions.Part.EMPTY) Log.line("trace of %d: the database refuses its text, written as not kept: %s%s", job, said(why), ids);
                 companions.took(first, with, why);
@@ -370,7 +367,7 @@ final class Landing implements Closeable {
                 why = e;
             }
         }
-        return refused(kind, job, sent, kept, why); // the row of trace itself
+        return refused(kind, job, sent, kept, beside.paths, why); // the row of trace itself
     }
 
     /** A statement that cannot be done, whatever is in the rows, and that names a table beside trace. */
@@ -411,7 +408,7 @@ final class Landing implements Closeable {
     }
 
     /** For one row that the database refuses for what is in it. */
-    private int refused(Kind kind, long job, Map<Long, Instant> sent, LongConsumer kept, SQLException why)
+    private int refused(Kind kind, long job, Map<Long, Instant> sent, LongConsumer kept, Function<Long, Spans.Span> paths, SQLException why)
             throws SQLException, InterruptedException, Dropped {
         refused++;
         Spans.Span path = paths.apply(job).failed("refused", why);
@@ -421,7 +418,7 @@ final class Landing implements Closeable {
             return 0;
         }
         Log.line("%s of %d: noted as done without a row, as the collector does with one it cannot write%s", kind.label, job, path.ids());
-        return details(kind, Collections.singletonMap(job, null), sent, new Beside(null, null), null);
+        return details(kind, Collections.singletonMap(job, null), sent, new Beside(null, null, paths), null);
     }
 
     /** Bad or too much data, or a constraint. */

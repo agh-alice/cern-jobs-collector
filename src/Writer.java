@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -98,8 +97,7 @@ final class Writer {
                 some.removeAll(dropped);
                 Spans.Span write = taken(all);
                 try (Spans.In in = write.in()) {
-                    int refused = 0;
-                    db.aboutJobs(paths(some));
+                    int refused = 0, before = db.refused();
                     try {
                         db.writeWhile(() -> lease != 0 && brake.whichLease() == lease);
                         details(Kind.JDL, false, some);
@@ -116,7 +114,7 @@ final class Writer {
                         jobs += unwritten;
                     }
                     if (jobs > 0) Log.line("the lease has ended: the answers about %d jobs are not written, they will be asked about again", jobs);
-                    write.set(Spans.Key.WRITE_DROPPED, jobs).set(Spans.Key.WRITE_REFUSED, refused + db.refused());
+                    write.set(Spans.Key.WRITE_DROPPED, jobs).set(Spans.Key.WRITE_REFUSED, refused + db.refused() - before);
                 } finally {
                     all.forEach(Answer::done);
                     write.end();
@@ -139,13 +137,6 @@ final class Writer {
                 .set(Spans.Key.WRITE_WAITED, (now - all.stream().mapToLong(a -> a.handed).min().orElse(now)) / 1e9);
     }
 
-    /** The paths of the jobs whose details are about to be written, for what the database says of one of them. */
-    private static Function<Long, Spans.Span> paths(List<Answer> some) {
-        Map<Long, Spans.Span> paths = new HashMap<>();
-        for (Answer a : some) if (a.kind != Kind.STATUS) paths.put(a.jobs.get(0).id, a.path);
-        return job -> paths.getOrDefault(job, Spans.Span.NONE);
-    }
-
     /** Of two answers about one job, which can overtake each other, the one to the question that was sent later. */
     static Map<Long, Answer> latest(List<Answer> answers) {
         Map<Long, Answer> latest = new LinkedHashMap<>();
@@ -161,14 +152,15 @@ final class Writer {
         Map<Long, Instant> sent = new HashMap<>();
         Map<Long, Usage> courses = new HashMap<>();
         Map<Long, TraceText> texts = new HashMap<>();
-        latest(these).forEach((job, a) -> {
+        Map<Long, Answer> latest = latest(these);
+        latest.forEach((job, a) -> {
             rows.put(job, a.row);
             sent.put(job, a.sent);
             if (a.course != null) courses.put(job, a.course);
             if (a.text != null) texts.put(job, a.text);
         });
         Set<Long> refused = new HashSet<>(); // of those read again: they keep their old row, and are not asked about any more
-        int written = db.writeDetails(kind, rows, sent, courses, texts, reread ? refused::add : null);
+        int written = db.writeDetails(kind, rows, sent, courses, texts, reread ? refused::add : null, job -> latest.get(job).path);
         if (reread) metrics.readAgain(written, rows.size() - written - refused.size(), refused.size());
         if (kind == Kind.TRACE) metrics.withoutAnEnd(rows.entrySet().stream()
                 .filter(row -> row.getValue() != null && !refused.contains(row.getKey()) && Rows.withoutAnEnd(row.getValue())).count());
