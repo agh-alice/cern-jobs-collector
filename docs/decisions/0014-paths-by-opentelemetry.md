@@ -85,7 +85,7 @@ It writes some ten batches a minute a pod, and what is worth seeing is where the
 | `changes lost`, `changes dropped` | unnamed and not in the table; no room in memory | `unresolved`, `dropped` |
 | `changes refused`, `counts refused` | by reason | as the alerts have them |
 
-**Only the writing thread makes spans.** What happens on the watching thread and on MonALISA's threads is only counted there, as before; the writer tells what is new of those counts, at most every 10 s, one span for each sort. So nothing is added where MonALISA delivers, nothing grows with what happens, and nothing is done for a single change. Where the database is away the writer tells them between its tries.
+**Only the writing thread makes spans.** What happens on the watching thread and on MonALISA's threads is only counted there; the writer tells what is new of those counts, at most every 10 s, one span for each sort. So nothing is added where MonALISA delivers, nothing grows with what happens, and nothing is done for a single change. The price: such a span has no length and can be 10 s late, more while a statement hangs, and what happens in the last seconds before the end is not told. Where the database is away the writer tells them between its tries.
 
 **Never at the cost of the collection**, as above, and:
 
