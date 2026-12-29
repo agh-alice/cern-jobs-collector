@@ -1,6 +1,6 @@
 # 14. The way of a question is told as a path, by OpenTelemetry's SDK
 
-2026-12-29, accepted. The fetcher first; the collector later.
+2026-12-29, accepted. The fetcher first, then the collector (below).
 
 **Situation.** Why a job was late, or why some hundred were given up, takes queries by hand: the metrics count and the log has single lines. A trace of OpenTelemetry says for one question where its time went and why it failed. A job's `trace` is CERN's text about it, so a trace of OpenTelemetry is called a **path** here.
 
@@ -64,3 +64,36 @@ At 190 questions a second against the stand-in, without texts (`tests/test_paths
 | bytes a question, as sent (OTLP) | 0 | 33, 23 | 1,419, 1,419 |
 
 **What they cost the processor cannot be told from this:** two runs without paths differ by 0.7 ms a question, more than a run with all of them differs from its own without (+0.33 and -0.16 ms). Spans and bytes came out the same, and memory 28 and 43 MB higher with all of them. An ordinary question's own path has 6 spans (JDL, status) or 8 (a trace with its text); its writes and the looks add some 2 a question at that rate, and up to 3 where each answer is written alone. At 20 questions a second that is some 2.5 GB a day as sent, without texts, before whoever keeps them packs them.
+
+## The collector
+
+It writes some ten batches a minute a pod, and what is worth seeing is where the time of a change goes and what happens when something breaks. The first is answered by two histograms, which outlive the paths: `jobs_collector_change_to_heard_seconds`, from the change at CERN until the collector heard it, and `jobs_collector_heard_to_row_seconds`, from then until its row was committed, both of the rows that `change_to_row_seconds` counts.
+
+**A span for each batch, of the work only**, a path of its own: `write TaskQueue_Jobs_ALICE`, kind `CONSUMER`, with `database write` below it for each statement. Its name and its attributes are those of OpenTelemetry's [process span of a batch](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/) ([attributes](https://opentelemetry.io/docs/specs/semconv/registry/attributes/messaging/), still in development there): `messaging.system.name` `monalisa`, `messaging.operation.name` `write`, `messaging.operation.type` `process`, `messaging.destination.name`, `messaging.batch.message_count`. The convention links each message to the context that made it; CERN's service sends none, so there are no links. How long its changes had waited, the oldest and the newest, since CERN and since they were heard, is said in attributes: a wait that is meant is not slow, and a length is what tail sampling takes for slow.
+
+| Span | When | Status ERROR |
+|---|---|---|
+| `write TaskQueue_Jobs_ALICE` | a batch: rows new, there already, refused, and what became of `job_info` | `refused` by the database, `job_info_failed` |
+| `write failed` | a turn that the database has failed outside a batch; inside one the batch's span says it | the class of the exception |
+| `write again` | after a break: how many changes, how many rows had been missing | |
+| `write owed job_info` | after `job_info` could not be written | |
+| `write counts` | CERN's counts of jobs, when there are some | `refused`, or the class of the exception |
+| `drop old partitions` | when some were | |
+| `ask for another proxy` | a silence: how long, and whether the table had newer changes | `silence` |
+| `join the past` | the halves of a past put together: joined, and not to be told apart | |
+| `gap` | what the past did not reach back over | `gap` |
+| `changes lost`, `changes dropped` | unnamed and not in the table; no room in memory | `unresolved`, `dropped` |
+| `changes refused`, `counts refused` | by reason | as the alerts have them |
+
+**Only the writing thread makes spans.** What happens on the watching thread and on MonALISA's threads is only counted there, as before; the writer tells what is new of those counts, at most every 10 s, one span for each sort. So nothing is added where MonALISA delivers, nothing grows with what happens, and nothing is done for a single change. Where the database is away the writer tells them between its tries.
+
+**Never at the cost of the collection**, as above, and:
+
+- Its own `otel` block in the chart, off by default; the slim image has the libraries in `/app/otel`. It records all its paths (`parentbased_always_on`), as they are few.
+- **The end.** The shutdown hooks of Java run side by side: one that sent the paths at SIGTERM would shut them down while the collector still writes. So the collector registers none for them, and sends what waits after it has written what it holds, 0.25 s at most, before it halts. It gets the SIGTERM itself (`exec` in the chart).
+- **The logging.** MonALISA's library reads its settings into Java's logging at its first use and again whenever the file changes, and [that forgets every level set in the program](https://docs.oracle.com/en/java/javase/11/docs/api/java.logging/java/util/logging/LogManager.html#reset()). So `io.opentelemetry.level = OFF` is in the settings file that the collector writes, too; without it the SDK logs what an export failed with (tried with the library's own class, `tests/java/CollectorLogging.java`). The library installs no security manager that would hold the HTTP client back, and its `policy.all` grants everything.
+- **`-XX:+ExitOnOutOfMemoryError`** ends the collector at any full memory, in the paths too, whatever they catch. What they keep is small and bounded: a queue of 8,192 spans that drops.
+- The collector's messages about the database say what the server says without the details, which quote the row it refuses (`Log.said`), and everything else by its sort.
+
+Considered: a span for each change (44 a second a pod, and nothing to see in them that the histograms do not say); spans where MonALISA delivers (on threads that must not block); sending the paths by a hook of their own, as the fetcher does (the last batches' spans would be lost each time).
+

@@ -344,13 +344,29 @@ def test_collector_paths_job_info_that_cannot_be_written_is_an_error_of_the_batc
     nothing_of_them(to, "does not exist")
 
 
-def test_collector_paths_stay_quiet_when_the_library_reads_its_settings_again(image, tmp_path):
+@pytest.mark.parametrize("receiving", [True, False], ids=["taken", "not taken"])
+def test_collector_paths_go_out_and_stay_quiet_after_what_the_library_does(image, tmp_path, receiving):
     """MonALISA's library reads its settings file into the logging, at first use and whenever the file changes, which forgets
-    every level set before. What OpenTelemetry would log then quotes its exceptions."""
-    env = {**os.environ, **on(f"http://127.0.0.1:{rig.free_port()}"), "STATE_DIR": str(tmp_path)}
-    env |= {"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": "1", "POSTGRES_DB": "x", "POSTGRES_USER": "x", "POSTGRES_PASSWORD": "x"}
-    process = image.java("CollectorLogging", env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    said, _ = process.communicate(timeout=60)
+    every level set before; what OpenTelemetry would log then quotes its exceptions. And it installs a security manager."""
+    to = receiver.Receiver()
+    endpoint = to.endpoint if receiving else f"http://127.0.0.1:{rig.free_port()}"
+    env = {
+        **os.environ,
+        **on(endpoint),
+        "STATE_DIR": str(tmp_path),
+        "POSTGRES_HOST": "127.0.0.1",
+        "POSTGRES_PORT": "1",
+        "POSTGRES_DB": "x",
+        "POSTGRES_USER": "x",
+        "POSTGRES_PASSWORD": "x",
+    }
+    options = ["-Djava.security.policy=conf/policy.all"]
+    process = image.java("CollectorLogging", options=options, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    said, _ = process.communicate(timeout=90)
     assert process.returncode == 0, said
-    assert "paths are on" in said and "the receiver does not take the paths" in said and "the settings were read again" in said, said
+    assert "paths are on" in said and "the settings were read again" in said, said
+    if receiving:
+        assert "sent 1, failed 0" in said and [s.name for s in to.spans()] == ["made up"], said
+    else:
+        assert "sent 0, failed 1" in said and "the receiver does not take the paths" in said, said
     assert not re.search(r"Failed to export|SEVERE|WARNING", said), said  # what its own logging would say
