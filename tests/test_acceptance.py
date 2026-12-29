@@ -136,9 +136,7 @@ def about_the_late(late, requests, complete, last_report, begin) -> dict:
         + [middle(complete[j.id] - last_report[j.id] for j in late if j.id in complete)],
         # asked again and again: the answers were of no use, or lost; asked once and long ago: they waited to be written
         "questions for the trace, by how many jobs": dict(sorted(collections.Counter(len(traces[j.id]) for j in late).items())),
-        "median seconds from the last question for the trace to complete": middle(
-            complete[j.id] - max(traces[j.id]) for j in late if traces[j.id] and j.id in complete
-        ),
+        "median seconds from the last question for the trace to complete": middle(complete[j.id] - max(traces[j.id]) for j in late if traces[j.id] and j.id in complete),
         "complete, by the second": dict(sorted(collections.Counter(int(complete[j.id] - begin) // 10 * 10 for j in late if j.id in complete).items())),
     }
 
