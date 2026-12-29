@@ -231,6 +231,7 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     one.kill()
     at(122, "the database fails over to a replica that lacks the last moments")
     server.copy_to_replica()
+    time.sleep(4)  # A TRIAL, never to be merged: four seconds of writes are lost for certain
     server.fail_over()
     landing.close()
     at(140, "CERN takes no connections and drops those it has")
