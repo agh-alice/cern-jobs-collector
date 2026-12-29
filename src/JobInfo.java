@@ -224,6 +224,7 @@ final class JobInfo {
 
     private void took(long rows) {
         metrics.jobInfoWrote(rows);
+        failure = null; // what no span has said by now is past
         if (!failing) return;
         failing = false;
         said = "";

@@ -17,7 +17,7 @@ import rig
 from collector_rig import Change
 from test_collector_days import old_and_young
 from test_collector_job_info import ON as WITH_JOB_INFO
-from test_collector_job_info import RAN, gone, jobs, life
+from test_collector_job_info import RAN, gone, jobs, life, wait_jobs
 from test_paths import ALWAYS, KEYS, loaded, on, threads
 
 BATCH = "write TaskQueue_Jobs_ALICE"
@@ -370,3 +370,73 @@ def test_collector_paths_go_out_and_stay_quiet_after_what_the_library_does(image
     else:
         assert "sent 0, failed 1" in said and "the receiver does not take the paths" in said, said
     assert not re.search(r"Failed to export|SEVERE|WARNING", said), said  # what its own logging would say
+
+
+def run_now(node: str, job: int) -> Change:
+    return Change(job, 10, collector_rig.now_ms(), node)
+
+
+@contextlib.contextmanager
+def refusing_job_info(db, job: int, code: str = "P0001"):
+    """job_info cannot be written for this job, with a code of its own."""
+    db.execute(f"CREATE FUNCTION no_info() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'no' USING ERRCODE = '{code}'; END $$")
+    db.execute(f"CREATE TRIGGER no_info BEFORE INSERT ON job_info FOR EACH ROW WHEN (NEW.job_id = {job}) EXECUTE FUNCTION no_info()")
+    try:
+        yield
+    finally:
+        db.execute("DROP TRIGGER no_info ON job_info; DROP FUNCTION no_info()")
+
+
+def in_one_batch(collector, db, changes) -> None:
+    """Told so that the writer takes them all at once: after one of a job that has not run, while it writes that one."""
+    with held(db):
+        collector.tell([Change(1_000_000, 5, collector_rig.now_ms(), "NO_SITE")])
+        rig.wait_for(lambda: db.rows(LOCKED)[0][0] == 1, 15, 0.05)
+        before = collector.total("changes_total")
+        collector.tell(changes)
+        rig.wait_for(lambda: collector.total("changes_total") == before + len(changes), 10, 0.05)
+
+
+def test_collector_paths_a_failure_of_job_info_while_writing_again_is_told_there(image, switched, tmp_path):
+    to = receiver.Receiver()
+    collector = start(image, switched, tmp_path, to, env=WITH_JOB_INFO)
+    collector.tell(life(1, *RAN))
+    wait_jobs(switched, {1})
+    with gone(switched):
+        switched.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'jobs-collector'")
+        again = wait_span(to, "write again")
+    collector.tell(life(2, *RAN))
+    later = wait_span(to, BATCH, where=lambda s: s.start_ns > again.end_ns)
+    collector.kill()
+    assert again.failed == "job_info_failed" and again.attributes["db.response.status_code"] == "42P01"
+    assert later.status != receiver.ERROR, "it was not this batch's"
+
+
+def test_collector_paths_a_batch_that_fails_halfway_takes_no_failure_of_job_info_along(image, switched, tmp_path):
+    """One row is refused, so the batch is halved: the first half is written without job_info, the second fails."""
+    to = receiver.Receiver()
+    collector = start(image, switched, tmp_path, to, env=WITH_JOB_INFO)
+    switched.execute("ALTER TABLE job_status_changes ADD CONSTRAINT no CHECK (host <> 'secret-host.example')")
+    switched.execute("CREATE FUNCTION lost() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'lost' USING ERRCODE = 'XX000'; END $$")
+    switched.execute("CREATE TRIGGER lost BEFORE INSERT ON job_status_changes FOR EACH ROW WHEN (NEW.job_id = 3) EXECUTE FUNCTION lost()")
+    with refusing_job_info(switched, 1):
+        changes = [run_now("wn1.example", 1), run_now("secret-host.example", 2), run_now("wn1.example", 3)]
+        in_one_batch(collector, switched, changes)
+        failed = wait_span(to, BATCH, where=lambda s: s.status == receiver.ERROR)
+        switched.execute("DROP TRIGGER lost ON job_status_changes")
+        rig.wait_for(lambda: 3 in {job for (job,) in switched.rows("SELECT job_id FROM job_status_changes")}, 30)
+        rig.wait_for(lambda: [s for s in named(to, BATCH) if s.failed == "refused"], 30, every=0.2)
+    collector.kill()
+    assert failed.attributes["db.response.status_code"] == "XX000"
+    assert named(to, "write again"), "the first half is written again"
+    told = [s for s in to.spans() if s.name in (BATCH, "write again")]
+    assert not [(s.name, s.failed) for s in told if s.attributes.get("db.response.status_code") == "P0001"], "job_info's failure was of the failed batch"
+
+
+def test_collector_paths_a_failure_of_job_info_is_forgotten_once_it_is_written_again(image, switched):
+    """Whatever has not been told of it by then: no later span is."""
+    process = image.java(
+        "CollectorJobInfoForgets", switched.server.port, switched.name, options=["-Dfetcher.faster=100"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    )
+    said, _ = process.communicate(timeout=60)
+    assert process.returncode == 0, said

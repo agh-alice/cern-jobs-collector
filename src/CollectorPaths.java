@@ -140,6 +140,7 @@ final class CollectorPaths {
         if (doing == Spans.Span.NONE) return;
         try {
             doing.set(Spans.Key.MESSAGING_COUNT, again).set(Spans.Key.WRITE_ROWS, missing);
+            ofJobInfo();
         } catch (Throwable e) {
             Spans.stop(e);
         }
@@ -213,6 +214,8 @@ final class CollectorPaths {
             if (doing == Spans.Span.NONE) doing = Spans.call("write failed", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL);
             doing.set(Spans.Key.CHANGES_WAITING, changes.waiting());
             inDatabase(doing, e);
+            // what job_info made of the same turn is not told of a later one
+            if (jobInfo != null) jobInfo.newFailure();
         } catch (Throwable also) {
             Spans.stop(also);
         }
