@@ -204,18 +204,20 @@ final class StatusStream implements DataReceiver {
         boolean complete = now - pastLatest >= Time.nanos(QUIET) || now - pastBegan >= Time.nanos(LONGEST);
         if (!complete && !last) return;
         List<long[]> lost = new ArrayList<>();
-        AtomicLong joined = new AtomicLong();
-        halves.forEach((key, h) -> {
+        long joined = 0;
+        for (Map.Entry<List<Object>, Halves> one : halves.entrySet()) {
+            List<Object> key = one.getKey();
+            Halves h = one.getValue();
             long time = (Long) key.get(0);
             if (complete && !h.refused && time != pastOldest && oneStatus(h)) {
                 for (long job : h.jobs) change(job, h.statuses.get(0), time, (String) key.get(1));
-                joined.addAndGet(h.jobs.size());
+                joined += h.jobs.size();
             } else {
                 metrics.refused("ambiguous", Math.max(h.jobs.size(), h.statuses.size()));
                 if (keepDays == 0 || time >= System.currentTimeMillis() - keepDays * DAY) for (long job : h.jobs) lost.add(new long[] {job, time});
             }
-        });
-        metrics.pastJoined(joined.get());
+        }
+        metrics.pastJoined(joined);
         if (!lost.isEmpty()) unnamed.accept(lost);
         halves.clear();
         held = 0;

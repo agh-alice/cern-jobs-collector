@@ -236,12 +236,11 @@ final class CollectorPaths {
     void partitionsDropped(int partitions, long began) {
         if (partitions == 0 || !Spans.on()) return;
         try {
-            doing = Spans.call("drop old partitions", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_status_changes")
-                    .set(Spans.Key.PARTITIONS, partitions);
+            Spans.call("drop old partitions", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_status_changes")
+                    .set(Spans.Key.PARTITIONS, partitions).end();
         } catch (Throwable e) {
             Spans.stop(e);
         }
-        end();
     }
 
     private void end() {
