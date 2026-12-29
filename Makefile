@@ -76,7 +76,7 @@ TEST := build/test/bin
 SCRIPTS := $(wildcard scripts/*.sh tests/*.sh)
 LONG := acceptance or off_switch or backlog or MadeToHurt or cut_at_every_place or AcrossACut or test_text.py
 # The fetcher when things go wrong, and what it says of its own work: a job of CI of their own, as `test` alone took too long
-TROUBLES := test_troubles.py or test_two_fetchers.py or test_allowance.py or test_completeness.py
+TROUBLES := test_troubles.py or test_two_fetchers.py or test_allowance.py or test_completeness.py or test_paths.py
 
 ##@ General
 

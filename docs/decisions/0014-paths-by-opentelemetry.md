@@ -1,0 +1,56 @@
+# 14. The way of a question is told as a path, by OpenTelemetry's SDK
+
+2026-12-29, accepted. The fetcher first; the collector later.
+
+**Situation.** Why a job was late, or why some hundred were given up, takes queries by hand: the metrics count and the log has single lines. A trace of OpenTelemetry says for one question where its time went and why it failed. A job's `trace` is CERN's text about it, so a trace of OpenTelemetry is called a **path** here.
+
+## Decision
+
+**The SDK by hand, not the Java agent.** Spans of our own by [the API](https://opentelemetry.io/docs/languages/java/api/), recorded by [the SDK](https://opentelemetry.io/docs/languages/java/sdk/) with its [autoconfiguration](https://opentelemetry.io/docs/languages/java/configuration/) and its OTLP exporter over HTTP with the Java machine's own client (`opentelemetry-exporter-sender-jdk` in place of the default sender, which brings OkHttp and Kotlin). 14 jars, 1.5 MB, in `/app/otel` of the image, each pinned with its checksum ([`ADD --checksum`](https://docs.docker.com/reference/dockerfile/#add---checksum)). Attribute names by the semantic conventions for [errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/), [remote calls](https://opentelemetry.io/docs/specs/semconv/rpc/rpc-spans/) and [databases](https://opentelemetry.io/docs/specs/semconv/db/database-spans/), the others under `alice.`.
+
+**Settings only by the usual `OTEL_...` variables.** Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set: then no class of OpenTelemetry is loaded and no thread of it started. The program's own defaults, which the variables replace: protocol `http/protobuf`, no metrics and no logs by this way (the SDK would send both), 5 s for an export, 8,192 spans waiting, 512 links (the SDK's 128 would drop most of a write's without a word).
+
+**A path is one question and what comes of it**, so that it is complete within seconds: whoever decides behind us which paths are kept ([tail sampling](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/tailsamplingprocessor)) waits for that.
+
+| Span | What |
+|---|---|
+| `question jdl`, `status`, `trace` | the root: which jobs, the how manieth time, how long they waited; ends when its answer is written |
+| `connect` | a new connection, where one is needed |
+| `wait for the brake` | for the turn and for the limit |
+| `GetJDL`, `GetPS`, `GetTraceLog` | from the last byte sent to the answer read: bytes, error |
+| `read the answer` | the row, and the course of a trace |
+| `wait for a text thread`, `make the text` | the text of a trace, as one span |
+| `wait for the writer`, `write` | until the writer takes the answer, and until its rows are written |
+
+A write takes up to 500 answers: a span of its own, `write answers`, with [links](https://opentelemetry.io/docs/specs/otel/overview/#links-between-spans) to those of the questions that are recorded, and one `database write` for each statement. A look at the database is a span with the number of jobs found.
+
+**A span says only what `Spans.Key` lists**: numbers of jobs, kinds, counts, bytes, seconds, sorts, the computing element. No text of a trace, no description, user, path or file name, and no message of an exception: the sort is `Log.sort`, classes and places in the code. A test holds the list. `job.site` is not there: the site of a job is named in the database (`site_names`), the program knows the computing element that the trace names.
+
+**Status ERROR** with `error.type` for a question that failed, and for what is no error of its own and is to be found: `given_up`, `late` (a first question after 1,200 s, what `JobDetailsLate` alerts on), `lease_ended`, `refused` by the database, `text_withheld`, `text_not_kept`.
+
+**Log lines about a job** end with `trace_id=` and `span_id=` ([the fields](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/)), where the path is recorded.
+
+## Never at the cost of the collection
+
+- Everything that knows OpenTelemetry is one class, `OtelSpans`, behind `Spans`, which does nothing where paths are off. Whatever fails in there, a missing class included, turns paths off and says so; nothing else notices.
+- Spans wait in a queue that drops when it is full; a thread of the SDK sends them. A receiver that is away, slow or refusing costs spans only.
+- The threads of the SDK and of the HTTP client are in a thread group of their own: the death of one does not end the fetcher, as that of its own threads does.
+- What the SDK itself would log quotes exceptions: its loggers are off, and the program says, once per change, that the receiver does not take the paths.
+- At the end the queue is sent for 0.5 s at most. **In the pod this never happens:** the chart starts Java from a shell that waits for it, so Java gets no SIGTERM and is killed after `terminationGracePeriodSeconds`, as before. The spans of the last seconds are lost there.
+
+## Which are kept
+
+Until the stack decides behind us, a share is chosen at the start: `OTEL_TRACES_SAMPLER=parentbased_traceidratio` with `OTEL_TRACES_SAMPLER_ARG=0.02`, the chart's default where an endpoint is set. A failed question is then recorded as seldom as another one. With the decision behind, the sampler goes to `parentbased_always_on`.
+
+## Considered
+
+| | |
+|---|---|
+| [The Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) | [What it instruments](https://github.com/open-telemetry/opentelemetry-java-instrumentation/blob/main/docs/supported-libraries.md) has nothing for JAliEn (Java objects over TLS) or MonALISA, so the spans that matter would be our own all the same. For nothing: every JDBC statement, the requests for `/metrics`, figures of the Java machine. Measured with the image's Java (agent 2.34.0, 29 December 2026, a program that does nothing, on a shared machine): **12 s more to start, 360 MB more memory, 5,000 more classes**, a jar of 27 MB |
+| `opentelemetry-jdbc`, the library's instrumentation | still `alpha`; a span for each statement with its text, beside ours, which have the rows, the waiting and the refusals |
+| The API alone, without `Spans` | its no-op is loaded also where paths are off, and every attribute name would be free to any caller |
+| A link from a question to its write only | a write is a path of its own and kept by chance: hence the question's own `write` |
+
+## What it costs
+
+To be measured against the stand-in; see the runbook.

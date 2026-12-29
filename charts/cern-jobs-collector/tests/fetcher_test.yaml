@@ -29,6 +29,29 @@ tests:
     set: {fetcher.maxRequestsPerSecond: 200, fetcher.meanRequestsPerSecond: 100}
     asserts:
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: MEAN_REQUESTS_PER_SECOND, value: "100"}}
+  - it: sends no paths until an endpoint for them is set
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_SERVICE_NAME}, any: true}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER}, any: true}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER_ARG}, any: true}
+  - it: sends a share of the paths where an endpoint is set, until told otherwise
+    documentSelector: {path: kind, value: Deployment}
+    set: {fetcher.otel.OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.monitoring.svc.cluster.local:4318"}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.monitoring.svc.cluster.local:4318"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_SERVICE_NAME, value: job-details-fetcher}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER, value: parentbased_traceidratio}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER_ARG, value: "0.02"}}
+  - it: takes an endpoint for the paths alone, too, and every variable of OpenTelemetry
+    documentSelector: {path: kind, value: Deployment}
+    set: {fetcher.otel.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://otel-collector:4318/v1/traces", fetcher.otel.OTEL_TRACES_SAMPLER: parentbased_always_on}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT, value: "http://otel-collector:4318/v1/traces"}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: OTEL_TRACES_SAMPLER, value: parentbased_always_on}}
+  - it: takes no other variable under that name
+    set: {fetcher.otel.MAX_REQUESTS_PER_SECOND: "200"}
+    asserts: [{failedTemplate: {errorPattern: MAX_REQUESTS_PER_SECOND}}]
   - it: runs from the image of this version
     documentSelector: {path: kind, value: Deployment}
     chart: {appVersion: 7.8.9}

@@ -17,3 +17,4 @@ Why things are as they are, one page each, in the form of [architecture decision
 | [11](0011-the-course-of-cpu-memory-and-disk.md) | The course of a job's CPU, memory and disk comes from its trace | accepted |
 | [12](0012-what-cerns-queue-says-of-a-job.md) | What CERN's queue says of a job is kept with its status | accepted |
 | [13](0013-the-text-of-the-traces.md) | The text of each job's trace is kept, masked and packed | accepted, not live yet |
+| [14](0014-paths-by-opentelemetry.md) | The way of a question is told as a path, by OpenTelemetry's SDK | accepted, not live yet |

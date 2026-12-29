@@ -53,9 +53,12 @@ class Image:
         # Several jars have the same classes. In the collector's pod they come in alphabetical order.
         jars = sorted((self.app / "lib").glob("*.jar"))
         self.collector = [self.app / "bin", *jars]
+        # OpenTelemetry's, for the fetcher's paths, on the class path behind all of MLClient's. The collector's own image
+        # has none.
+        self.otel = sorted((self.app / "otel").glob("*.jar"))
         self.ours = self.app / "fetcher"
         if not self.ours.is_dir():
-            self.ours = self.compile(REPO / "src", work / "ours", self.collector)
+            self.ours = self.compile(REPO / "src", work / "ours", [*self.collector, *self.otel])
         # The collector's own image has no `bin`, the inherited collector's classes, and only the jars it needs: there the
         # tests of the fetcher are not compiled, and they do not run.
         whole = (self.app / "bin").is_dir()
@@ -68,7 +71,7 @@ class Image:
         return to
 
     def java(self, main: str, *args, options=(), first=None, **popen) -> subprocess.Popen:
-        path = [first or self.tests, self.ours, *self.collector]
+        path = [first or self.tests, self.ours, *self.collector, *self.otel]
         return subprocess.Popen([self.bin / "java", "-Dfile.encoding=UTF-8", *options, "-cp", join(path), main, *map(str, args)], cwd=self.app, **popen)
 
 
@@ -212,7 +215,7 @@ class Stub:
 class Fetcher:
     def __init__(
         self, image: Image, key: Key, port: int, landing, work: Path, name: str, rate, connections, faster=1, options=(), road=None, first=None, mean=None, running_ask=None,
-        keep_usage=None, keep_text=None,
+        keep_usage=None, keep_text=None, otel=None,
     ):  # fmt: skip
         self.state = work / f"{name}-state"
         self.state.mkdir(exist_ok=True)
@@ -232,6 +235,7 @@ class Fetcher:
             env["KEEP_USAGE"] = keep_usage
         if keep_text is not None:  # as the chart gives it, from fetcher.text
             env["KEEP_TEXT"] = keep_text
+        env.update(otel or {})  # OTEL_... variables, as the chart gives them from fetcher.otel
         options = ["-Xmx1g", f"-Dfetcher.faster={faster}", f"-Djava.io.tmpdir={self.state}", *key.options, *options]
         with self.log.open("a") as log:
             self.process = image.java("Fetcher", options=options, first=first or image.guard, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
@@ -253,6 +257,13 @@ class Fetcher:
     def kill(self) -> None:
         self.process.send_signal(signal.SIGKILL)
         self.process.wait()
+
+    def stop(self) -> float:
+        """SIGTERM, as Java gets it where no shell is in front of it. @return the seconds until it has ended"""
+        began = time.monotonic()
+        self.process.send_signal(signal.SIGTERM)
+        self.process.wait(60)
+        return time.monotonic() - began
 
 
 def run(command, environment=None) -> str:

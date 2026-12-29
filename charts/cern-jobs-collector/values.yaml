@@ -157,6 +157,15 @@ fetcher:
   # a dictionary, in the table trace_text (docs/decisions/0013). It asks CERN nothing more. No text is kept before there is a
   # dictionary, which is made by hand (make trace-text-dictionary). false: the fetcher does not touch that table.
   text: true
+  # otel: paths, the traces of OpenTelemetry, say for one question to CERN where its time went and why it failed
+  # (docs/decisions/0014). Its variables, by OpenTelemetry's names. Until OTEL_EXPORTER_OTLP_ENDPOINT is set, for OTLP over
+  # HTTP, such as http://otel-collector.monitoring:4318, none of them is given, nothing is recorded and nothing of
+  # OpenTelemetry is loaded. The share that is recorded is chosen at the start; with a receiver that decides which paths to
+  # keep, parentbased_always_on.
+  otel:
+    OTEL_SERVICE_NAME: job-details-fetcher
+    OTEL_TRACES_SAMPLER: parentbased_traceidratio
+    OTEL_TRACES_SAMPLER_ARG: "0.02"
   # resources: measured with the tests, 2026-12-23: 0.2 CPUs and 0.7 GB at 80 requests a second, 1.5 GB with 5 million jobs
   # waiting, a day at five times the load of then. The texts of the traces take some 0.3 CPUs more at 10 jobs a second and 1.3
   # at 42 (docs/decisions/0013), so a whole one is asked for. The limit is the heap (-Xmx2g in the template), the traces kept
