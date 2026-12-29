@@ -53,14 +53,13 @@ Until the stack decides behind us, a share is chosen at the start: `OTEL_TRACES_
 
 ## What it costs
 
-At 190 questions a second against the stand-in, without texts (`tests/test_paths.py`, one run on a CI runner, 29 December 2026):
+At 190 questions a second against the stand-in, without texts (`tests/test_paths.py`, two runs on CI runners, 29 December 2026):
 
 | | without paths | a share of 0.02 | all |
 |---|---|---|---|
-| processor, ms a question | 2.44 | 2.56 | 2.77 |
-| processors in use | 0.47 | 0.49 | 0.53 |
-| most memory, MB | 309 | 342 | 337 |
-| spans a question | 0 | 0.19 | 8.07 |
-| bytes a question, as sent (OTLP) | 0 | 33 | 1,419 |
+| processor, ms a question | 2.44, 3.15 | 2.56, 3.11 | 2.77, 2.99 |
+| most memory, MB | 309, 316 | 342, 331 | 337, 359 |
+| spans a question | 0 | 0.19, 0.13 | 8.07, 8.07 |
+| bytes a question, as sent (OTLP) | 0 | 33, 23 | 1,419, 1,419 |
 
-So all of them cost a seventh more of the processor the fetcher takes without texts, and some 30 MB. An ordinary question's own path has 6 spans (JDL, status) or 8 (a trace with its text); its writes and the looks add some 2 a question at that rate, and up to 3 where each answer is written alone. At 20 questions a second that is some 2.5 GB a day as sent, without texts, before whoever keeps them packs them.
+**What they cost the processor cannot be told from this:** two runs without paths differ by 0.7 ms a question, more than a run with all of them differs from its own without (+0.33 and -0.16 ms). Spans and bytes came out the same, and memory 28 and 43 MB higher with all of them. An ordinary question's own path has 6 spans (JDL, status) or 8 (a trace with its text); its writes and the looks add some 2 a question at that rate, and up to 3 where each answer is written alone. At 20 questions a second that is some 2.5 GB a day as sent, without texts, before whoever keeps them packs them.
