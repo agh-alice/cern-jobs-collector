@@ -202,7 +202,7 @@ final class CollectorPaths {
         end();
     }
 
-    void dropped(int partitions, long began) {
+    void partitionsDropped(int partitions, long began) {
         if (partitions == 0 || !Spans.on()) return;
         try {
             doing = Spans.call("drop old partitions", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_status_changes")

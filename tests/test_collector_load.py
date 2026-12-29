@@ -12,10 +12,12 @@ from collector_rig import Change
 from test_paths import on
 
 
-@pytest.mark.parametrize("paths", ["off", "on"])
+@pytest.mark.parametrize("paths", ["off", "on", "stalled"])
 def test_collector_takes_10000_at_once_and_then_2500_a_second(image, empty, tmp_path, paths):
-    to = receiver.Receiver() if paths == "on" else None
-    collector = collector_rig.Collector(image, empty, tmp_path, env={} if to is None else on(to, OTEL_BSP_SCHEDULE_DELAY="5000"))
+    """With paths, too: taken by a receiver, and by one that sends the head of an answer and then nothing."""
+    to = None if paths == "off" else receiver.Receiver("stall" if paths == "stalled" else "take")
+    env = {} if to is None else on(to, OTEL_BSP_SCHEDULE_DELAY="5000" if paths == "on" else "200")
+    collector = collector_rig.Collector(image, empty, tmp_path, env=env)
     collector.wait_up(empty)
     total = 0
     now = collector_rig.now_ms()
@@ -24,6 +26,7 @@ def test_collector_takes_10000_at_once_and_then_2500_a_second(image, empty, tmp_
     rig.wait_for(lambda: collector.metrics()["rows_written_total"] == total, 20, 0.05)
     at_once = (collector_rig.now_ms() - now) / 1000
     began = time.monotonic()
+    cpu = rig.Fetcher.cpu_seconds(collector)  # of any program, by its /proc
     for tick in range(200):  # 250 every 100 ms, for 20 s
         now = collector_rig.now_ms()
         collector.tell(Change(8_000_000 + 250 * tick + i, 10, now, f"wn{(tick + i) % 3000}.example") for i in range(250))
@@ -31,6 +34,8 @@ def test_collector_takes_10000_at_once_and_then_2500_a_second(image, empty, tmp_
         time.sleep(max(0, began + (tick + 1) / 10 - time.monotonic()))
     took = time.monotonic() - began
     rig.wait_for(lambda: collector.metrics()["rows_written_total"] == total, 20, 0.05)
+    cpu = rig.Fetcher.cpu_seconds(collector) - cpu
+    memory = rig.Fetcher.most_memory_mb(collector)
     metrics = collector.metrics()
     median, p99, most = empty.rows(
         "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY late), percentile_cont(0.99) WITHIN GROUP (ORDER BY late), max(late) "
@@ -39,10 +44,14 @@ def test_collector_takes_10000_at_once_and_then_2500_a_second(image, empty, tmp_
     print(
         f"\n10,000 at once were all written after {at_once:.2f} s. Then 50,000 in {took:.1f} s: from the change to its row median {median:.2f} s, "
         f"99 % {p99:.2f} s, most {most:.2f} s; {metrics['write_seconds_count']:.0f} batches, {1000 * metrics['write_seconds_sum'] / metrics['write_seconds_count']:.0f} ms each; "
-        f"heap used {metrics['heap_used_bytes'] / 2**20:.0f} MB, {metrics['gc_seconds_total']:.2f} s collecting garbage"
+        f"heap used {metrics['heap_used_bytes'] / 2**20:.0f} MB, {metrics['gc_seconds_total']:.2f} s collecting garbage, "
+        f"{cpu:.2f} s of processor for the 50,000, most memory {memory} MB (paths {paths})"
     )
     assert took < 25
-    if to:
+    if paths == "stalled":
+        assert to.stalled and not to.bodies
+        to.stop()
+    elif to:
         sent = metrics['path_spans_exported_total{result="sent"}']
         print(f"paths: {sent:.0f} spans sent in {len(to.bodies)} exports, {to.bytes() / max(1, sent):.0f} bytes a span as sent")
         assert sent > 0 and metrics['path_spans_exported_total{result="failed"}'] == 0

@@ -118,7 +118,7 @@ final class JobsWriter {
                     long dropping = System.nanoTime();
                     int dropped = table.dropOlderThan(keepDays);
                     metrics.partitionsDropped(dropped);
-                    paths.dropped(dropped, dropping);
+                    paths.partitionsDropped(dropped, dropping);
                     dropAt = System.nanoTime() + Time.nanos(DROP);
                 }
                 if (!said.isEmpty()) Log.line("the database takes rows again");
