@@ -15,7 +15,7 @@ from collector_rig import Change
 
 FAMILIES = {
     "changes_total", "changes_refused_total", "changes_waiting", "oldest_waiting_seconds", "changes_dropped_total", "rows_written_total", "rows_repeated_total",
-    "writes_failed_total", "write_seconds", "change_to_row_seconds", "last_change_timestamp_seconds", "reconnects_total", "last_write_timestamp_seconds",
+    "writes_failed_total", "write_seconds", "change_to_row_seconds", "change_to_heard_seconds", "heard_to_row_seconds", "last_change_timestamp_seconds", "reconnects_total", "last_write_timestamp_seconds",
     "start_timestamp_seconds", "partitions_dropped_total", "heap_used_bytes", "heap_max_bytes", "gc_seconds_total", "gap_seconds_total", "library_errors_total", "changes_unresolved_total",
     "counts_rows_written_total", "counts_rows_repeated_total", "counts_writes_failed_total", "counts_refused_total", "counts_last_timestamp_seconds",
 }  # fmt: skip
@@ -30,7 +30,7 @@ def check_metrics(text: str) -> None:
     names = [re.sub(r"_(bucket|sum|count)$", "", line.split("{")[0].split(" ")[0]) for line in text.splitlines() if not line.startswith("#")]
     blocks = [n for i, n in enumerate(names) if i == 0 or names[i - 1] != n]
     assert len(blocks) == len(set(blocks)), blocks
-    for histogram in ("write_seconds", "change_to_row_seconds"):
+    for histogram in ("write_seconds", "change_to_row_seconds", "change_to_heard_seconds", "heard_to_row_seconds"):
         limits = [float(x.replace("+Inf", "inf")) for x in re.findall(rf'jobs_collector_{histogram}_bucket{{le="([^"]+)"}}', text)]
         assert limits and limits == sorted(limits) and limits[-1] == float("inf"), limits
     promtool = shutil.which("promtool")
@@ -160,4 +160,31 @@ def test_collector_lets_what_others_print_go_nowhere_and_keeps_its_own_lines(ima
     rig.wait_for(lambda: collector.metrics()["library_errors_total"] == 1, 10)
     log = collector.log.read_text()
     assert "a thread of the library has died" in log and "as the library prints" not in log
+    collector.kill()
+
+
+def test_collector_splits_the_time_from_a_change_to_its_row_where_it_was_heard(image, empty, tmp_path):
+    """Until heard: CERN's way and what is between; until the row is committed: ours. The same rows, so that the two add up."""
+    collector = collector_rig.Collector(image, empty, tmp_path)
+    collector.wait_up(empty)
+    held = empty.connect()
+    held.autocommit = False
+    held.cursor().execute("LOCK TABLE job_status_changes IN EXCLUSIVE MODE")
+    now = collector_rig.now_ms()
+    changes = [Change(7_000_001 + i, 15, now - 7000) for i in range(3)]  # of one millisecond, as a split master job's parts
+    collector.tell(changes)
+    rig.wait_for(lambda: collector.total("changes_total") == 3, 10)
+    time.sleep(2)
+    held.rollback()
+    held.close()
+    rig.wait_for(lambda: collector.metrics()["rows_written_total"] == 3, 10)
+    collector.tell(changes)  # again: their rows are there, so nothing is measured
+    rig.wait_for(lambda: collector.metrics()["rows_repeated_total"] == 3, 10)
+    metrics = collector.metrics()
+    for name in ("change_to_heard_seconds", "heard_to_row_seconds", "change_to_row_seconds"):
+        assert metrics[f"{name}_count"] == 3, name
+    assert 3 * 7 <= metrics["change_to_heard_seconds_sum"] < 3 * 9, "7 s from the change to where it was heard"
+    assert 3 * 1.5 < metrics["heard_to_row_seconds_sum"] < 3 * 8, "2 s that the table was held"
+    parts = metrics["change_to_heard_seconds_sum"] + metrics["heard_to_row_seconds_sum"]
+    assert abs(parts - metrics["change_to_row_seconds_sum"]) < 0.01
     collector.kill()

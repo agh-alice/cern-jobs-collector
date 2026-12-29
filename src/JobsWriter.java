@@ -322,7 +322,7 @@ final class JobsWriter {
         long began = System.nanoTime();
         long[] added = table.write(batch);
         metrics.reached();
-        metrics.wrote((System.nanoTime() - began) / 1e9, added, batch.size() - added.length);
+        metrics.wrote((System.nanoTime() - began) / 1e9, batch, added, batch.size() - added.length);
         if (first) remember(batch);
         return added.length;
     }

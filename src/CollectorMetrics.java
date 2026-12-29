@@ -5,7 +5,9 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -57,6 +59,9 @@ final class CollectorMetrics {
     private final Map<String, Long> refused = new LinkedHashMap<>(); // by reason
     private final Histogram write = new Histogram(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20);
     private final Histogram late = new Histogram(1, 2, 5, 10, 15, 30, 60, 300, 1800);
+    // The same rows, their time in two parts: until the change was heard, and from then until it was committed.
+    private final Histogram untilHeard = new Histogram(0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 30, 60, 300, 1800);
+    private final Histogram untilRow = new Histogram(0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 5, 10, 30, 60, 300, 1800);
     private long written;
     private long repeated;
     private long writesFailed;
@@ -131,14 +136,31 @@ final class CollectorMetrics {
         refused.merge(reason, n, Long::sum);
     }
 
-    /** @param added for every row that is really new, the time of its change in milliseconds */
-    synchronized void wrote(double seconds, long[] added, int there) {
-        write.observe(seconds);
-        lastWrite = System.currentTimeMillis();
-        // Never below 0, also with a clock behind MonALISA's: the sum of a histogram must not fall.
-        for (long time : added) late.observe(Math.max(0, lastWrite - time) / 1000.0);
-        written += added.length;
-        repeated += there;
+    /**
+     * @param batch the changes that were written
+     * @param added for every row that is really new, the time of its change in milliseconds
+     */
+    void wrote(double seconds, List<Changes.Change> batch, long[] added, int there) {
+        // A row says only its time. Changes of one millisecond came together, so the first of them stands for them all.
+        Map<Long, Long> heardAt = new HashMap<>();
+        for (Changes.Change c : batch) heardAt.putIfAbsent(c.time, c.arrived);
+        synchronized (this) { // not for the map: the library's threads count here, too
+            write.observe(seconds);
+            lastWrite = System.currentTimeMillis();
+            long now = System.nanoTime();
+            for (long time : added) {
+                // Never below 0, also with a clock behind MonALISA's: the sum of a histogram must not fall.
+                double whole = Math.max(0, lastWrite - time) / 1000.0;
+                late.observe(whole);
+                Long heard = heardAt.get(time);
+                if (heard == null) continue;
+                double since = (now - heard) / 1e9;
+                untilRow.observe(since);
+                untilHeard.observe(Math.max(0, whole - since));
+            }
+            written += added.length;
+            repeated += there;
+        }
     }
 
     synchronized void writeFailed() {
@@ -192,6 +214,8 @@ final class CollectorMetrics {
         one(s, "writes_failed_total", "counter", "Tries at the database that failed", writesFailed);
         histogram(s, "write_seconds", "How long one batch takes to be written", write);
         histogram(s, "change_to_row_seconds", "From the change of status to its row", late);
+        histogram(s, "change_to_heard_seconds", "Of the same rows, from the change of status until it was heard", untilHeard);
+        histogram(s, "heard_to_row_seconds", "Of the same rows, from when the change was heard until it was committed", untilRow);
         one(s, "last_change_timestamp_seconds", "gauge", "When the last change newer than all before was heard", lastChange / 1000.0);
         one(s, "gap_seconds_total", "counter", "Seconds of which what happened is lost: the past did not reach back over a break", gapSeconds);
         one(s, "changes_unresolved_total", "counter", "Changes of a past that could not be named and are not in the table", unresolved);
