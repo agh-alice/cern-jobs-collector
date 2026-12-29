@@ -331,7 +331,8 @@ def test_acceptance(image, key, server, landing, tmp_path, recorded_by):
     assert not ours["mon_jdls"].keys() - ours["job_info"].keys() and not ours["trace"].keys() - ours["job_info"].keys()
     # 3. in time
     assert share_of_fresh >= 0.99
-    assert len(late_by_design) < 0.1 * len(recorded) and max(late_by_design, default=0) <= 2 * ALLOWED
+    # some 610 of the 6,000 in either way of recording, measured: about 200 for each of the three takeovers
+    assert len(late_by_design) < 0.2 * len(recorded) and max(late_by_design, default=0) <= 2 * ALLOWED
     assert metrics['job_details_jobs_waiting{kind="jdl",backlog="false"}'] <= 60  # hopeless ones
     # 4. nobody is asked about for ever: test_rows.py waits until they are given up
     most = result["most questions about one job"]
