@@ -127,6 +127,9 @@ final class Spans {
 
         /** {spans that have ended, sent, not taken by the receiver} */
         abstract long[] counts();
+
+        /** Turns paths off for good. It is called with the memory full, too, and waits for nothing. */
+        abstract void stop(Throwable why);
     }
 
     private static final ThreadLocal<Span> CURRENT = ThreadLocal.withInitial(() -> Span.NONE);
@@ -149,8 +152,15 @@ final class Spans {
         }
     }
 
+    /** null: nothing is recorded any more */
     static void recordWith(Recorder with) {
         recorder = with;
+    }
+
+    /** For what goes wrong with paths outside the recorder: they are turned off, and the program goes on. */
+    static void stop(Throwable why) {
+        Recorder now = recorder;
+        if (now != null) now.stop(why);
     }
 
     /** null where paths are off; else Recorder.counts */

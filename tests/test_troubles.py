@@ -8,8 +8,10 @@ import threading
 import time
 
 import pytest
+import receiver
 import rig
 import world
+from test_paths import on
 
 
 @pytest.fixture()
@@ -167,22 +169,30 @@ def test_a_submit_time_of_0_or_less_replaces_none(image, key, landing, some_jobs
     assert {times[j] for j in unknown} == {0}, "where there is none, like the collector"
 
 
-def test_one_huge_trace_does_not_end_it(image, key, landing, some_jobs, tmp_path):
+def with_paths(paths: str) -> dict:
+    """The setting for a fetcher with paths on, towards a receiver that takes them; none where they are off."""
+    return {"otel": on(receiver.Receiver())} if paths == "on" else {}
+
+
+@pytest.mark.parametrize("paths", ["off", "on"])
+def test_one_huge_trace_does_not_end_it(image, key, landing, some_jobs, tmp_path, paths):
     """There is not enough memory for it. The job is given up, and everybody else gets their details."""
     stub = rig.Stub(image, key, some_jobs, tmp_path)
     stub.tell(f"huge {some_jobs[30].id}")
-    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 60, ["-Xmx60m"])
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 60, ["-Xmx60m"], **with_paths(paths))
     rig.wait_for(lambda: complete(landing) == 59, 60)
     rig.wait_for(lambda: "OutOfMemoryError" in fetcher.log.read_text(), 20)
     assert fetcher.process.poll() is None
     fetcher.kill()
 
 
-def test_a_memory_that_stays_full_ends_it(image, key, landing, some_jobs, tmp_path):
-    """A new start helps, and is seen. To go on would look like many jobs without details."""
+@pytest.mark.parametrize("paths", ["off", "on"])
+def test_a_memory_that_stays_full_ends_it(image, key, landing, some_jobs, tmp_path, paths):
+    """A new start helps, and is seen. To go on would look like many jobs without details. Paths that turn themselves off
+    for the memory do not hide it."""
     stub = rig.Stub(image, key, some_jobs, tmp_path)
     stub.tell("huge 0")
-    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 60, ["-Xmx60m"])
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 60, ["-Xmx60m"], **with_paths(paths))
     assert fetcher.process.wait(60) != 0
     assert "OutOfMemoryError" in fetcher.log.read_text()
 

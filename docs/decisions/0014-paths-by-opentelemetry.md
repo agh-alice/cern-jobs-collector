@@ -32,9 +32,9 @@ A write takes up to 500 answers: a span of its own, `write answers`, with [links
 
 ## Never at the cost of the collection
 
-- Everything that knows OpenTelemetry is one class, `OtelSpans`, behind `Spans`, which does nothing where paths are off. Whatever fails in there, a missing class included, turns paths off and says so; nothing else notices.
+- Everything that knows OpenTelemetry is one class, `OtelSpans`, behind `Spans`, which does nothing where paths are off. Whatever fails in there, a missing class or a full memory included, turns paths off for good and says so in one line; nothing else notices. A memory that stays full still ends the fetcher, by what it takes for itself.
 - Spans wait in a queue that drops when it is full; a thread of the SDK sends them. A receiver that is away, slow or refusing costs spans only.
-- The threads of the SDK and of the HTTP client are in a thread group of their own: the death of one does not end the fetcher, as that of its own threads does.
+- The threads of the SDK and of the HTTP client are in a thread group of their own: the death of one does not end the fetcher, as that of its own threads does, but ends the paths, as nobody would send them.
 - What the SDK itself would log quotes exceptions: its loggers are off, and the program says, once per change, that the receiver does not take the paths.
 - At the end the queue is sent for 0.25 s at most. The Java machine then ends some 0.3 s later than without paths, as it [waits for threads in native code](https://github.com/openjdk/jdk11u/blob/master/src/hotspot/share/runtime/vmOperations.cpp), the HTTP client's selector here: 0.5 s in all with a receiver that does not answer (0.61 s against 0.11 s on a CI runner). **In the pod none of this happens:** the chart starts Java from a shell that waits for it, so Java gets no SIGTERM and is killed after `terminationGracePeriodSeconds`, as before (tried on 29 December 2026 in a PID namespace, with dash and the image's Java; with `exec` in front of Java the signal does arrive). The spans of the last seconds are lost there.
 

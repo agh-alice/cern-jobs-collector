@@ -68,12 +68,26 @@ def test_without_an_endpoint_nothing_of_opentelemetry_is_loaded_or_started(image
         assert not [name for name in metrics if "path" in name]
 
 
-def test_a_thread_of_the_paths_that_dies_does_not_end_the_program(image):
+def cases(image, name, *args, options=(), env=None) -> str:
+    """One case of tests/java/PathsCases.java, in a program of its own. @return what it has said"""
+    process = image.java("PathsCases", name, *args, options=options, env={**os.environ, **(env or {})}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    said, _ = process.communicate(timeout=120)
+    assert process.returncode == 0, said
+    return said
+
+
+def test_a_memory_that_is_full_in_the_paths_turns_them_off_and_nothing_else(image):
+    said = cases(image, "aMemoryThatIsFullInThePaths", options=["-Xmx64m"], env=on(receiver.Receiver()))
+    assert said.count("paths are off") == 1, said
+
+
+def test_a_thread_of_the_paths_that_dies_does_not_end_the_program_and_turns_them_off(image):
     collector = receiver.Receiver()
     process = image.java("PathsThreads", env={**os.environ, **on(collector)}, stdout=subprocess.PIPE, text=True)
     said, _ = process.communicate(timeout=60)
     assert process.returncode == 0, said
     assert {re.match("survived ([A-Za-z]+)", line)[1] for line in said.splitlines() if line.startswith("survived")} >= {"BatchSpanProcessor", "HttpClient", "jdkhttp"}, said
+    assert said.count("paths are off") == 1, said
 
 
 #: the spans of an ordinary question, its root first; "connect" comes on top where a connection is new

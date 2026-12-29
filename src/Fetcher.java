@@ -393,8 +393,20 @@ final class Fetcher {
         }
     }
 
-    /** The first span of the path of a question: which jobs it is about, and how long they have waited. */
+    /**
+     * The first span of the path of a question: which jobs it is about, and how long they have waited. Nothing that goes wrong
+     * with it may cost the question: then paths are off, and the question is asked.
+     */
     private Spans.Span question(Kind kind, List<Work.Job> jobs) {
+        try {
+            return described(kind, jobs);
+        } catch (Throwable e) { // what the recorder does not catch: the list of the jobs, with the memory full
+            Spans.stop(e);
+            return Spans.Span.NONE;
+        }
+    }
+
+    private Spans.Span described(Kind kind, List<Work.Job> jobs) {
         Spans.Span path = Spans.begin("question " + kind.label);
         if (!path.recorded()) return path;
         long now = System.nanoTime();

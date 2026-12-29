@@ -15,14 +15,17 @@ import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
-import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -31,8 +34,10 @@ import java.util.logging.Logger;
  * it: where paths are off, none of this is loaded.
  *
  * Spans wait in a queue that drops them when it is full, and a thread of the SDK sends them, so that a receiver that is away,
- * slow or refusing costs spans and nothing else. Whatever fails in here, a missing class among it, turns paths off and says so:
- * a LinkageError of a thread that asks CERN would end the program.
+ * slow or refusing costs spans and nothing else. Whatever fails in here, a missing class or a full memory among it, turns paths
+ * off and says so (stop), and so does the death of a thread of theirs: a LinkageError of a thread that asks CERN would end the
+ * program, and so would a memory that is full in a thread that makes a text. A memory that stays full ends it all the same, by
+ * what the program itself takes.
  */
 final class OtelSpans extends Spans.Recorder {
     /** What the variables of OpenTelemetry leave unsaid; any of them replaces these. */
@@ -55,9 +60,10 @@ final class OtelSpans extends Spans.Recorder {
     private static final Logger THEIRS = Logger.getLogger("io.opentelemetry");
 
     private final Tracer tracer;
+    private final SdkTracerProvider provider;
     private final Clock clock = Clock.getDefault();
     private final Counts counts;
-    private volatile boolean broken;
+    private final AtomicBoolean stopped = new AtomicBoolean();
 
     /** What has ended, been sent and been refused. */
     private static final class Counts {
@@ -66,27 +72,30 @@ final class OtelSpans extends Spans.Recorder {
         final AtomicLong failed = new AtomicLong();
     }
 
-    private OtelSpans(Tracer tracer, Counts counts) {
+    private OtelSpans(Tracer tracer, SdkTracerProvider provider, Counts counts) {
         this.tracer = tracer;
+        this.provider = provider;
         this.counts = counts;
     }
 
     /**
      * In a thread of a group of its own, which the SDK's threads and those of the HTTP client are born into: one of them that
-     * dies is said, and does not end the program, as one of its own threads that dies does (Fetcher.main).
+     * dies does not end the program, as one of its own threads that dies does (Fetcher.main), but ends the paths.
      */
     static void open() throws InterruptedException {
         // What the SDK would log quotes its exceptions. What matters is said by Sent, below.
         THEIRS.setLevel(Level.OFF);
+        AtomicReference<OtelSpans> running = new AtomicReference<>();
         ThreadGroup group = new ThreadGroup("paths") {
             @Override
             public void uncaughtException(Thread thread, Throwable e) {
-                Log.line("paths: a thread of theirs has died, %s: %s", thread.getName(), Log.sort(e));
+                OtelSpans now = running.get();
+                if (now != null) now.stop(e);
             }
         };
         Thread setup = new Thread(group, () -> {
             try {
-                setUp(group);
+                running.set(setUp(group));
             } catch (Exception | LinkageError e) {
                 Log.line("no paths: %s", Log.sort(e));
             }
@@ -95,7 +104,7 @@ final class OtelSpans extends Spans.Recorder {
         setup.join();
     }
 
-    private static void setUp(ThreadGroup group) {
+    private static OtelSpans setUp(ThreadGroup group) {
         Counts counts = new Counts();
         OpenTelemetrySdk sdk = AutoConfiguredOpenTelemetrySdk.builder()
                 .addPropertiesSupplier(() -> DEFAULTS)
@@ -106,8 +115,10 @@ final class OtelSpans extends Spans.Recorder {
                 .getOpenTelemetrySdk();
         SdkTracerProvider provider = sdk.getSdkTracerProvider();
         Runtime.getRuntime().addShutdownHook(new Thread(group, () -> provider.shutdown().join(FLUSH_MILLIS, TimeUnit.MILLISECONDS), "paths-end"));
-        Spans.recordWith(new OtelSpans(sdk.getTracer("job-details-fetcher"), counts));
+        OtelSpans recording = new OtelSpans(sdk.getTracer("job-details-fetcher"), provider, counts);
+        Spans.recordWith(recording);
         Log.line("paths are on: spans go by OTLP to the endpoint that is set");
+        return recording;
     }
 
     /** Counts the spans that are recorded, so that what has not arrived shows: the queue drops without a figure of its own. */
@@ -181,28 +192,29 @@ final class OtelSpans extends Spans.Recorder {
         return clock.now() - (System.nanoTime() - nanos);
     }
 
-    /** Whatever goes wrong in here ends the paths, not the program. A memory that is full is not the paths' own: it goes on. */
-    private <T> T safely(Supplier<T> what, T otherwise) {
-        if (broken) return otherwise;
+    /**
+     * With the memory full, too: the flags come first and take none, and nothing is waited for, as the thread that would send
+     * what is queued may be the one that has died.
+     */
+    @Override
+    void stop(Throwable why) {
+        if (!stopped.compareAndSet(false, true)) return;
+        Spans.recordWith(null);
         try {
-            return what.get();
-        } catch (RuntimeException | LinkageError | StackOverflowError | AssertionError e) {
-            broken = true;
-            Log.line("paths stop: %s", Log.sort(e));
-            return otherwise;
+            Log.line("paths are off: %s", Log.sort(why));
+            provider.shutdown();
+        } catch (Throwable ignored) {
+            // the paths are off already, and there is nothing to do about a line or a shutdown that fails
         }
     }
 
-    private void safely(Runnable what) {
-        safely(() -> {
-            what.run();
-            return null;
-        }, null);
-    }
+    // Each method of the seam catches everything and takes nothing before it does: what goes wrong in here, a full memory
+    // included, ends the paths and reaches nobody.
 
     @Override
     Spans.Span begin(String name, boolean client, Spans.Span parent, long nanos, List<Spans.Span> links) {
-        return safely(() -> {
+        try {
+            if (stopped.get()) return Spans.Span.NONE;
             io.opentelemetry.api.trace.SpanBuilder builder = tracer.spanBuilder(name)
                     .setSpanKind(client ? SpanKind.CLIENT : SpanKind.INTERNAL)
                     .setStartTimestamp(epoch(nanos), TimeUnit.NANOSECONDS);
@@ -211,7 +223,10 @@ final class OtelSpans extends Spans.Recorder {
             // only those that are recorded: a link to a path that nobody keeps leads nowhere
             for (Spans.Span link : links) if (link.recorded()) builder.addLink(((Recorded) link).span.getSpanContext());
             return new Recorded(builder.startSpan());
-        }, Spans.Span.NONE);
+        } catch (Throwable e) {
+            stop(e);
+            return Spans.Span.NONE;
+        }
     }
 
     @Override
@@ -238,73 +253,96 @@ final class OtelSpans extends Spans.Recorder {
             this.span = span;
         }
 
+        private <T> Spans.Span put(Map<Spans.Key, AttributeKey<T>> keys, Spans.Key key, T value) {
+            try {
+                if (!stopped.get()) span.setAttribute(keys.get(key), value);
+            } catch (Throwable e) {
+                stop(e);
+            }
+            return this;
+        }
+
         @Override
         Spans.Span set(Spans.Key key, String value) {
-            safely(() -> {
-                span.setAttribute(TEXTS.get(key), value);
-            });
-            return this;
+            return put(TEXTS, key, value);
         }
 
         @Override
         Spans.Span set(Spans.Key key, long value) {
-            safely(() -> {
-                span.setAttribute(NUMBERS.get(key), value);
-            });
-            return this;
+            try {
+                return put(NUMBERS, key, value); // boxed in here: a number takes memory, too
+            } catch (Throwable e) {
+                stop(e);
+                return this;
+            }
         }
 
         @Override
         Spans.Span set(Spans.Key key, double value) {
-            safely(() -> {
-                span.setAttribute(AMOUNTS.get(key), value);
-            });
-            return this;
+            try {
+                return put(AMOUNTS, key, value);
+            } catch (Throwable e) {
+                stop(e);
+                return this;
+            }
         }
 
         @Override
         Spans.Span set(Spans.Key key, boolean value) {
-            safely(() -> {
-                span.setAttribute(FLAGS.get(key), value);
-            });
-            return this;
+            return put(FLAGS, key, value);
         }
 
         @Override
         Spans.Span set(Spans.Key key, long[] values) {
-            safely(() -> {
-                span.setAttribute(LISTS.get(key), java.util.Arrays.stream(values).boxed().collect(java.util.stream.Collectors.toList()));
-            });
-            return this;
+            try {
+                return put(LISTS, key, Arrays.stream(values).boxed().collect(Collectors.toList()));
+            } catch (Throwable e) {
+                stop(e);
+                return this;
+            }
         }
 
         @Override
         Spans.Span failed(String type, Throwable why) {
-            safely(() -> {
-                span.setAttribute(TEXTS.get(Spans.Key.ERROR_TYPE), type);
-                span.setStatus(StatusCode.ERROR, why == null ? "" : Log.sort(why));
-            });
+            try {
+                if (!stopped.get()) {
+                    span.setAttribute(TEXTS.get(Spans.Key.ERROR_TYPE), type);
+                    span.setStatus(StatusCode.ERROR, why == null ? "" : Log.sort(why));
+                }
+            } catch (Throwable e) {
+                stop(e);
+            }
             return this;
         }
 
         @Override
         boolean recorded() {
-            return safely(() -> span.getSpanContext().isSampled(), false);
+            try {
+                return !stopped.get() && span.getSpanContext().isSampled();
+            } catch (Throwable e) {
+                stop(e);
+                return false;
+            }
         }
 
         @Override
         String ids() {
-            return safely(() -> {
+            try {
                 SpanContext context = span.getSpanContext();
-                return context.isSampled() ? " trace_id=" + context.getTraceId() + " span_id=" + context.getSpanId() : "";
-            }, "");
+                return !stopped.get() && context.isSampled() ? " trace_id=" + context.getTraceId() + " span_id=" + context.getSpanId() : "";
+            } catch (Throwable e) {
+                stop(e);
+                return "";
+            }
         }
 
         @Override
         void end(long nanos) {
-            safely(() -> {
-                span.end(epoch(nanos), TimeUnit.NANOSECONDS);
-            });
+            try {
+                if (!stopped.get()) span.end(epoch(nanos), TimeUnit.NANOSECONDS);
+            } catch (Throwable e) {
+                stop(e);
+            }
         }
     }
 }
