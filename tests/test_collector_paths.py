@@ -465,3 +465,16 @@ def test_collector_paths_a_failure_of_job_info_is_forgotten_once_it_is_written_a
     )
     said, _ = process.communicate(timeout=60)
     assert process.returncode == 0, said
+
+
+def test_collector_paths_a_batch_with_a_refused_row_and_a_failure_of_job_info_says_one_of_them_whole(image, switched, tmp_path):
+    """The error and the database's code are of the same thing: job_info's, as the refused rows are counted beside."""
+    to = receiver.Receiver()
+    collector = start(image, switched, tmp_path, to, env=WITH_JOB_INFO)
+    switched.execute("ALTER TABLE job_status_changes ADD CONSTRAINT no CHECK (host <> 'secret-host.example')")
+    with refusing_job_info(switched, 1):
+        in_one_batch(collector, switched, [run_now("wn1.example", 1), run_now("secret-host.example", 2)])
+        failed = wait_span(to, BATCH, where=lambda s: s.status == receiver.ERROR)
+    collector.kill()
+    assert [failed.failed, failed.attributes["db.response.status_code"], failed.attributes["alice.write.refused"]] == ["job_info_failed", "P0001", 1]
+

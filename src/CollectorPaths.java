@@ -71,8 +71,9 @@ final class CollectorPaths {
             doing.set(Spans.Key.WRITE_ROWS, after[0] - before[0]).set(Spans.Key.WRITE_REPEATED, after[1] - before[1])
                     .set(Spans.Key.WRITE_REFUSED, after[2] - before[2]);
             if (jobInfo != null) doing.set(Spans.Key.JOB_INFO_ROWS, after[3] - before[3]);
-            ofJobInfo();
+            // of the two that can go wrong, job_info's is said last: its error and the database's code belong together
             if (after[2] > before[2]) doing.failed("refused");
+            ofJobInfo();
         } catch (Throwable e) {
             Spans.stop(e);
         }
