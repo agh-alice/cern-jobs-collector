@@ -25,6 +25,7 @@ RECENT = [
     (1, 30, True, False, "ASSIGNED", 1000),
     (1, 30, True, False, "STARTED", 1000),
     (1, 30, True, False, "SAVING", 1000),
+    (1, 30, True, False, "ZOMBIE", 1000),  # CERN has lost touch with it, and it may come back
     (1, 40, True, True, "DONE", None),  # no submit time at all: it lacks it, as much as with 0
     (1, 50, False, False, None, None),  # nothing yet: no status, no submit time, and nothing says that it has ended
 ]
@@ -82,7 +83,7 @@ def test_the_program_asks_what_make_verify_asks(landing):
         return [jobs, *map(percent, shares)]
 
     put(landing, RECENT + OTHERS)
-    assert both() == [14, *map(Decimal, ("85.7", "92.9", "78.6", "71.4"))]
+    assert both() == [15, *map(Decimal, ("86.7", "93.3", "80.0", "71.4"))]
     landing.execute("DELETE FROM job_info")
     put(landing, [(2, 10, False, False, None, None)])
     assert both() == [2, 0, 0, 0, None], "none has a status or a submit time, and none has ended"
@@ -94,9 +95,9 @@ def test_the_shares_of_known_rows(image, key, landing, tmp_path):
     fetcher = looking(image, key, landing, tmp_path)
     m = measured(fetcher)
     fetcher.kill()
-    assert m["job_details_recent_jobs"] == 14
-    # of 14; of 14; of 14, those without a submit time among them; and of the 7 that have ended
-    assert [share(m, what) for what in WHAT] == [round(x, 6) for x in (12 / 14, 13 / 14, 11 / 14, 5 / 7)]
+    assert m["job_details_recent_jobs"] == 15
+    # of 15; of 15; of 15, those without a submit time among them; and of the 7 that have ended
+    assert [share(m, what) for what in WHAT] == [round(x, 6) for x in (13 / 15, 14 / 15, 12 / 15, 5 / 7)]
     assert began - 1 <= m["job_details_recent_timestamp_seconds"] <= time.time()
 
 
@@ -153,7 +154,7 @@ def test_a_measurement_that_takes_too_long_holds_up_no_look(image, key, landing,
         m = metrics(fetcher)
         assert m["job_details_looks_failed_total"] == 1
         assert m["job_details_recent_timestamp_seconds"] == 0 and math.isnan(m["job_details_recent_jobs"])
-    assert measured(fetcher)["job_details_recent_jobs"] == 14, "the next one, ten minutes later"
+    assert measured(fetcher)["job_details_recent_jobs"] == 15, "the next one, ten minutes later"
     assert fetcher.page("healthz") == "true"
     fetcher.kill()
 
