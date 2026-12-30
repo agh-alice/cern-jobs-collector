@@ -30,6 +30,9 @@ def start(image, db, work, to, name: str = "collector", faster: float = 1, optio
     variables = {"SILENCE_SECONDS": "86400", **(env or {}), **({} if to is None else on(to, **more))}
     collector = collector_rig.Collector(image, db, work, name, env=variables, faster=faster, options=options)
     collector.wait_up(db)
+    # And its first turn is over: while it still attaches today's and tomorrow's partitions, a test that takes the table (held)
+    # would have it wait for that, and not in the write of the first change.
+    rig.wait_for(lambda: db.rows("SELECT count(*) FROM pg_inherits WHERE inhparent = 'job_status_changes'::regclass")[0][0] >= 2, 15, 0.05)
     return collector
 
 
@@ -91,7 +94,8 @@ def test_collector_paths_without_an_endpoint_nothing_of_opentelemetry_is_loaded_
 
 def test_collector_paths_a_batch_has_a_span_of_the_work_with_its_counts_and_how_long_it_had_waited(image, empty, tmp_path):
     to = receiver.Receiver()
-    collector = start(image, empty, tmp_path, to)
+    names_of = {"OTEL_INSTRUMENTATION_COMMON_PEER_SERVICE_MAPPING": "127.0.0.1=the-database,monalisa.cern.ch=the-stream"}
+    collector = start(image, empty, tmp_path, to, **names_of)
     changes = collector_rig.lives(20)
     with held(empty):
         collector.tell(changes[:1])  # the writer takes it, and waits for the table
@@ -121,6 +125,7 @@ def test_collector_paths_a_batch_has_a_span_of_the_work_with_its_counts_and_how_
         assert [about[k] for k in ("messaging.system.name", "messaging.operation.name", "messaging.operation.type", "messaging.destination.name")] == [
             "monalisa", "write", "process", "TaskQueue_Jobs_ALICE",
         ]  # fmt: skip
+        assert about["peer.service"] == "the-stream"
         assert about["alice.changes.waiting"] >= about["messaging.batch.message_count"]
         assert about["alice.changes.oldest_age_seconds"] >= about["alice.changes.newest_age_seconds"] >= 0
         assert about["alice.changes.oldest_waited_seconds"] >= about["alice.changes.newest_waited_seconds"] >= 0
@@ -128,7 +133,9 @@ def test_collector_paths_a_batch_has_a_span_of_the_work_with_its_counts_and_how_
         assert about["alice.write.refused"] == 0 and "alice.job_info.rows" not in about
         statement = [s for s in spans if s.parent == batch.id]
         assert [s.name for s in statement] == ["database write"]
-        assert [statement[0].attributes[k] for k in ("db.system.name", "db.collection.name", "alice.write.rows")] == ["postgresql", "job_status_changes", about["alice.write.rows"]]
+        assert [statement[0].attributes[k] for k in ("db.system.name", "db.namespace", "db.collection.name", "peer.service", "alice.write.rows")] == [
+            "postgresql", empty.name, "job_status_changes", "the-database", about["alice.write.rows"],
+        ]  # fmt: skip
         assert batch.start_ns <= statement[0].start_ns <= statement[0].end_ns <= batch.end_ns
     assert sum(s.attributes["alice.write.rows"] for s in batches) == len(changes) == sum(s.attributes["alice.write.repeated"] for s in batches)
     nothing_of_them(to)
