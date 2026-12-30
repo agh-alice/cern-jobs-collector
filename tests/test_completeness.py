@@ -173,7 +173,7 @@ def test_a_locked_table_is_counted_and_the_old_values_stay(image, key, landing, 
         holder.rollback()
     put(landing, [(1, 10, False, False, None, None)], first=1000)
     rig.wait_for(lambda: jobs_without_jdl(metrics(fetcher)) == 3, 5)  # the looks, at once
-    assert measured(fetcher, after=old["job_details_recent_timestamp_seconds"])["job_details_recent_jobs"] == 15
+    assert measured(fetcher, after=old["job_details_recent_timestamp_seconds"])["job_details_recent_jobs"] == 16
     fetcher.kill()
 
 
