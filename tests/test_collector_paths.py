@@ -30,6 +30,9 @@ def start(image, db, work, to, name: str = "collector", faster: float = 1, optio
     variables = {"SILENCE_SECONDS": "86400", **(env or {}), **({} if to is None else on(to, **more))}
     collector = collector_rig.Collector(image, db, work, name, env=variables, faster=faster, options=options)
     collector.wait_up(db)
+    # And its first turn is over: while it still attaches today's and tomorrow's partitions, a test that takes the table (held)
+    # would have it wait for that, and not in the write of the first change.
+    rig.wait_for(lambda: db.rows("SELECT count(*) FROM pg_inherits WHERE inhparent = 'job_status_changes'::regclass")[0][0] >= 2, 15, 0.05)
     return collector
 
 
