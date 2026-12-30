@@ -46,7 +46,7 @@ final class Fetcher {
      * or whose status says so, has ended.
      */
     private static final String RECENT = "SELECT count(*), avg(jdl_set::int), avg((status IS NOT NULL)::int), avg((coalesce(job_submit_timestamp, 0) > 0)::int), "
-            + "avg(trace_set::int) FILTER (WHERE trace_set OR status NOT IN ('WAITING', 'ASSIGNED', 'STARTED', 'RUNNING', 'SAVING')) "
+            + "avg(trace_set::int) FILTER (WHERE trace_set OR status NOT IN ('WAITING', 'ASSIGNED', 'STARTED', 'RUNNING', 'SAVING', 'ZOMBIE')) "
             + "FROM job_info WHERE last_update BETWEEN now() - interval '60 minutes' AND now() - interval '7 minutes'";
 
     /**
