@@ -15,20 +15,21 @@ final class CollectorPaths {
     private static final double TELL = 10;
     /** Of the changes that are refused, those that are told; the alert JobsCollectorRefuses has the same, and by_database. */
     private static final String[] REFUSED = {"malformed", "too_old", "other_cluster"};
-    private static final String POSTGRESQL = "postgresql";
 
     private final Changes changes;
     private final CollectorMetrics metrics;
     private final JobInfo jobInfo; // null: switched off
+    private final String source; // where MonALISA's services are looked up
     private CollectorMetrics.Rare told; // the counts as they were last told
     private long toldAt = System.nanoTime() - Time.nanos(TELL);
     private Spans.Span doing = Spans.Span.NONE; // what is under way; a failure of the database ends it with its error
     private long[] before; // the tally when the batch under way was taken
 
-    CollectorPaths(Changes changes, CollectorMetrics metrics, JobInfo jobInfo) {
+    CollectorPaths(Changes changes, CollectorMetrics metrics, JobInfo jobInfo, String source) {
         this.changes = changes;
         this.metrics = metrics;
         this.jobInfo = jobInfo;
+        this.source = source;
         told = metrics.rare();
     }
 
@@ -39,7 +40,7 @@ final class CollectorPaths {
             doing = Spans.consume("write " + MonalisaSource.CLUSTER);
             before = metrics.tally();
             if (!doing.recorded()) return;
-            doing.set(Spans.Key.MESSAGING_SYSTEM, "monalisa").set(Spans.Key.MESSAGING_OPERATION, "write").set(Spans.Key.MESSAGING_TYPE, "process")
+            doing.towards(source).set(Spans.Key.MESSAGING_SYSTEM, "monalisa").set(Spans.Key.MESSAGING_OPERATION, "write").set(Spans.Key.MESSAGING_TYPE, "process")
                     .set(Spans.Key.MESSAGING_DESTINATION, MonalisaSource.CLUSTER).set(Spans.Key.MESSAGING_COUNT, batch.size())
                     .set(Spans.Key.CHANGES_WAITING, changes.waiting());
             ages(batch);
@@ -95,7 +96,7 @@ final class CollectorPaths {
     Spans.Span statement() {
         if (!Spans.on()) return Spans.Span.NONE;
         try (Spans.In in = doing.in()) {
-            return Spans.call("database write").set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_status_changes");
+            return Spans.database("database write", "job_status_changes");
         } catch (Throwable e) {
             Spans.stop(e);
             return Spans.Span.NONE;
@@ -153,7 +154,7 @@ final class CollectorPaths {
         if (!Spans.on()) return;
         try {
             before = metrics.tally();
-            doing = Spans.call("write owed job_info").set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_info");
+            doing = Spans.database("write owed job_info", "job_info");
         } catch (Throwable e) {
             Spans.stop(e);
         }
@@ -181,7 +182,7 @@ final class CollectorPaths {
     }
 
     private static Spans.Span countsSpan(long began) {
-        return Spans.call("write counts", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_counts");
+        return Spans.database("write counts", "job_counts", began);
     }
 
     void counted(int added, int repeated, int refused) {
@@ -222,7 +223,7 @@ final class CollectorPaths {
             return;
         }
         try {
-            if (doing == Spans.Span.NONE) doing = Spans.call("write failed", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL);
+            if (doing == Spans.Span.NONE) doing = Spans.database("write failed", null, began);
             doing.set(Spans.Key.CHANGES_WAITING, changes.waiting());
             inDatabase(doing, e);
             // what job_info made of the same turn is not told of a later one
@@ -236,8 +237,7 @@ final class CollectorPaths {
     void partitionsDropped(int partitions, long began) {
         if (partitions == 0 || !Spans.on()) return;
         try {
-            Spans.call("drop old partitions", began).set(Spans.Key.DB_SYSTEM, POSTGRESQL).set(Spans.Key.DB_TABLE, "job_status_changes")
-                    .set(Spans.Key.PARTITIONS, partitions).end();
+            Spans.database("drop old partitions", "job_status_changes", began).set(Spans.Key.PARTITIONS, partitions).end();
         } catch (Throwable e) {
             Spans.stop(e);
         }

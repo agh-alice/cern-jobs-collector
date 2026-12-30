@@ -262,14 +262,14 @@ final class Jalien implements Closeable {
 
     /** The span of a call to the server, which began at `nanos`. */
     private Spans.Span called(String name, long nanos) {
-        Spans.Span call = Spans.call(name, nanos).set(Spans.Key.SERVER_ADDRESS, host).set(Spans.Key.SERVER_PORT, (long) port);
+        Spans.Span call = Spans.call(name, nanos).towards(host).set(Spans.Key.SERVER_ADDRESS, host).set(Spans.Key.SERVER_PORT, (long) port);
         Socket s = plain; // watch() may have closed it, which leaves its address
         if (call.recorded() && s != null && s.getInetAddress() != null) call.set(Spans.Key.PEER_ADDRESS, s.getInetAddress().getHostAddress());
         return call;
     }
 
     private void connect() throws IOException, InterruptedException {
-        try (Spans.Span span = Spans.call("connect").set(Spans.Key.SERVER_ADDRESS, host).set(Spans.Key.SERVER_PORT, (long) port)) {
+        try (Spans.Span span = Spans.call("connect").towards(host).set(Spans.Key.SERVER_ADDRESS, host).set(Spans.Key.SERVER_PORT, (long) port)) {
             try {
                 establish();
                 if (span.recorded()) span.set(Spans.Key.PEER_ADDRESS, plain.getInetAddress().getHostAddress());

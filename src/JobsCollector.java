@@ -116,7 +116,7 @@ final class JobsCollector {
         counts = settings.counts ? new JobCounts(metrics, MOST_COUNTS) : null;
         jobInfo = settings.jobInfo ? new JobInfo(metrics) : null;
         JobStatusTable table = new JobStatusTable(settings.url, settings.user, settings.secret, jobInfo);
-        writer = new JobsWriter(changes, table, metrics, settings.keepDays, counts, new CollectorPaths(changes, metrics, jobInfo));
+        writer = new JobsWriter(changes, table, metrics, settings.keepDays, counts, new CollectorPaths(changes, metrics, jobInfo, settings.lookup));
         stream = new StatusStream(changes, metrics, settings.keepDays, writer::newestInTable, writer::lookFor);
         receiver = counts == null ? stream : counts.before(stream);
     }

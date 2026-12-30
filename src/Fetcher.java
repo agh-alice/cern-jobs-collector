@@ -329,7 +329,7 @@ final class Fetcher {
     }
 
     private static Spans.Span looking(String name) {
-        return Spans.call("look " + name).set(Spans.Key.LOOK, name).set(Spans.Key.DB_SYSTEM, "postgresql").set(Spans.Key.DB_TABLE, "job_info");
+        return Spans.database("look " + name, "job_info").set(Spans.Key.LOOK, name);
     }
 
     /**

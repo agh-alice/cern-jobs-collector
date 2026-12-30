@@ -153,7 +153,7 @@ final class Landing implements Closeable {
      * @return the rows it has written; of one that ends in a SELECT, what its one row holds: numbers, and arrays of numbers
      */
     private Object[] write(String table, String statement, boolean another, Object[]... columns) throws SQLException, InterruptedException, Dropped {
-        try (Spans.Span span = Spans.call("database write").set(Spans.Key.DB_SYSTEM, "postgresql").set(Spans.Key.DB_TABLE, table)) {
+        try (Spans.Span span = Spans.database("database write", table)) {
             int attempt = 1;
             SQLException before = null; // what the try before failed on
             // The span is an error only for what is thrown. One that succeeds at a later try says so by its attempts alone.

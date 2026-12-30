@@ -194,7 +194,9 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
     dictionary(landing)
     stub = rig.Stub(image, key, jobs, tmp_path)
     collector = receiver.Receiver()
-    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 30, otel=on(collector))
+    # the names by address, as OpenTelemetry's Java agent takes them; what is no pair is passed over
+    names_of = {"OTEL_INSTRUMENTATION_COMMON_PEER_SERVICE_MAPPING": "elsewhere=x, 127.0.0.1 = the-other-side ,nonsense,=y,z="}
+    fetcher = rig.Fetcher(image, key, stub.port, landing, tmp_path, "fetcher", 100, 4, 30, otel=on(collector, **names_of))
     rig.wait_for(lambda: complete(landing) == len(jobs), 60)
 
     def arrived():
@@ -237,6 +239,11 @@ def test_each_question_has_its_path_and_nothing_of_a_text_a_job_or_a_user_is_in_
     assert {s.parent for s in statements} <= {w.id for w in writes}
     assert {s.attributes["db.collection.name"] for s in statements} >= {"job_info", "mon_jdls", "trace"}
     assert all(s.attributes["db.system.name"] == "postgresql" for s in statements)
+    # whom each call talks to: for the map of services
+    calls = [s for s in spans if s.name in ("GetJDL", "GetPS", "GetTraceLog", "connect", "database write") or s.name.startswith("look ")]
+    assert {s.attributes.get("peer.service") for s in calls} == {"the-other-side"}
+    assert {s.attributes.get("db.namespace") for s in calls if "db.system.name" in s.attributes} == {landing.name}
+    assert not [s.name for s in spans if s not in calls and "peer.service" in s.attributes]
     assert sum(s.attributes["alice.write.rows"] for s in statements if s.attributes["db.collection.name"] == "trace") == len(jobs)
     # a look at the database says how many it found
     assert any(s.name == "look jdl" and s.attributes["alice.look.jobs"] == len(jobs) for s in spans)

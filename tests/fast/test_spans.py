@@ -17,7 +17,7 @@ ALLOWED = {
     "alice.text.plain_bytes", "alice.text.packed_bytes", "alice.text.dictionary", "alice.text.masked", "alice.text.withheld",
     "alice.write.answers", "alice.write.jobs", "alice.write.rows", "alice.write.dropped", "alice.write.refused",
     "alice.write.attempts", "alice.write.waited_seconds", "alice.look", "alice.look.jobs", "rpc.system.name", "rpc.method",
-    "server.address", "server.port", "network.peer.address", "db.system.name", "db.collection.name", "db.response.status_code",
+    "server.address", "server.port", "network.peer.address", "peer.service", "db.system.name", "db.namespace", "db.collection.name", "db.response.status_code",
     "error.type",
     # the collector's: batches of messages by OpenTelemetry's names, and counts of what has become of the changes
     "messaging.system.name", "messaging.operation.name", "messaging.operation.type", "messaging.destination.name",

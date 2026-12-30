@@ -168,7 +168,8 @@ fetcher:
   # (docs/decisions/0014). Its variables, by OpenTelemetry's names. Until OTEL_EXPORTER_OTLP_ENDPOINT is set, for OTLP over
   # HTTP, such as http://otel-collector.monitoring:4318, none of them is given, nothing is recorded and nothing of
   # OpenTelemetry is loaded. The share that is recorded is chosen at the start; with a receiver that decides which paths to
-  # keep, parentbased_always_on.
+  # keep, parentbased_always_on. OTEL_INSTRUMENTATION_COMMON_PEER_SERVICE_MAPPING names those it talks to for a map of
+  # services, such as db.example.org=landing,alice-jcentral.cern.ch=cern-jalien.
   otel:
     OTEL_SERVICE_NAME: job-details-fetcher
     OTEL_TRACES_SAMPLER: parentbased_traceidratio

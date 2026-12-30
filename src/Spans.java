@@ -1,3 +1,4 @@
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -24,7 +25,8 @@ final class Spans {
         WRITE_DROPPED("alice.write.dropped"), WRITE_REFUSED("alice.write.refused"), WRITE_ATTEMPTS("alice.write.attempts"),
         WRITE_WAITED("alice.write.waited_seconds"), LOOK("alice.look"), LOOK_JOBS("alice.look.jobs"),
         RPC_SYSTEM("rpc.system.name"), RPC_METHOD("rpc.method"), SERVER_ADDRESS("server.address"), SERVER_PORT("server.port"),
-        PEER_ADDRESS("network.peer.address"), DB_SYSTEM("db.system.name"), DB_TABLE("db.collection.name"),
+        PEER_ADDRESS("network.peer.address"), DB_SYSTEM("db.system.name"), DB_NAMESPACE("db.namespace"), DB_TABLE("db.collection.name"),
+        PEER("peer.service"),
         DB_STATUS("db.response.status_code"), ERROR_TYPE("error.type"),
         // the collector's: batches of messages by OpenTelemetry's names, and what it has to say of the changes in them
         MESSAGING_SYSTEM("messaging.system.name"), MESSAGING_OPERATION("messaging.operation.name"),
@@ -91,6 +93,12 @@ final class Spans {
 
         final Span failed(Throwable why) {
             return failed(why.getClass().getName(), why);
+        }
+
+        /** Whom it talks to, by the name that the setting gives this address; nothing where it gives none. */
+        final Span towards(String host) {
+            String name = peers.get(host);
+            return name == null ? this : set(Key.PEER, name);
         }
 
         /** Whether it is being recorded: then what it says can be found. */
@@ -164,6 +172,10 @@ final class Spans {
     private static final In AS_BEFORE = () -> { };
     private static final ThreadLocal<Span> CURRENT = ThreadLocal.withInitial(() -> Span.NONE);
     private static volatile Recorder recorder; // null: paths are off
+    // set by open(), before the threads
+    private static volatile Map<String, String> peers = Map.of(); // names by address
+    private static volatile String databaseHost = "";
+    private static volatile String database = "";
 
     private Spans() {
     }
@@ -185,10 +197,27 @@ final class Spans {
         boolean endpoint = !env.getOrDefault("OTEL_EXPORTER_OTLP_ENDPOINT", "").isBlank() || !env.getOrDefault("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "").isBlank();
         if (!endpoint || env.getOrDefault("OTEL_SDK_DISABLED", "").equalsIgnoreCase("true")) return;
         try {
+            peers = names(env.getOrDefault("OTEL_INSTRUMENTATION_COMMON_PEER_SERVICE_MAPPING", ""));
+            databaseHost = env.getOrDefault("POSTGRES_HOST", "");
+            database = env.getOrDefault("POSTGRES_DB", "");
             OtelSpans.open(service, atExit);
         } catch (Exception | LinkageError e) {
             Log.line("no paths: %s", Log.sort(e));
         }
+    }
+
+    /**
+     * address=name, separated by commas: the setting of OpenTelemetry's Java agent, whose names are what a map of services
+     * shows. peer.service, which it sets, is deprecated in the registry, and is what the tools read (docs/decisions/0014).
+     */
+    static Map<String, String> names(String setting) {
+        Map<String, String> names = new HashMap<>();
+        for (String one : setting.split(",")) {
+            int is = one.indexOf('=');
+            if (is < 0 || one.substring(0, is).isBlank() || one.substring(is + 1).isBlank()) continue;
+            names.put(one.substring(0, is).strip(), one.substring(is + 1).strip());
+        }
+        return names;
     }
 
     /** null: nothing is recorded any more */
@@ -240,6 +269,18 @@ final class Spans {
 
     static Span call(String name, long nanos) {
         return start(name, true, CURRENT.get(), nanos, List.of());
+    }
+
+    /** The same of a call to the database. @param table that it is about; null: none */
+    static Span database(String name, String table) {
+        return database(name, table, System.nanoTime());
+    }
+
+    static Span database(String name, String table, long nanos) {
+        Span span = call(name, nanos);
+        if (!span.recorded()) return span;
+        span.set(Key.DB_SYSTEM, "postgresql").set(Key.DB_NAMESPACE, database).towards(databaseHost);
+        return table == null ? span : span.set(Key.DB_TABLE, table);
     }
 
     /** The first of a path of its own, linked to those that it is for. */
