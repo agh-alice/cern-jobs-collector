@@ -121,6 +121,9 @@ tests:
   - it: refuses a variable that is not of OpenTelemetry
     set: {collector.otel.KEEP_DAYS: "1"}
     asserts: [{failedTemplate: {errorPattern: "KEEP_DAYS"}}]
+  - it: keeps the pools of glibc few, as each of the library's threads would get one
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{contains: {path: "spec.template.spec.containers[0].env", content: {name: MALLOC_ARENA_MAX, value: "2"}}}]
   - it: runs with the libraries of the paths on its class path
     documentSelector: {path: kind, value: Deployment}
     asserts: [{matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: ':otel/\*'}}]

@@ -86,6 +86,9 @@ spec:
                 JobsCollector
           env:
             - {name: METRICS_PORT, value: "9405"}
+            # MonALISA's library has some eighty threads, and glibc gives each a pool of its own to allocate from, up to 8 for
+            # each processor of the node: 127 of them held 187 MiB after 19 hours, and more each hour (docs/chart.md).
+            - {name: MALLOC_ARENA_MAX, value: "2"}
             # The only place it writes: the settings of the MonALISA library.
             - {name: STATE_DIR, value: /tmp}
             - {name: POSTGRES_HOST, value: {{ include "cern-jobs-collector.database.host" . | quote }}}
