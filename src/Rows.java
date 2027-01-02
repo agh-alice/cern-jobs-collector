@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -184,6 +185,7 @@ final class Rows {
         if (text == null || text.isEmpty()) throw new Nothing("no_trace", "no trace");
         Path file = traces.resolve(job / 10000 + "/" + job + ".log");
         Trace t;
+        Spent spent;
         try {
             synchronized (this) { // or another thread takes the empty directory away in between
                 Files.createDirectories(file.getParent());
@@ -191,6 +193,8 @@ final class Rows {
             }
             try {
                 t = new Trace(job);
+                List<String> sorted = Trace.getSortedTrace(job, Trace.PERL_TRACE); // as the parser has just read them
+                spent = Spent.of(sorted == null ? List.of() : sorted);
             } catch (RuntimeException e) {
                 throw new Nothing("unreadable_trace", "unreadable trace: " + Log.sort(e));
             } finally {
@@ -207,13 +211,13 @@ final class Rows {
         }
         if (t.getFinalTimestamp() <= 0 && !asItIs) throw new Nothing("no_end", "the trace has no end yet");
         // The collector's INSERT fails on a number like Infinity.
-        if (!Float.isFinite(t.getAliEnCpuEfficiency()) || !Float.isFinite(t.getCpuTime())) return null;
+        if (!Float.isFinite(spent.efficiency) || !Float.isFinite(spent.cpu)) return null;
         long[] unread = unread(text);
         long master = t.getMasterJobID() < 0 ? unread[1] : t.getMasterJobID();
         long ttl = t.getRequestedTTL() < 0 ? unread[0] : t.getRequestedTTL();
-        Object[] row = {job, number(t.getAliEnCpuEfficiency()), number(t.getCpuTime()), stored(t.getHost()), t.getMaxRSS(), stored(t.getCpuEfficiency()),
+        Object[] row = {job, number(spent.efficiency), number(spent.cpu), stored(t.getHost()), t.getMaxRSS(), stored(spent.share()),
             t.getFinalTimestamp(), master, t.getPID(), (long) t.getNumCores(), ttl, t.getRunningTimestamp(),
-            t.getSavingTimestamp(), t.getStartedTimestamp(), (long) t.getWallTime(), t.getMaxVirt(), stored(t.getSite()), t.getLastStatusChangeTimestamp()};
+            t.getSavingTimestamp(), t.getStartedTimestamp(), (long) spent.wall, t.getMaxVirt(), stored(t.getSite()), t.getLastStatusChangeTimestamp()};
         if (t.getFinalTimestamp() <= 0) endAtTheLastLine(row, text);
         return row;
     }

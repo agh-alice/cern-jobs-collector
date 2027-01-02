@@ -1,3 +1,4 @@
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -5,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -882,6 +884,76 @@ final class Units {
 
     private static String end(Object[] row) {
         return row[6] + " " + row[12] + " " + row[17] + (Rows.withoutAnEnd(row) ? " told" : "");
+    }
+
+    private static void same(Object is, Object expected, String what) {
+        check(is.equals(expected), what + ": " + is + ", not " + expected);
+    }
+
+    private static String proc(long at, Object core, Object percent, Object cpu) {
+        return at + " [proc      ]: 00:00:01 " + core + " " + percent + " 1.00 " + cpu + " 500.00 600.00 8 6 2000 1.00 500.00 600.00 1 1\n";
+    }
+
+    private static final String BEGUN = "100 [state     ]: Job state transition from WAITING to ASSIGNED\n"
+            + "200 [state     ]: Job state transition to STARTED |=| procinfotime: 200 \n";
+    private static final String DONE = "900000 [state     ]: Job state transition from SAVING to DONE |=| procinfotime: 900000 \n";
+
+    /** walltime, cputime, aliencpuefficiency, cpuefficiency of a row. */
+    private static List<Object> spent(Rows rows, String lines) throws Exception {
+        Object[] row = rows.trace(1, BEGUN + lines + DONE, false);
+        return Arrays.asList(row[14], row[2], row[1], row[5]);
+    }
+
+    private static List<Object> spent(long wall, String cpu, String percent, String share) {
+        return Arrays.asList(wall, cpu, percent, share);
+    }
+
+    /** What the image's parser makes too small (Spent): by the limit, after an earlier run, and at the end. */
+    static void whatAJobHasSpentIsNotCutOff(Path dir) throws Exception {
+        Rows rows = new Rows(dir.resolve("traces"));
+        // 64 cores after 2 hours and 38 minutes, and a CPU time beyond seven days with a core time below
+        same(spent(rows, proc(300, 600_000, "90.00", "540000.00") + proc(900, 960_000, "95.00", "912000.00")), spent(960_000, "912000.000000", "95.000000", "95%"), "over seven days");
+        same(spent(rows, proc(300, 1000, "90.00", "604000.00") + proc(900, 2000, "95.00", "605000.00")), spent(2000, "605000.000000", "95.000000", "30250%"), "the CPU time alone");
+        String again = proc(300, 600, "90.00", "500.00") + "400 [state     ]: Job resubmitted (back to WAITING)\n";
+        same(spent(rows, again + proc(500, 600, "80.00", "480.00") + proc(1100, 1200, "81.00", "972.00")), spent(1200, "972.000000", "81.000000", "81%"), "the run before");
+        same(spent(rows, proc(300, 600, "90.00", "540.00") + proc(310, 600, "92.00", "552.00")), spent(600, "552.000000", "92.000000", "92%"), "the last of two");
+        same(spent(rows, proc(300, 600, "90.00", "540.00") + proc(310, 600, "0.00", "0.00")), spent(600, "540.000000", "90.000000", "90%"), "nothing added");
+        String nines = "9".repeat(60); // any user can write such a line
+        same(spent(rows, proc(300, 600, "90.00", "540.00") + proc(310, 600, nines, "600.00") + proc(311, 600, "90.00", nines) + proc(312, nines, "1.00", "1.00")
+                + proc(313, 1_000_000_000, "1.00", "1.00")), spent(600, "540.000000", "90.000000", "90%"), "no times");
+        check(rows.trace(1, BEGUN + proc(300, 600, nines, "540.00") + DONE, false) == null, "as before: no row that the database refuses");
+        same(spent(rows, ""), spent(-1, "-1.000000", "-1.000000", null), "no line");
+        same(spent(rows, proc(300, 0, "0.00", "0.00")), spent(-1, "-1.000000", "-1.000000", null), "no core time");
+    }
+
+    /** Where none of the three comes in, every number is the parser's own. */
+    static void whatAJobHasSpentIsAsTheParserReadsIt(Path dir) throws Exception {
+        Path traces = dir.resolve("traces");
+        Rows rows = new Rows(traces);
+        Random random = new Random(7);
+        for (int job = 1; job <= 400; job++) {
+            StringBuilder lines = new StringBuilder(BEGUN);
+            long at = 200, core = 0;
+            double cpu = 0;
+            for (int i = random.nextInt(40); i > 0; i--) {
+                at += random.nextInt(900);
+                core += 1 + random.nextInt(9000);
+                cpu = random.nextInt(12) == 0 ? cpu * random.nextDouble() : cpu + random.nextInt(9000) * random.nextDouble(); // it can fall
+                String line = proc(at, core, String.format(Locale.ROOT, "%.2f", random.nextDouble() * 130), String.format(Locale.ROOT, "%.2f", cpu));
+                if (random.nextInt(10) == 0) line = line.substring(0, random.nextInt(line.length() - 1)) + "\n"; // cut off
+                if (random.nextInt(10) == 0) line = "  " + line;
+                lines.insert(random.nextInt(4) == 0 ? BEGUN.length() : lines.length(), line); // and not in order
+            }
+            String text = lines + DONE;
+            Object[] row = rows.trace(job, text, false);
+            Path file = traces.resolve(job / 10000 + "/" + job + ".log");
+            Files.createDirectories(file.getParent());
+            Files.write(file, text.getBytes(StandardCharsets.UTF_8));
+            Trace parser = new Trace(job);
+            Files.delete(file);
+            same(Arrays.asList(row[14], row[2], row[1], row[5]), spent(parser.getWallTime(), String.format(Locale.ROOT, "%f", parser.getCpuTime()),
+                    String.format(Locale.ROOT, "%f", parser.getAliEnCpuEfficiency()), parser.getCpuEfficiency()), "trace " + job);
+        }
     }
 
     /** finalTimestamp, savingTimestamp, lastStatusChangeTimestamp, and whether the row is told as one without an end. */
