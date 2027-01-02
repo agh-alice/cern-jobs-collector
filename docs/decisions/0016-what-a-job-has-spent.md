@@ -15,7 +15,7 @@ Status: accepted, 2 January 2027.
 **What follows.**
 
 - Every row without one of the three is the same as before, to the byte: `tests/java/Units.java` holds 400 made-up traces against the parser itself.
-- **On 4,600 real traces of that day** (the parser gave the very numbers of the table for each of them): 3,000 ordinary ones all as before; of 1,200 with one of the three 1,188 have CERN's last value now and 1 another new one, 11 stay as they were; of 400 that ran again and were right before, 45 change by less than 0.1%. It takes 0.3 ms a trace.
+- **On 4,600 real traces of that day** (the parser gave the very numbers of the table for each of them): 3,000 ordinary ones all as before; of 1,200 with one of the three 1,188 have CERN's last value now and 1 another new one, 11 stay as they were; of 400 that ran again and had not been too small, 355 stay, 44 have CERN's last value now and 1 another. It takes 0.3 ms a trace.
 - Rows from before 0.14.0 are too small where they were. They can be told by `trace_usage`, whose last value is right.
 - What stays: 330 traces of that day have no line with core time above 0, and so no numbers (-1); 21 `walltime` and 181 `cputime` are too large, of jobs that ran again without a line that says so, and count both runs. For a job's last run alone, `trace_usage` is the better source.
 - `cputime` can still begin with the CPU time of an earlier job on the same machine: that is in CERN's lines.
