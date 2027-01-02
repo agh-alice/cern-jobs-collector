@@ -73,6 +73,8 @@ final class MonalisaSource implements Source {
                 // Or it subscribes a filter of its own, MFilter2. A lone comma, because the library splits at commas: an empty
                 // value would be one filter with an empty name.
                 "lia.Monitor.JiniClient.Store.filters=,",
+                // no public time servers: the machine keeps its own clock
+                "lia.util.ntp.enabled=false",
                 // nothing is stored but what we store
                 "lia.Monitor.memory_store_only=true",
                 // It keeps every value it hears, for charts that nobody draws here: without a limit until five sixths of the heap
@@ -80,6 +82,8 @@ final class MonalisaSource implements Source {
                 "lia.Monitor.Store.MemoryBufferSize=64",
                 "lia.Monitor.JStore.disable_internal_results_logger=true"), StandardCharsets.UTF_8);
         System.setProperty("lia.Monitor.ConfigURL", file.toAbsolutePath().toUri().toString());
+        // Before the library's first answer: its classes come from the image, never from the address that the answer names.
+        System.setProperty("java.rmi.server.RMIClassLoaderSpi", LocalClasses.class.getName());
         // What the command line may leave out. The library may write beside its user's home: the only place is STATE_DIR.
         System.setProperty("user.home", settings.stateDir.toAbsolutePath().toString());
         if (System.getProperty("java.security.policy") == null && Files.exists(Paths.get("conf/policy.all"))) {

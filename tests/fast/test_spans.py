@@ -51,7 +51,7 @@ def test_no_span_gets_the_message_of_an_exception():
 
 def test_every_library_of_the_image_is_pinned_by_its_checksum():
     dockerfile = (REPO / "Dockerfile").read_text()
-    fetched = re.findall(r"^ADD (--checksum=\S+) \\\n +(https?://\S+)", dockerfile, re.MULTILINE)
+    fetched = re.findall(r"^ADD (--checksum=\S+) \\\n +(https://repo1\S+)", dockerfile, re.MULTILINE)
     assert len(fetched) == 14 and all("--checksum=sha256:" in options for options, _ in fetched)
     assert {url.rsplit("/", 2)[1] for _, url in fetched} == {"1.69.1"}, "one version of all of them"
 

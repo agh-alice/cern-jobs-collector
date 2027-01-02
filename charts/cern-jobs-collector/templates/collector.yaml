@@ -71,7 +71,7 @@ spec:
           image: {{ include "cern-jobs-collector.image" (dict "image" ($c.image | default $small) "tag" .Chart.AppVersion) }}
           imagePullPolicy: IfNotPresent
           # exec: Java itself gets the SIGTERM. The heap follows the memory limit. The jars in alphabetical order, as the
-          # fetcher gets them: some classes are in several of them.
+          # fetcher gets them: some classes are in several of them. jini/ last: only for what nothing before it has.
           command:
             - /bin/sh
             - -c
@@ -82,7 +82,7 @@ spec:
                 -Duser.home=/tmp \
                 -Djava.net.preferIPv4Stack=true \
                 -Djava.security.policy=conf/policy.all \
-                -classpath "fetcher:bin$(printf ':%s' lib/*.jar):otel/*" \
+                -classpath "fetcher:bin$(printf ':%s' lib/*.jar):otel/*:jini/*" \
                 JobsCollector
           env:
             - {name: METRICS_PORT, value: "9405"}

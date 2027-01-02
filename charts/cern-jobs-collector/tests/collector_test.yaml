@@ -124,6 +124,9 @@ tests:
   - it: keeps the pools of glibc few, as each of the library's threads would get one
     documentSelector: {path: kind, value: Deployment}
     asserts: [{contains: {path: "spec.template.spec.containers[0].env", content: {name: MALLOC_ARENA_MAX, value: "2"}}}]
+  - it: has the classes of MonALISA's answers on its class path, behind everything else
+    documentSelector: {path: kind, value: Deployment}
+    asserts: [{matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: ':otel/\*:jini/\*" '}}]
   - it: runs with the libraries of the paths on its class path
     documentSelector: {path: kind, value: Deployment}
     asserts: [{matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: ':otel/\*'}}]
