@@ -13,7 +13,7 @@ start() {
 docker run --rm --pull never --network none --read-only --user 65534:65534 --tmpfs /tmp:uid=65534 -e OTEL_EXPORTER_OTLP_ENDPOINT="$1" \
   -e STATE_DIR=/tmp -e MONALISA_LOOKUP=none -e POSTGRES_HOST=127.0.0.1 -e POSTGRES_PORT=1 -e POSTGRES_DB=x -e POSTGRES_USER=x -e POSTGRES_PASSWORD=x \
   "$image" sh -c 'cd /app; timeout --preserve-status 15 java -XX:MaxRAMPercentage=70 -Djava.io.tmpdir=/tmp -Duser.home=/tmp -Djava.security.policy=conf/policy.all \
-    -classpath "fetcher:bin$(printf ":%s" lib/*.jar):otel/*" JobsCollector; echo "exit code $?"' 2>&1
+    -classpath "fetcher:bin$(printf ":%s" lib/*.jar):otel/*:jini/*" JobsCollector; echo "exit code $?"' 2>&1
 }
 for endpoint in "" http://127.0.0.1:1; do
   said=$(start "$endpoint")

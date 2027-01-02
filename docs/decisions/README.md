@@ -18,3 +18,4 @@ Why things are as they are, one page each, in the form of [architecture decision
 | [12](0012-what-cerns-queue-says-of-a-job.md) | What CERN's queue says of a job is kept with its status | accepted |
 | [13](0013-the-text-of-the-traces.md) | The text of each job's trace is kept, masked and packed | accepted, not live yet |
 | [14](0014-paths-by-opentelemetry.md) | The way of a question is told as a path, by OpenTelemetry's SDK | accepted, not live yet |
+| [15](0015-classes-from-the-image.md) | Every class the collector runs is in its image | accepted |

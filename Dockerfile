@@ -35,8 +35,16 @@ ADD --checksum=sha256:5f5568388fad080e9fd69245e4d8c9c7cd3f54385d024a462ab3b06d5b
     https://repo1.maven.org/maven2/io/opentelemetry/opentelemetry-sdk-metrics/1.69.1/opentelemetry-sdk-metrics-1.69.1.jar /otel/
 ADD --checksum=sha256:e755af8761e62ca5ae459bcfb2822f2e851eefc20ea0c13c8abed67bf8b219c1 \
     https://repo1.maven.org/maven2/io/opentelemetry/opentelemetry-sdk-trace/1.69.1/opentelemetry-sdk-trace-1.69.1.jar /otel/
+# What MonALISA's directory and proxies answer with refers to classes that its client does not bring along: these three files have
+# them (docs/decisions/0015). By their checksums: if CERN changes one, the build stops, and the old one is in our last image.
+ADD --checksum=sha256:2975f4da8a09de2df380b49c5f80685b381b08c5088b43fc2fef198ed3137854 \
+    http://monalisa.cern.ch/JINI_ML_DL/ser_dl/reggie-dl.jar /jini/
+ADD --checksum=sha256:78746504b350e3a6c3596ed19e339335c879b058313de2a0b12e917ef45706b4 \
+    http://monalisa.cern.ch/JINI_ML_DL/ser_dl/jsk-dl.jar /jini/
+ADD --checksum=sha256:9f8528c137680c87e720c0e591c46d8c1ffd87024fad65ab091214077e4f9dc0 \
+    http://monalisa.cern.ch/MONALISA/PROXY_ML/dl/ClientsFarmProxy-dl.jar /jini/
 COPY src /src
-RUN chmod -R a+rX /otel && javac -Xlint:all,-processing,-path -Werror -d /fetcher -cp "bin:lib/*:/otel/*" /src/*.java
+RUN chmod -R a+rX /otel /jini && javac -Xlint:all,-processing,-path -Werror -d /fetcher -cp "bin:lib/*:/otel/*" /src/*.java
 
 # The new collector's own image (--target collector, pushed as <tag>-collector): a current Java 11 runtime, our classes,
 # OpenTelemetry's libraries, the library's security policy, and of the inherited image only the jars the program needs. Its tests run against exactly
@@ -50,6 +58,7 @@ COPY --from=base /app/lib/JStoreClient.jar /app/lib/ML_WS.jar /app/lib/MSRC_WEB.
     /app/lib/jini-core.jar /app/lib/jini-ext.jar /app/lib/postgresql-42.4.0.jar lib/
 COPY --from=build /fetcher fetcher/
 COPY --from=build /otel otel/
+COPY --from=build /jini jini/
 USER 65534:65534
 
 FROM base

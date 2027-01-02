@@ -55,6 +55,8 @@ class Image:
         self.collector = [self.app / "bin", *jars]
         # OpenTelemetry's, for the paths, on the class path behind all of MLClient's.
         self.otel = sorted((self.app / "otel").glob("*.jar"))
+        # What MonALISA's answers refer to, behind everything; only the collector's own image has it.
+        self.jini = sorted((self.app / "jini").glob("*.jar"))
         self.ours = self.app / "fetcher"
         if not self.ours.is_dir():
             self.ours = self.compile(REPO / "src", work / "ours", [*self.collector, *self.otel])
@@ -70,7 +72,7 @@ class Image:
         return to
 
     def java(self, main: str, *args, options=(), first=None, **popen) -> subprocess.Popen:
-        path = [first or self.tests, self.ours, *self.collector, *self.otel]
+        path = [first or self.tests, self.ours, *self.collector, *self.otel, *self.jini]
         return subprocess.Popen([self.bin / "java", "-Dfile.encoding=UTF-8", *options, "-cp", join(path), main, *map(str, args)], cwd=self.app, **popen)
 
 
